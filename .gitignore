@@ -8,6 +8,7 @@ __pycache__/
 .chroma/
 .docmind_state.json
 .docmind_state.json.lock
+*.json.lock
 
 # ===== Agent 运行账本与会话（本地元数据，不入库）=====
 .docmind_traces.jsonl
@@ -18,6 +19,8 @@ __pycache__/
 # 逐轮推理轨迹旁路文件（正文可能很大，纯运行时数据，不入库）
 .docmind_turn_traces/
 .docmind_memory.sqlite3*
+.docmind_runs.sqlite3*
+.docmind_evals/
 .docmind_pricing.json
 .docmind_budget.json
 
