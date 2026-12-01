@@ -1,0 +1,95 @@
+import json
+import os
+import unittest
+from typing import ClassVar
+from unittest.mock import patch
+
+from agent_runtime import vision
+
+
+class _Client:
+    capability: ClassVar = {"vision": "native"}
+
+    def __init__(self, responses):
+        self.responses = list(responses)
+        self.prompts = []
+
+    def chat(self, messages, **_kwargs):
+        self.prompts.append(messages[0]["content"])
+        value = self.responses.pop(0)
+        if isinstance(value, Exception):
+            raise value
+        return json.dumps(value, ensure_ascii=False)
+
+
+def _obs(state, event=None):
+    return {"state": state, "event": event, "confidence": 0.9,
+            "evidence": state + " visible"}
+
+
+class VideoTimelineVisionTests(unittest.TestCase):
+    def test_per_frame_observations_build_timestamped_events(self):
+        client = _Client([_obs("menu", "start"), _obs("menu", "start"),
+                          _obs("playing", "jump")])
+        with patch.dict(os.environ, {"DOCMIND_VISION_PROVIDER": "fake",
+                                     "DOCMIND_VISION_MODEL": "vision"}, clear=False), \
+                patch.object(vision, "LLMClient", return_value=client):
+            _images, context, audit = vision.analyze_video_keyframes(
+                ["a", "b", "c"], [0.0, 1.0, 2.0], duration=3.0)
+        self.assertEqual(audit["mode"], "harness_video_timeline")
+        self.assertEqual(audit["timeline"]["event_count"], 2)
+        self.assertEqual(audit["timeline"]["status"], "passed")
+        self.assertIn("2.000s", context[0])
+
+    def test_subtitle_is_aligned_and_sent_with_frame(self):
+        client = _Client([_obs("menu", "start")])
+        cues = [{"start": 0.0, "end": 1.0, "text": "开始游戏"}]
+        with patch.dict(os.environ, {"DOCMIND_VISION_PROVIDER": "fake",
+                                     "DOCMIND_VISION_MODEL": "vision"}, clear=False), \
+                patch.object(vision, "LLMClient", return_value=client):
+            _images, _context, audit = vision.analyze_video_keyframes(
+                ["a"], [0.5], duration=1.0, subtitles=cues)
+        self.assertIn("开始游戏", client.prompts[0])
+        self.assertEqual(audit["timeline"]["observations"][0]["subtitle"], "开始游戏")
+        self.assertEqual(audit["subtitle_alignment"]["coverage"], 1.0)
+
+    def test_subtitles_map_by_timestamp_when_frames_are_unordered(self):
+        client = _Client([_obs("playing"), _obs("menu")])
+        cues = [{"start": 0.0, "end": 1.0, "text": "开始"},
+                {"start": 2.0, "end": 3.0, "text": "跳跃"}]
+        with patch.dict(os.environ, {"DOCMIND_VISION_PROVIDER": "fake",
+                                     "DOCMIND_VISION_MODEL": "vision"}, clear=False), \
+                patch.object(vision, "LLMClient", return_value=client):
+            vision.analyze_video_keyframes(["a", "b"], [2.0, 0.0],
+                                           duration=3.0, subtitles=cues)
+        self.assertIn("跳跃", client.prompts[0])
+        self.assertIn("开始", client.prompts[1])
+
+    def test_malformed_frame_makes_timeline_inconclusive(self):
+        client = _Client([_obs("menu"), "not json", _obs("playing")])
+        with patch.dict(os.environ, {"DOCMIND_VISION_PROVIDER": "fake",
+                                     "DOCMIND_VISION_MODEL": "vision"}, clear=False), \
+                patch.object(vision, "LLMClient", return_value=client):
+            _images, _context, audit = vision.analyze_video_keyframes(
+                ["a", "b", "c"], [0.0, 1.0, 2.0], duration=3.0)
+        self.assertEqual(audit["timeline"]["status"], "inconclusive")
+        self.assertEqual(len(audit["timeline"]["errors"]), 1)
+
+    def test_frame_timestamp_count_mismatch_fails_closed(self):
+        with patch.object(vision, "LLMClient") as client:
+            _images, _context, audit = vision.analyze_video_keyframes(
+                ["a", "b"], [0.0], duration=1.0)
+        self.assertEqual(audit["mode"], "error")
+        self.assertEqual(audit["reason"], "frame_timestamp_count_mismatch")
+        client.assert_not_called()
+
+    def test_missing_model_is_explicit_unavailable(self):
+        with patch.dict(os.environ, {"DOCMIND_VISION_MODEL": ""}, clear=False):
+            _images, context, audit = vision.analyze_video_keyframes(
+                ["a"], [0.0], duration=1.0)
+        self.assertEqual(audit["mode"], "unavailable")
+        self.assertEqual(context, ())
+
+
+if __name__ == "__main__":
+    unittest.main()

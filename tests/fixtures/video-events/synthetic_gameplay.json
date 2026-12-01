@@ -1,0 +1,15 @@
+{
+  "schema_version": "video-events-v1",
+  "id": "synthetic-gameplay-v1",
+  "title": "合成游戏流程：开始、跳跃、落地",
+  "annotation_kind": "synthetic",
+  "duration_s": 6.0,
+  "min_confidence": 0.5,
+  "allow_unannotated_events": false,
+  "events": [
+    {"name": "start", "timestamp_s": 0.2, "tolerance_s": 0.5, "required": true},
+    {"name": "jump", "timestamp_s": 2.4, "tolerance_s": 0.6, "required": true},
+    {"name": "land", "timestamp_s": 4.2, "tolerance_s": 0.6, "required": true}
+  ],
+  "forbidden_events": ["teleport", "wall_clip"]
+}

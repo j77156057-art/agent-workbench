@@ -1,0 +1,12 @@
+{
+  "schema_version": "video-events-v1",
+  "id": "stable-graph-negative-v1",
+  "title": "稳定工作流图负样本",
+  "annotation_kind": "model_assisted",
+  "media_sha256": "a3df58e08cfff6a180b01f376a8a750175352b2081321d5c7dbb93aea32454ce",
+  "duration_s": 20.75,
+  "min_confidence": 0.5,
+  "allow_unannotated_events": false,
+  "events": [],
+  "forbidden_events": ["error_dialog", "blank_screen"]
+}

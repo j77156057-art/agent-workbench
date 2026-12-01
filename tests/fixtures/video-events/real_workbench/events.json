@@ -1,0 +1,21 @@
+{
+  "schema_version": "video-events-v1",
+  "id": "real-workbench-demo-v2",
+  "title": "工作台演示录屏：工作流图、Web试玩预览与节点属性",
+  "annotation_kind": "model_assisted",
+  "media_sha256": "29d993dedd6968110252a1aa8b575b982d9885a1ee1be242914e37f560811184",
+  "duration_s": 61.75,
+  "min_confidence": 0.5,
+  "allow_unannotated_events": false,
+  "events": [
+    {"name": "workbench_ready", "timestamp_s": 0.2, "tolerance_s": 1.0, "required": true},
+    {"name": "workflow_graph_open", "timestamp_s": 17.5, "tolerance_s": 1.0, "required": true},
+    {"name": "web_preview_open", "timestamp_s": 29.5, "tolerance_s": 1.0, "required": true},
+    {"name": "action_menu_open", "timestamp_s": 30.0, "tolerance_s": 0.75, "required": true},
+    {"name": "web_preview_loading", "timestamp_s": 30.67, "tolerance_s": 0.75, "required": true},
+    {"name": "action_menu_closed", "timestamp_s": 31.17, "tolerance_s": 0.75, "required": true},
+    {"name": "workflow_graph_restored", "timestamp_s": 32.67, "tolerance_s": 1.0, "required": true},
+    {"name": "node_properties_open", "timestamp_s": 32.75, "tolerance_s": 1.0, "required": true}
+  ],
+  "forbidden_events": ["error_dialog", "blank_screen"]
+}

@@ -1,0 +1,19 @@
+{
+  "schema_version": "video-events-v1",
+  "id": "graph-reload-v2",
+  "title": "Web试玩预览、菜单与工作流图恢复",
+  "annotation_kind": "model_assisted",
+  "media_sha256": "6340f8bb709811a16545cfe65edd79dd1e5a87cec94211c708de9885da71d2ae",
+  "duration_s": 21.0,
+  "min_confidence": 0.5,
+  "allow_unannotated_events": false,
+  "events": [
+    {"name": "web_preview_open", "timestamp_s": 9.5, "tolerance_s": 1.0, "required": true},
+    {"name": "action_menu_open", "timestamp_s": 10.0, "tolerance_s": 0.75, "required": true},
+    {"name": "web_preview_loading", "timestamp_s": 10.67, "tolerance_s": 0.75, "required": true},
+    {"name": "action_menu_closed", "timestamp_s": 11.17, "tolerance_s": 0.75, "required": true},
+    {"name": "workflow_graph_restored", "timestamp_s": 12.67, "tolerance_s": 1.0, "required": true},
+    {"name": "node_properties_open", "timestamp_s": 12.75, "tolerance_s": 1.0, "required": true}
+  ],
+  "forbidden_events": ["error_dialog", "blank_screen"]
+}

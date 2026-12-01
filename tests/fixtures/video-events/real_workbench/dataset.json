@@ -1,0 +1,50 @@
+{
+  "schema_version": "video-event-dataset-v1",
+  "id": "real-workbench-demo",
+  "version": "4",
+  "allow_source_overlap": false,
+  "thresholds": {
+    "min_precision": 0.8,
+    "min_recall": 0.8,
+    "min_f1": 0.8,
+    "max_inconclusive": 0
+  },
+  "cases": [
+    {
+      "id": "chat-to-graph",
+      "media": "chat_to_graph.mp4",
+      "annotation": "chat_to_graph.json",
+      "media_sha256": "f5203dc16a624dd435336301611fa72e350e324693f1d407e62fbccc0f67ba02",
+      "source": {
+        "media": "demo.mp4",
+        "sha256": "29d993dedd6968110252a1aa8b575b982d9885a1ee1be242914e37f560811184",
+        "start_s": 0.0,
+        "end_s": 20.0
+      }
+    },
+    {
+      "id": "graph-reload",
+      "media": "graph_reload.mp4",
+      "annotation": "graph_reload.json",
+      "media_sha256": "6340f8bb709811a16545cfe65edd79dd1e5a87cec94211c708de9885da71d2ae",
+      "source": {
+        "media": "demo.mp4",
+        "sha256": "29d993dedd6968110252a1aa8b575b982d9885a1ee1be242914e37f560811184",
+        "start_s": 20.0,
+        "end_s": 41.0
+      }
+    },
+    {
+      "id": "stable-graph-negative",
+      "media": "stable_graph_negative.mp4",
+      "annotation": "stable_graph_negative.json",
+      "media_sha256": "a3df58e08cfff6a180b01f376a8a750175352b2081321d5c7dbb93aea32454ce",
+      "source": {
+        "media": "demo.mp4",
+        "sha256": "29d993dedd6968110252a1aa8b575b982d9885a1ee1be242914e37f560811184",
+        "start_s": 41.0,
+        "end_s": 61.75
+      }
+    }
+  ]
+}
