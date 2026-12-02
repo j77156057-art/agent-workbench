@@ -106,6 +106,30 @@ class VideoTimelineVisionTests(unittest.TestCase):
         self.assertEqual(audit["mode"], "harness_video_timeline")
         self.assertEqual(audit["model"], "qwen3.6:35b")
 
+    def test_vision_source_explicit_wins_over_fallback(self):
+        # 显式配 DOCMIND_VISION_MODEL 时，来源必须是 explicit，不被主模型回落覆盖。
+        with patch.dict(
+            os.environ,
+            {"DOCMIND_VISION_PROVIDER": "ollama", "DOCMIND_VISION_MODEL": "llava"},
+            clear=False,
+        ):
+            self.assertEqual(vision._vision_source(), ("ollama", "llava", "explicit"))
+
+    def test_explicit_non_native_model_is_blocked(self):
+        # 显式配了非原生视觉模型 → 被能力判定拦下，不误用文本/嵌入模型读图。
+        class _UnknownCap:
+            capability: ClassVar = {"vision": "unknown"}
+
+        with patch.dict(
+            os.environ,
+            {"DOCMIND_VISION_PROVIDER": "ollama", "DOCMIND_VISION_MODEL": "bge-m3"},
+            clear=False,
+        ), patch.object(vision, "LLMClient", lambda **_kw: _UnknownCap()):
+            _images, _context, audit = vision.analyze_video_keyframes(
+                ["a"], [0.0], duration=1.0)
+        self.assertEqual(audit["mode"], "unavailable")
+        self.assertEqual(audit["reason"], "vision_capability_unverified")
+
 
 if __name__ == "__main__":
     unittest.main()
