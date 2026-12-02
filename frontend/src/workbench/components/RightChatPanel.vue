@@ -10,11 +10,12 @@
 //   · 对话     —— 复用真正的 ChatDock（scope="panel"），独立会话，底部抽屉不受影响
 //   · 原始输出 —— SSE 事件原样流（内存态，不落盘；见 composables/rawOutput.ts）
 //   · 时间线   —— 本会话的检查点（可分叉）+ 运行时事件时间轴（RuntimeTimeline）
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import ChatDock from './ChatDock.vue'
 import RuntimeTimeline from './RuntimeTimeline.vue'
 import { clearRawOutput, rawOutputEvents } from '../composables/rawOutput'
 import { harnessApi } from '../api'
+import { appEvents } from '../eventBus'
 import type { SessionTurn } from '../api/harness'
 
 type TabId = 'chat' | 'output' | 'timeline'
@@ -53,10 +54,6 @@ function persist() {
   } catch { /* 存不了就不存 */ }
 }
 
-function toggle() {
-  open.value = !open.value
-  persist()
-}
 function close() {
   open.value = false
   persist()
@@ -117,12 +114,18 @@ async function forkAt(index: number) {
   }
 }
 
+let offOpen: (() => void) | null = null
 watch(panelSession, () => { void loadTurns() })
 watch(tab, (t) => { if (t === 'timeline') void loadTurns() })
 onMounted(() => {
   loadStored()
+  offOpen = appEvents.on('docmind:open-right-chat', () => {
+    open.value = true
+    persist()
+  })
   void loadTurns()
 })
+onBeforeUnmount(() => offOpen?.())
 
 function clock(ts: number): string {
   const d = new Date(ts)
@@ -139,18 +142,7 @@ function turnTitle(t: SessionTurn): string {
 
 <template>
   <div class="wb-rcp">
-    <!-- 入口：右边缘的竖标签（浮层关着时才露出来） -->
-    <button
-      v-if="!open"
-      type="button"
-      class="wb-rcp-handle"
-      title="打开对话面板（对话 / 原始输出 / 时间线）"
-      @click="toggle"
-    >
-      对话面板
-    </button>
-
-    <section v-else class="wb-rcp-panel" :style="{ width: width + 'px' }" aria-label="对话面板">
+    <section v-if="open" class="wb-rcp-panel" :style="{ width: width + 'px' }" aria-label="对话面板">
       <header class="wb-rcp-head">
         <nav class="wb-rcp-tabs" role="tablist">
           <button
@@ -227,26 +219,6 @@ function turnTitle(t: SessionTurn): string {
 
 <style scoped>
 .wb-rcp { position: relative; }
-
-.wb-rcp-handle {
-  position: fixed;
-  right: 0;
-  top: 50%;
-  transform: translateY(-50%);
-  z-index: 40;
-  writing-mode: vertical-rl;
-  padding: 14px 4px;
-  border: 1px solid var(--border);
-  border-right: 0;
-  border-radius: var(--r-sm) 0 0 var(--r-sm);
-  background: var(--bg-raised);
-  color: var(--text-muted);
-  font-family: inherit;
-  font-size: var(--fs-sm);
-  cursor: pointer;
-  box-shadow: -2px 0 12px color-mix(in srgb, var(--ink) 10%, transparent);
-}
-.wb-rcp-handle:hover { color: var(--text); background: var(--bg-hover); }
 
 .wb-rcp-panel {
   position: fixed;

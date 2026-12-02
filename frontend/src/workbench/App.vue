@@ -318,6 +318,10 @@ function openSettings(tab: 'usage' | 'search' | 'mcp' | 'agent' | 'model' | 'run
   everMounted.settings = true
   settingsVisible.value = true
 }
+function openSystemResources(ev: MouseEvent) {
+  const rect = (ev.currentTarget as HTMLElement).getBoundingClientRect()
+  appEvents.emit('docmind:open-system-resources', { right: rect.right, bottom: rect.bottom })
+}
 function onOpenSettings(ev: Event) {
   const tab = (ev as CustomEvent<{ tab?: string }>).detail?.tab
   openSettings(tab === 'mcp' ? 'mcp' : tab === 'model' ? 'model' : tab === 'runtime' ? 'runtime' : 'usage')
@@ -763,7 +767,7 @@ onBeforeUnmount(() => {
              状态由那颗点表达（绿=已启用、灰=未启用），分区入口在概览页另有可达路径，
              窄屏（≤1280）本来就整颗隐藏。完整信息在 title 与分区图里。 -->
         <button
-          v-if="tree"
+          v-if="tree?.regions_enabled"
           class="wb-region-pill wb-region-icon"
           :class="{ off: !tree.regions_enabled }"
           :title="tree.regions_enabled ? `分区治理 · ${tree.regions.length} 区（点击查看分区依赖图）` : '分区未启用（点击查看分区状态）'"
@@ -929,6 +933,10 @@ onBeforeUnmount(() => {
               <span class="wb-menu-glyph" aria-hidden="true">▭</span>
               <span class="wb-menu-item-name">{{ rightRailActive ? '关闭预览侧栏' : '预览侧栏' }}</span>
             </button>
+            <button type="button" class="wb-menu-item" data-wb-chat-record title="按需查看对话、原始输出与时间线" @click="appEvents.emit('docmind:open-right-chat')">
+              <span class="wb-menu-glyph" aria-hidden="true">☷</span>
+              <span class="wb-menu-item-name">对话记录</span>
+            </button>
             <div class="wb-menu-sep" />
             <div class="wb-menu-label">开发工具与运行</div>
             <button type="button" class="wb-menu-item" title="任务与生成：任务分支、Godot 控制、ComfyUI 画图、Unreal" @click="openTE">
@@ -938,6 +946,10 @@ onBeforeUnmount(() => {
             <button type="button" class="wb-menu-item" title="GPU 监控：显存占用、任务排队、空闲自动释放" @click="openGP">
               <span class="wb-menu-glyph" aria-hidden="true">▤</span>
               <span class="wb-menu-item-name">GPU 监控</span>
+            </button>
+            <button type="button" class="wb-menu-item" data-wb-system-resources title="查看 CPU、GPU、内存、磁盘与动效降级原因" @click="openSystemResources">
+              <span class="wb-menu-glyph" aria-hidden="true">◉</span>
+              <span class="wb-menu-item-name">系统资源</span>
             </button>
             <button type="button" class="wb-menu-item" title="EDA 多模态验收：结构化报告 × 视觉回归 → 三态合并门（只判不回滚）" @click="openEV">
               <span class="wb-menu-glyph" aria-hidden="true">✓</span>

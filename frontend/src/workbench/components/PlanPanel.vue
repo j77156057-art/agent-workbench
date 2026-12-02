@@ -18,6 +18,10 @@ let poll: ReturnType<typeof setInterval> | null = null
 
 const state = computed(() => data.value?.state || null)
 const active = computed(() => !!data.value?.active)
+const waiting = computed(() => String(state.value?.status || '') === 'waiting_approval'
+  && !!state.value?.pending_confirmation)
+const confirmation = computed(() => state.value?.pending_confirmation || null)
+const resumable = computed(() => ['interrupted', 'error'].includes(String(state.value?.status || '')))
 const tasks = computed<PlanTask[]>(() => data.value?.taskbook?.items || [])
 const pending = computed(() => tasks.value.filter(
   task => !['done', 'done_pending_merge'].includes(String(task.state || '')),
@@ -29,7 +33,7 @@ const STATE_LABEL: Record<string, string> = {
 }
 
 const KIND_LABEL: Record<string, string> = {
-  start: '启动', turn: '执行轮', review: '复盘', decision: '决策', stop: '停止', error: '错误',
+  start: '启动', turn: '执行轮', review: '复盘', decision: '决策', approval: '审批', stop: '停止', error: '错误',
 }
 
 function kindLabel(value: unknown): string {
@@ -39,7 +43,10 @@ function kindLabel(value: unknown): string {
 /** 徽章讲的是「这个会话的长跑现在归谁管」，不是「这块界面在哪个产品里」——
  *  面板本来就只挂在开发台，写「仅在开发台」等于永远在说一句废话。 */
 const badge = computed(() => {
-  if (active.value) return state.value?.status === 'reviewing' ? '定期复盘中' : '运行中'
+  if (active.value) {
+    if (waiting.value) return '等待审批'
+    return state.value?.status === 'reviewing' ? '定期复盘中' : '运行中'
+  }
   const status = String(state.value?.status || '')
   if (status === 'stopped') return '已由用户停止'
   if (status === 'error') return '连续出错已停下'
@@ -106,6 +113,38 @@ async function start() {
   }
 }
 
+async function resume() {
+  if (!resumable.value || busy.value) return
+  busy.value = true
+  error.value = ''
+  notice.value = ''
+  try {
+    data.value = await planApi.resume(props.sessionId)
+    notice.value = 'Plan 已从上次中断的轮次继续'
+    schedulePoll()
+  } catch (e) {
+    error.value = (e as Error)?.message || '恢复失败'
+  } finally {
+    busy.value = false
+  }
+}
+
+async function decide(approved: boolean) {
+  if (!waiting.value || busy.value) return
+  busy.value = true
+  error.value = ''
+  notice.value = ''
+  try {
+    data.value = await planApi.decide(props.sessionId, approved)
+    notice.value = approved ? '已批准，Plan 正在继续执行' : '已拒绝，Plan 将按你的答复改用其它方案'
+    schedulePoll()
+  } catch (e) {
+    error.value = (e as Error)?.message || '提交审批失败'
+  } finally {
+    busy.value = false
+  }
+}
+
 async function stop() {
   if (!active.value || busy.value) return
   const confirmed = await askConfirm({
@@ -154,7 +193,14 @@ onBeforeUnmount(stopPoll)
     <p v-else-if="notice" class="pp-ok">{{ notice }}</p>
 
     <div class="pp-body">
-      <template v-if="!active">
+      <template v-if="!active && resumable">
+        <p class="pp-goal">{{ state?.goal }}</p>
+        <p class="pp-meta">上次执行到第 {{ state?.iteration || 0 }} 轮；任务书与决策账本都会保留。</p>
+        <button class="pp-btn pp-primary" type="button" :disabled="busy" @click="resume">
+          {{ busy ? '恢复中…' : '恢复中断的 Plan' }}
+        </button>
+      </template>
+      <template v-else-if="!active">
         <label class="pp-label">本次长跑目标</label>
         <textarea v-model="goal" class="pp-textarea" rows="4" placeholder="例如：把登录模块补完并跑通全部验收；我会离开一段时间。" />
         <div class="pp-row">
@@ -168,11 +214,22 @@ onBeforeUnmount(stopPoll)
 
       <div v-else class="pp-active">
         <div class="pp-status">
-          <span class="pp-state">{{ state?.status === 'reviewing' ? '定期复盘' : '执行中' }}</span>
+          <span class="pp-state">{{ waiting ? '等待审批' : state?.status === 'reviewing' ? '定期复盘' : '执行中' }}</span>
           <span class="pp-meta">第 {{ state?.iteration || 0 }} 轮</span>
           <button class="pp-btn pp-danger" type="button" :disabled="busy" @click="stop">停止 Plan</button>
         </div>
         <p class="pp-goal">{{ state?.goal }}</p>
+        <div v-if="waiting" class="pp-approval" role="alert">
+          <strong>{{ confirmation?.ask?.question || '这项操作需要你的审批' }}</strong>
+          <p v-if="confirmation?.action" class="pp-meta">操作：{{ confirmation.action }}</p>
+          <p v-if="confirmation?.text" class="pp-last">{{ confirmation.text }}</p>
+          <div class="pp-row">
+            <button class="pp-btn pp-primary" type="button" :disabled="busy" @click="decide(true)">
+              {{ busy ? '提交中…' : '批准并继续' }}
+            </button>
+            <button class="pp-btn pp-danger" type="button" :disabled="busy" @click="decide(false)">拒绝并继续</button>
+          </div>
+        </div>
         <p v-if="state?.next_review_at" class="pp-meta">下次复盘：{{ timeLabel(state.next_review_at) }}</p>
         <p v-if="state?.last_final" class="pp-last">{{ state.last_final }}</p>
       </div>
@@ -277,6 +334,8 @@ onBeforeUnmount(stopPoll)
 .pp-primary { margin-left: auto; border-color: var(--accent); color: var(--accent); }
 .pp-danger { color: var(--danger); }
 .pp-active { border: 1px solid var(--border); border-radius: 8px; padding: 8px; margin: 8px 0; background: var(--bg); }
+.pp-approval { margin-top: 8px; padding: 8px; border: 1px solid var(--amber); border-radius: 8px; background: var(--bg); }
+.pp-approval strong { color: var(--amber); }
 .pp-status { display: flex; align-items: center; gap: 8px; }
 .pp-status .pp-btn { margin-left: auto; }
 .pp-state { color: var(--green); font-weight: 600; }

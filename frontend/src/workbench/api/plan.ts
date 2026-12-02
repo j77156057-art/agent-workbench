@@ -20,6 +20,18 @@ export interface PlanLogRow {
   taskbook?: Record<string, unknown>
 }
 
+export interface PlanConfirmation {
+  type?: string
+  text?: string
+  action?: string
+  ask?: {
+    kind?: string
+    question?: string
+    options?: { label?: string; value?: string }[]
+    allow_free_text?: boolean
+  }
+}
+
 export interface PlanState {
   id?: string
   project?: string
@@ -32,6 +44,8 @@ export interface PlanState {
   next_review_at?: string
   last_final?: string
   last_error?: string
+  pending_confirmation?: PlanConfirmation | null
+  approval_response?: string
   stop_reason?: string
   user_stop?: boolean
   created?: string
@@ -65,11 +79,25 @@ export const planApi = {
       }),
     })
   },
+  resume(sessionId: string): Promise<PlanStatus> {
+    return planRequest('/api/plan/resume', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ session_id: sessionId }),
+    })
+  },
   stop(sessionId: string): Promise<PlanStatus> {
     return planRequest('/api/plan/stop', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ session_id: sessionId, confirm: true }),
+    })
+  },
+  decide(sessionId: string, approved: boolean, response = ''): Promise<PlanStatus> {
+    return planRequest('/api/plan/decide', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ session_id: sessionId, approved, response }),
     })
   },
   status(sessionId: string): Promise<PlanStatus> {

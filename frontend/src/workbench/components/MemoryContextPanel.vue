@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { askConfirm, askPrompt } from '../composables/dialogs'
 import { memoryPanelApi, agentApi } from '../api'
 import MemoryOverview from './MemoryOverview.vue'
@@ -13,9 +13,10 @@ import type {
   MemoryPanelItem,
   MemoryPanelTaskItem,
   MemoryPinnedEntry,
+  MemoryUtility,
 } from '../api'
 
-const props = withDefaults(defineProps<{ visible: boolean; sessionId: string; agentId?: string; agentLabel?: string; embedded?: boolean }>(), { agentId: 'main', agentLabel: '平台助手', embedded: false })
+const props = withDefaults(defineProps<{ visible: boolean; sessionId: string; agentId?: string; agentLabel?: string; embedded?: boolean; taskText?: string }>(), { agentId: 'main', agentLabel: '平台助手', embedded: false, taskText: '' })
 const emit = defineEmits<{ (e: 'close'): void }>()
 
 const mode = ref<'next' | 'last'>('next')
@@ -69,7 +70,14 @@ const l4Items = computed(() => (current.value?.items || []) as MemoryPanelHook[]
 const l3Items = computed(() => (current.value?.items || []) as MemoryPanelTaskItem[])
 const l4Errors = computed(() => (current.value?.errors || []) as Array<Record<string, unknown>>)
 const l4ProjectErrors = computed(() => (current.value?.project_errors || []) as Array<Record<string, unknown>>)
-const retrievableItems = computed(() => (current.value?.retrievable_items || []) as Array<Record<string, unknown>>)
+const retrievableItems = computed(() => (current.value?.retrievable_items || []) as MemoryPanelItem[])
+let utilityTimer: ReturnType<typeof setTimeout> | undefined
+watch(() => props.taskText, () => {
+  if (!props.visible || mode.value !== 'next') return
+  if (utilityTimer) clearTimeout(utilityTimer)
+  utilityTimer = setTimeout(() => { void load('next', true) }, 350)
+})
+onBeforeUnmount(() => { if (utilityTimer) clearTimeout(utilityTimer) })
 
 /** 漏斗的渲染序列：七级之间按后端标的 `handoffs` 插入「跨单位」分隔，
  *  免得把「3 个回合拿到回执」和「0 个条目被采纳」读成同一条链断了一格。 */
@@ -122,6 +130,18 @@ const linkTypes = ref<Record<string, string>>({})
 
 const STATE_LABELS: Record<string, string> = {
   todo: '待办', doing: '进行中', done_pending_merge: '待验收', done: '已完成',
+}
+
+const UTILITY_LABELS: Record<string, string> = {
+  useful_now: '当前有用', useful_later: '稍后有用', needs_validation: '待验证', suppress: '不建议注入', unknown: '待评估',
+}
+function utilityLabel(utility?: MemoryUtility): string {
+  if (!utility) return ''
+  const score = typeof utility.score === 'number' ? ` · ${Math.round(utility.score * 100)}` : ''
+  return `${UTILITY_LABELS[String(utility.status || 'unknown')] || '待评估'}${score}`
+}
+function utilityReason(utility?: MemoryUtility): string {
+  return (utility?.reasons || []).map(row => row.detail || row.code || '').filter(Boolean).join('；')
 }
 
 function stateLabel(state: unknown): string {
@@ -212,7 +232,7 @@ async function load(nextMode: 'next' | 'last' = mode.value, prefetch = false) {
       })
     const [inspectResult, result, pinnedResult] = await Promise.all([
       inspectPromise,
-      memoryPanelApi.context(sessionId, nextMode, agentId),
+      memoryPanelApi.context(sessionId, nextMode, agentId, props.taskText),
       memoryPanelApi.pinned(sessionId, agentId).catch((e: unknown) => ({
         ok: false,
         error: (e as Error)?.message || '固定事实读取失败',
@@ -1067,6 +1087,7 @@ async function reindex() {
         <div v-for="item in shownItems" :key="String(item.id)" class="mp-item">
           <div class="mp-item-head">
             <span>{{ item.kind === 'lesson' ? '教训' : '事实' }} · 置信 {{ Number(item.confidence || 0).toFixed(2) }} · 关联 {{ (item.edges || []).length }}</span>
+            <span v-if="item.utility" class="mp-utility" :class="`is-${item.utility.status}`" :title="utilityReason(item.utility)">{{ utilityLabel(item.utility) }}</span>
             <label class="mp-pin"><input type="checkbox" :checked="!!item.pinned" @change="togglePin(item)" /> pin</label>
           </div>
           <textarea v-model="itemDrafts[String(item.id)]" class="mp-textarea" :rows="4" :disabled="mode === 'last'" />
@@ -1101,6 +1122,7 @@ async function reindex() {
           <div v-for="item in retrievableItems" :key="String(item.id)" class="mp-item">
             <div class="mp-item-head">
               <span>{{ item.scope === 'global' ? '共享' : '项目候选' }} · {{ item.kind === 'lesson' ? '教训' : '事实' }} · 置信 {{ Number(item.confidence || 0).toFixed(2) }}</span>
+              <span v-if="item.utility" class="mp-utility" :class="`is-${item.utility.status}`" :title="utilityReason(item.utility)">{{ utilityLabel(item.utility) }}</span>
               <span v-if="item.edges" class="mp-hint">关联 {{ item.edges }}</span>
             </div>
             <p class="mp-body-text">{{ item.body }}</p>
@@ -1121,6 +1143,7 @@ async function reindex() {
         <div v-for="item in shownItems" :key="String(item.id)" class="mp-item">
           <div class="mp-item-head">
             <span>{{ item.kind === 'lesson' ? '教训' : '事实' }} · {{ item.updated || '更新时间未记录' }}</span>
+            <span v-if="item.utility" class="mp-utility" :class="`is-${item.utility.status}`" :title="utilityReason(item.utility)">{{ utilityLabel(item.utility) }}</span>
             <span v-if="item.legacy_unclassified" class="mp-hint">历史未分类</span>
           </div>
           <p class="mp-body-text">{{ item.title }}</p>
@@ -1273,6 +1296,11 @@ async function reindex() {
 .mp-pin { display: inline-flex; align-items: center; gap: var(--mi-space-1); cursor: pointer; }
 .mp-pin input { accent-color: var(--mi-accent); }
 .mp-warn { color: var(--mi-warning); font-size: var(--mi-fs-secondary); }
+.mp-utility { flex: 0 0 auto; padding: 0 var(--mi-space-2); border: var(--mi-border-width) solid var(--mi-border-subtle); border-radius: var(--mi-radius-control); font-size: var(--mi-fs-caption); line-height: 1.6; color: var(--mi-text-muted); }
+.mp-utility.is-useful_now { color: var(--mi-success); border-color: var(--mi-success); }
+.mp-utility.is-useful_later { color: var(--mi-accent); border-color: var(--mi-accent); }
+.mp-utility.is-needs_validation { color: var(--mi-warning); border-color: var(--mi-warning); }
+.mp-utility.is-suppress { color: var(--mi-danger); border-color: var(--mi-danger); }
 .mp-funnel { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 var(--mi-space-5); }
 .mp-funnel-step { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: baseline; gap: var(--mi-space-2); padding: var(--mi-space-2) 0; border-bottom: var(--mi-border-width) solid var(--mi-border-subtle); color: var(--mi-text-secondary); font-size: var(--mi-fs-secondary); }
 .mp-funnel-step strong { color: var(--mi-text); font-family: var(--mi-font-mono); font-variant-numeric: tabular-nums; }

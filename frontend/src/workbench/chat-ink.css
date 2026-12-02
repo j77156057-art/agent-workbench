@@ -87,77 +87,6 @@
 /* 「停止」态不该被压成圆形图标态：它是另一个动作 */
 .cd-dock .cd-send.cd-stop { position: static; width: auto; height: 36px; border-radius: var(--r-md); font-size: var(--fs-md); }
 
-/* ---------------------------------------------------------------- 空态 */
-.cd-dock .cd-empty {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 10px;
-  padding: 26px 16px 18px;
-  text-align: center;
-}
-.cd-dock .cd-empty-mark {
-  width: 44px;
-  height: 44px;
-  border-radius: 13px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  background: var(--accent);
-  color: var(--accent-ink);
-  font-size: var(--fs-md);
-  font-weight: 700;
-  letter-spacing: .04em;
-  box-shadow: 0 6px 18px color-mix(in srgb, var(--accent) 28%, transparent);
-}
-.cd-dock .cd-empty-title {
-  font-family: var(--font-read, inherit);
-  font-size: var(--fs-h2);
-  font-weight: 700;
-  color: var(--text);
-  letter-spacing: .01em;
-  line-height: 1.35;
-}
-.cd-dock .cd-empty-sub {
-  margin: 0 0 6px;
-  color: var(--text-muted);
-  font-size: var(--fs-sm);
-}
-.cd-dock .cd-quicks {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
-  width: 100%;
-  max-width: 560px;
-}
-.cd-dock .cd-quick {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  align-items: flex-start;
-  padding: 10px 12px;
-  border: 1px solid var(--border);
-  border-radius: var(--r-md);
-  background: var(--surface);
-  color: var(--text);
-  font-size: var(--fs-sm);
-  font-weight: 600;
-  text-align: left;
-  cursor: pointer;
-  transition: border-color .16s, background .16s, transform .16s;
-}
-.cd-dock .cd-quick:hover {
-  border-color: var(--accent);
-  background: color-mix(in srgb, var(--accent) 6%, var(--surface));
-  transform: translateY(-1px);
-}
-.cd-dock .cd-quick-hint {
-  color: var(--text-muted);
-  font-size: var(--fs-cap);
-  font-weight: 400;
-  line-height: 1.5;
-}
-
 /* ---------------------------------------------------------------- 本轮过程
    「本轮过程」原本是一摞带边框的工具卡（每条工具调用一个矩形），与工作台
    整体的「冷白 + 细线 + 无框」气质不合 —— 过程是流动的时间线，不是卡片墙。
@@ -209,27 +138,4 @@
   font-size: var(--fs-micro);
   line-height: 1.6;
   text-align: right;
-}
-
-/* ---------------------------------------------------------------- 底部免责行 */
-.cd-dock .cd-foot-note {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 0 14px 8px;
-  color: var(--text-faint);
-  font-size: var(--fs-cap);
-}
-.cd-dock .cd-foot-note .cd-foot-left { display: inline-flex; align-items: center; gap: 6px; }
-.cd-dock .cd-foot-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--green);
-}
-.cd-dock .cd-foot-dot.busy { background: var(--accent); }
-.cd-dock .cd-foot-spacer { flex: 1 1 auto; }
-
-@media (max-width: 720px) {
-  .cd-dock .cd-quicks { grid-template-columns: minmax(0, 1fr); }
 }

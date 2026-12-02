@@ -1,6 +1,7 @@
 // Agent 策略 / 审批 / 工作流全量类型与 API（由原 workbench/api.ts 按域切分；调用方继续从 barrel ../api 引入）。
 import { getProjectId, rawJson, request } from './_base'
 import { openSse } from './sse'
+import type { EvalResult } from './evaluation'
 
 // ---------------------------------------------------------------- Agent 策略 / 审批（P4 收口）
 // 对应后端 /api/agent/*。这些是**项目作用域**请求（审批/授权针对当前项目的外部文件），
@@ -9,10 +10,6 @@ import { openSse } from './sse'
 export interface AgentRoutingResp { ok?: boolean; auto_cloud_enabled?: boolean }
 export interface AgentConnectorInfo { key: string; label: string; enabled: boolean }
 export interface AgentConnectorsResp { ok?: boolean; connectors?: AgentConnectorInfo[] }
-export interface AgentApproval { id: string; status: string; summary?: string; diff?: string; paths?: string[] }
-export interface AgentApprovalsResp { ok?: boolean; approvals?: AgentApproval[] }
-export interface AgentPermissionResp { ok?: boolean; recorded?: boolean; reason?: string }
-export interface AgentApprovalCreateResp { ok?: boolean; approval?: AgentApproval; error?: string }
 export interface AgentGateRequest { id: string; action: string; target: string; risk?: string; created_at?: string }
 export interface AgentGateRequestsResp { ok?: boolean; items?: AgentGateRequest[]; error?: string }
 export interface ProjectProfileMcp {
@@ -152,11 +149,15 @@ export interface WorkflowEvaluation {
   workflow_id?: string
   passed?: boolean
   score?: number
-  checks?: Array<{ name?: string; ok?: boolean; detail?: string }>
+  checks?: Array<{ name?: string; id?: string; kind?: string; status?: string; ok?: boolean; detail?: string }>
   task_count?: number
   steps?: number
   replans?: number
   metrics?: Record<string, number | boolean>
+  protocol_version?: string
+  eval_id?: string
+  status?: string
+  result?: EvalResult
 }
 export interface WorkflowSelfReview {
   status?: 'ready' | 'in_progress' | string
@@ -323,22 +324,6 @@ export const agentApi = {
   /** 已接入的外部工具（连接器）列表。 */
   connectors(): Promise<AgentConnectorsResp> {
     return rawJson<AgentConnectorsResp>('/api/agent/connectors')
-  },
-  /** 外部文件改动审批列表。 */
-  approvals(): Promise<AgentApprovalsResp> {
-    return rawJson<AgentApprovalsResp>('/api/agent/approvals')
-  },
-  /** 为「项目外文件」发起改动审批请求。 */
-  requestApproval(paths: string[], summary: string): Promise<AgentApprovalCreateResp> {
-    return rawJson<AgentApprovalCreateResp>('/api/agent/approvals', { paths, summary })
-  },
-  /** 记录/查询「允许修改项目外文件」的授权。 */
-  permission(payload: { path: string; allow_external: boolean; approved: boolean }): Promise<AgentPermissionResp> {
-    return rawJson<AgentPermissionResp>('/api/agent/permission', payload)
-  },
-  /** 审批决定：approved / rejected。 */
-  decide(id: string, status: string): Promise<{ ok?: boolean }> {
-    return rawJson<{ ok?: boolean }>('/api/agent/approvals/decide', { id, status })
   },
   /** 当前项目等待用户确认的工具动作（例如桌面点击/输入/保存）。 */
   approvalRequests(): Promise<AgentGateRequestsResp> {

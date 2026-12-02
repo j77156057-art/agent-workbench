@@ -12,8 +12,9 @@ const props = withDefaults(defineProps<{
   memorySessionId: string
   agentId?: string
   agentLabel?: string
+  taskText?: string
   askHost?: boolean
-}>(), { agentId: 'main', agentLabel: '平台助手', askHost: false })
+}>(), { agentId: 'main', agentLabel: '平台助手', taskText: '', askHost: false })
 
 // withDefaults 只对 undefined 兜底：宿主可能传 ''（还没选过 Agent）。
 // 空 id 会被 MemoryContextPanel 当成子 Agent（agentScoped = id !== 'main'），
@@ -101,6 +102,7 @@ const shellStyle = computed(() => (
         :session-id="props.memorySessionId"
         :agent-id="panelAgentId"
         :agent-label="panelAgentLabel"
+        :task-text="props.taskText"
         embedded
       />
     </div>

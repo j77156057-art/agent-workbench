@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { loadMotionProfile, motionRuntime } from '../motionRuntime'
+import { appEvents } from '../eventBus'
 
 const open = ref(false)
 const chipRef = ref<HTMLButtonElement | null>(null)
@@ -26,7 +27,7 @@ const chipText = computed(() => {
   return `资源正常 · ${tierLabel.value}`
 })
 
-const isProblem = computed(() => motionRuntime.degraded || motionRuntime.tier === 'low')
+const isProblem = computed(() => motionRuntime.degraded)
 
 /** 把 kind + 实测值压成一句可读原因，供 chip 的 title / 弹层首行使用。 */
 function shortReason(kind: string, value: string): string {
@@ -122,27 +123,39 @@ function refreshLive() {
 }
 
 const POPOVER_W = 360
-function place() {
+let menuAnchor: { right: number; bottom: number } | null = null
+function place(anchor?: { right: number; bottom: number }) {
   const rect = chipRef.value?.getBoundingClientRect()
-  if (!rect) return
-  // 贴着胶囊右侧展开：旧版按 right 对齐会从按钮向左跨到文件树上（x=116–476），
-  // 一打开就把资源管理器/项目卡盖住。右侧不够时才回退到左侧，并夹在视口内。
+  const target = anchor || menuAnchor || rect
+  if (!target) return
+  const fromMenu = !!(anchor || menuAnchor)
   const gap = 8
-  const preferred = Math.round(rect.right + gap)
+  // 顶栏胶囊从右侧展开；更多菜单入口则对齐菜单项右缘，避免弹层跨到文件树。
+  const preferred = fromMenu ? Math.round(target.right - POPOVER_W) : Math.round(target.right + gap)
   const maxLeft = Math.max(gap, window.innerWidth - POPOVER_W - gap)
-  const left = preferred <= maxLeft ? preferred : Math.max(gap, Math.round(rect.left - POPOVER_W - gap))
+  const fallback = 'left' in target ? target.left - POPOVER_W - gap : target.right - POPOVER_W - gap
+  const left = preferred <= maxLeft ? preferred : Math.max(gap, Math.round(fallback))
   popStyle.value = {
-    top: `${Math.round(rect.bottom + 6)}px`,
+    top: `${Math.round(target.bottom + 6)}px`,
     left: `${left}px`,
   }
 }
 
 function toggle() {
+  menuAnchor = null
   open.value = !open.value
   if (open.value) {
     refreshLive()
     place()
   }
+}
+
+let offOpen: (() => void) | null = null
+function openFromMenu(anchor: { right: number; bottom: number }) {
+  menuAnchor = anchor
+  open.value = true
+  refreshLive()
+  place(anchor)
 }
 
 function onResize() {
@@ -152,18 +165,20 @@ function onResize() {
 onMounted(() => {
   void loadMotionProfile()
   refreshLive()
+  offOpen = appEvents.on('docmind:open-system-resources', openFromMenu)
   timer = window.setInterval(refreshLive, 1000)
   window.addEventListener('resize', onResize)
 })
 
 onBeforeUnmount(() => {
+  offOpen?.()
   window.clearInterval(timer)
   window.removeEventListener('resize', onResize)
 })
 </script>
 
 <template>
-  <span class="msb-wrap">
+  <span v-if="isProblem" class="msb-wrap">
     <button
       ref="chipRef"
       type="button"
@@ -176,50 +191,50 @@ onBeforeUnmount(() => {
       <i class="msb-dot" aria-hidden="true" />
       <span class="msb-text">{{ chipText }}</span>
     </button>
-
-    <Teleport to="body">
-      <div v-if="open" class="msb-backdrop" @click="open = false" />
-      <div
-        v-if="open"
-        class="msb-pop"
-        :style="popStyle"
-        role="dialog"
-        aria-label="系统资源与动效降级原因"
-        @click.stop
-      >
-        <header class="msb-pop-head">
-          <strong>系统资源 · {{ tierLabel }}</strong>
-          <span class="msb-pop-state" :class="{ bad: isProblem }">
-            {{ motionRuntime.degraded ? '已降级' : '正常' }}
-          </span>
-        </header>
-
-        <p v-if="reasonChain" class="msb-reason">{{ reasonChain }}</p>
-
-        <dl class="msb-rows">
-          <div><dt>CPU</dt><dd>{{ cpuLine }}</dd></div>
-          <div><dt>GPU</dt><dd :class="{ 'is-muted': !motionRuntime.resources?.gpu.available }">{{ gpuLine }}</dd></div>
-          <div><dt>内存</dt><dd>{{ memoryLine }}</dd></div>
-          <div><dt>磁盘</dt><dd>{{ diskLine }}</dd></div>
-        </dl>
-
-        <div class="msb-detail">
-          <p v-for="reason in motionRuntime.reasons" :key="reason.kind + reason.value" class="msb-detail-row">
-            <span>{{ reason.detail }}</span>
-            <small>{{ reason.value }} · 阈值 {{ reason.threshold }}</small>
-          </p>
-          <p v-if="!motionRuntime.reasons.length" class="msb-detail-row">
-            <span>{{ motionRuntime.loaded ? '没有触发降级的证据' : '正在读取能力画像…' }}</span>
-          </p>
-        </div>
-
-        <footer class="msb-pop-foot">
-          <span>采样 {{ motionRuntime.resources?.sampled_at || '—' }}</span>
-          <span>刷新 {{ motionRuntime.refreshMs.toFixed(1) }}ms</span>
-        </footer>
-      </div>
-    </Teleport>
   </span>
+
+  <Teleport to="body">
+    <div v-if="open" class="msb-backdrop" @click="open = false" />
+    <div
+      v-if="open"
+      class="msb-pop"
+      :style="popStyle"
+      role="dialog"
+      aria-label="系统资源详情"
+      @click.stop
+    >
+      <header class="msb-pop-head">
+        <strong>系统资源 · {{ tierLabel }}</strong>
+        <span class="msb-pop-state" :class="{ bad: isProblem }">
+          {{ motionRuntime.degraded ? '已降级' : '正常' }}
+        </span>
+      </header>
+
+      <p v-if="reasonChain" class="msb-reason">{{ reasonChain }}</p>
+
+      <dl class="msb-rows">
+        <div><dt>CPU</dt><dd>{{ cpuLine }}</dd></div>
+        <div><dt>GPU</dt><dd :class="{ 'is-muted': !motionRuntime.resources?.gpu.available }">{{ gpuLine }}</dd></div>
+        <div><dt>内存</dt><dd>{{ memoryLine }}</dd></div>
+        <div><dt>磁盘</dt><dd>{{ diskLine }}</dd></div>
+      </dl>
+
+      <div class="msb-detail">
+        <p v-for="reason in motionRuntime.reasons" :key="reason.kind + reason.value" class="msb-detail-row">
+          <span>{{ reason.detail }}</span>
+          <small>{{ reason.value }} · 阈值 {{ reason.threshold }}</small>
+        </p>
+        <p v-if="!motionRuntime.reasons.length" class="msb-detail-row">
+          <span>{{ motionRuntime.loaded ? '没有触发降级的证据' : '正在读取能力画像…' }}</span>
+        </p>
+      </div>
+
+      <footer class="msb-pop-foot">
+        <span>采样 {{ motionRuntime.resources?.sampled_at || '—' }}</span>
+        <span>刷新 {{ motionRuntime.refreshMs.toFixed(1) }}ms</span>
+      </footer>
+    </div>
+  </Teleport>
 </template>
 
 <style scoped>

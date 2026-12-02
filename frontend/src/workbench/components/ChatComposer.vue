@@ -2,7 +2,7 @@
 // P0 对话输入条（薄封装）：只持有两个隐藏 file input 与 textarea 焦点；
 // 附件列表/视频分析/发送判定等状态与逻辑全部留在 ChatDock 父级，
 // 事件经显式 emit 上抛，避免父子双数据源。
-import { ref, computed } from 'vue'
+import { ref, computed, onBeforeUnmount, onMounted } from 'vue'
 import type { ContextUsage } from '../api'
 
 const props = defineProps<{
@@ -18,7 +18,6 @@ const props = defineProps<{
   thinkingSupported: boolean
   thinkingEffective: boolean
   thinkingNative: boolean
-  thinkingMode: string
   thinkingLevel: string
   thinkingAdjustable: boolean
   thinkingTitle: string
@@ -70,7 +69,24 @@ function onThinkingChipClick() {
 const inputEl = ref<HTMLTextAreaElement | null>(null)
 const imageInput = ref<HTMLInputElement | null>(null)
 const videoInput = ref<HTMLInputElement | null>(null)
+const moreTools = ref<HTMLDetailsElement | null>(null)
 
+function closeMoreTools() {
+  if (moreTools.value) moreTools.value.open = false
+}
+function openMemory() {
+  closeMoreTools()
+  emit('memory')
+}
+function openPlan() {
+  closeMoreTools()
+  emit('plan')
+}
+function onDocumentPointerDown(event: PointerEvent) {
+  if (moreTools.value?.open && !moreTools.value.contains(event.target as Node)) closeMoreTools()
+}
+onMounted(() => document.addEventListener('pointerdown', onDocumentPointerDown))
+onBeforeUnmount(() => document.removeEventListener('pointerdown', onDocumentPointerDown))
 function focus() { inputEl.value?.focus() }
 defineExpose({ focus })
 
@@ -176,43 +192,20 @@ function onVideoPick(ev: Event) {
         <span v-else-if="thinkingAdjustable" class="cd-chip-badge">{{ thinkingLevelLabel }}</span>
         <span v-else class="cd-switch" :class="{ on: thinkingEffective }"><i /></span>
       </button>
-      <span v-else class="cd-chip cd-chip-off" :title="thinkingTitle">
-        <svg width="12" height="12" viewBox="0 0 12 12">
-          <path d="M6 1 L7.1 4.9 L11 6 L7.1 7.1 L6 11 L4.9 7.1 L1 6 L4.9 4.9 Z" fill="none" stroke="currentColor" stroke-width="1" stroke-linejoin="round"/>
-        </svg>
-        <span>深度思考</span>
-        <span class="cd-chip-badge">{{ thinkingMode === 'unknown' ? '待确认' : '不支持' }}</span>
-      </span>
-
-      <!-- 记忆 v2：打开右侧上下文面板，查看/编辑各层实际注入的内容 -->
-      <button
-        class="cd-chip"
-        type="button"
-        title="查看本窗口装载的记忆并直接编辑"
-        aria-label="上下文记忆"
-        @click="emit('memory')"
-      >
-        <svg width="12" height="12" viewBox="0 0 12 12">
-          <path d="M2 1.5h5.2a1.3 1.3 0 0 1 1.3 1.3v7.7H3.3A1.3 1.3 0 0 1 2 9.2z" fill="none" stroke="currentColor" stroke-width="1"/>
-          <path d="M3.5 3.8h4M3.5 5.8h4" stroke="currentColor" stroke-width="1" stroke-linecap="round"/>
-        </svg>
-        <span>记忆</span>
-      </button>
-
-      <!-- Plan 长跑：无人值守连续执行任务书；后端只在开发台表面开放 -->
-      <button
-        class="cd-chip"
-        type="button"
-        title="Plan 长跑：连续执行任务书直到全部划掉，之后定期复盘；只有你能停止"
-        aria-label="Plan 长跑"
-        @click="emit('plan')"
-      >
-        <svg width="12" height="12" viewBox="0 0 12 12">
-          <path d="M3 1 v10" stroke="currentColor" stroke-width="1" stroke-linecap="round"/>
-          <path d="M3.6 1.8h5.2L7.2 4l1.6 2.2H3.6z" fill="none" stroke="currentColor" stroke-width="1" stroke-linejoin="round"/>
-        </svg>
-        <span>长跑</span>
-      </button>
+      <details ref="moreTools" class="cd-more" @keydown.esc="closeMoreTools">
+        <summary class="cd-chip cd-more-summary" title="更多工具">
+          <span>更多</span>
+          <svg width="9" height="9" viewBox="0 0 9 9" aria-hidden="true"><path d="M2 3.2 L4.5 5.7 L7 3.2" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </summary>
+        <div class="cd-more-menu">
+          <button type="button" class="cd-more-item" title="查看本窗口装载的记忆并直接编辑" aria-label="上下文记忆" @click="openMemory">
+            <span><b>上下文记忆</b><small>查看实际注入的内容</small></span>
+          </button>
+          <button type="button" class="cd-more-item" title="连续执行任务书，直到全部完成；只有你能停止" aria-label="Plan 长跑" @click="openPlan">
+            <span><b>Plan 长跑</b><small>无人值守连续执行任务</small></span>
+          </button>
+        </div>
+      </details>
 
       <!-- 上下文窗口占用：按当前模型真实窗口估算，65% 转黄、80%（压缩触发线）转红 -->
       <span
@@ -295,7 +288,7 @@ function onVideoPick(ev: Event) {
   font-size: var(--fs-cap); line-height: 1; cursor: pointer;
   max-width: 60%;
 }
-.cd-chip:hover:not(:disabled):not(.cd-chip-off) { border-color: var(--border-strong); color: var(--text); background: var(--bg-hover); }
+.cd-chip:hover:not(:disabled) { border-color: var(--border-strong); color: var(--text); background: var(--bg-hover); }
 /* 禁用态此前没有任何视觉差别（只有 .cd-send:disabled 有），图片/视频按钮在演示模式
    下看着和可点一样。语音不可用那颗更需要看得出来是「不能点」。
    .55 而不是 .4：禁用态虽豁免 AA，但这颗的文案本身就是给人读的。 */
@@ -311,9 +304,32 @@ function onVideoPick(ev: Event) {
   background: color-mix(in srgb, var(--accent) 7%, transparent);
 }
 .cd-chip-native { color: var(--tool); border-color: var(--tool); background: color-mix(in srgb, var(--tool) 8%, transparent); }
-.cd-chip-off { opacity: .6; cursor: default; }
 .cd-chip-badge { font-size: var(--fs-cap); color: var(--text-faint); }
 .cd-chip-native .cd-chip-badge { color: var(--tool); }
+
+.cd-more { position: relative; display: inline-flex; }
+.cd-more-summary { list-style: none; cursor: pointer; }
+.cd-more-summary::-webkit-details-marker { display: none; }
+.cd-more[open] .cd-more-summary { color: var(--text); border-color: var(--border-strong); background: var(--bg-hover); }
+.cd-more-menu {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 8px);
+  z-index: 80;
+  width: 220px;
+  max-width: calc(100vw - 28px);
+  padding: 4px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-md);
+  background: var(--bg-raised);
+  box-shadow: var(--mi-shadow-pop);
+}
+.cd-more-item { width: 100%; display: flex; padding: 8px 10px; text-align: left; border: 0; border-radius: var(--r-sm); background: none; color: var(--text); cursor: pointer; }
+.cd-more-item:hover { background: var(--bg-hover); }
+.cd-more-item > span { display: flex; flex-direction: column; gap: 2px; }
+.cd-more-item b { font-size: var(--fs-md); font-weight: 500; line-height: 1.5; }
+.cd-more-item small { color: var(--text-muted); font-size: var(--fs-sm); line-height: 1.5; }
+.cd-more-item:focus-visible { outline: 2px solid var(--accent-text); outline-offset: -2px; }
 
 /* 迷你开关 */
 .cd-switch {

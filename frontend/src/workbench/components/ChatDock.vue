@@ -10,6 +10,7 @@ import { aiApi, voiceApi, agentApi, visionApi, contextApi, harnessApi, modelApi,
 import type { ContextUsage, SessionInfo } from '../api'
 import type { SseEvent } from '../api'
 import { appEvents } from '../eventBus'
+import { shouldUseServerRecorder } from '../voiceCapture'
 import type { ChatUiContext } from '../previewFeedback'
 import type { FocusChatDetail } from '../eventBus'
 import { demoMode } from '../composables/demo'
@@ -108,6 +109,23 @@ const voiceHint = computed(() => {
   return `语音协作不可用：${missing.join('；')}。两条通路上打通任意一条即可（换 Edge / Chrome，或在设置里配好语音服务）。`
 })
 const voiceTtsConfigured = ref(false)
+const voiceStatusLoaded = ref(false)
+let voiceStatusSeq = 0
+async function refreshVoiceStatus() {
+  const seq = ++voiceStatusSeq
+  try {
+    const status = await voiceApi.status()
+    if (seq !== voiceStatusSeq) return
+    voiceTtsConfigured.value = !!status.tts_configured
+    voiceSttConfigured.value = !!status.stt_configured
+    voiceStatusLoaded.value = true
+  } catch {
+    if (seq !== voiceStatusSeq) return
+    voiceTtsConfigured.value = false
+    voiceSttConfigured.value = false
+    voiceStatusLoaded.value = true
+  }
+}
 const voiceForwardQueue = ref<string[]>([])
 const voiceCompanionBusy = ref(false)
 const voiceMainResult = ref('')
@@ -157,9 +175,11 @@ async function companionVoice(text: string) {
 }
 function toggleVoice() {
   if (!voiceSupported.value) return
+  if (!voiceStatusLoaded.value) { void refreshVoiceStatus(); return }
   if (voiceRecognition) { voiceRecognition.stop(); voiceRecognition = null; voiceActive.value = false; return }
   const Recognition = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition
-  if (!Recognition && typeof navigator !== 'undefined' && navigator.mediaDevices?.getUserMedia) {
+  const canRecord = typeof navigator !== 'undefined' && !!navigator.mediaDevices?.getUserMedia
+  if (shouldUseServerRecorder(voiceSttConfigured.value, !!Recognition, canRecord)) {
     void navigator.mediaDevices.getUserMedia({ audio: true }).then(stream => {
       const chunks: Blob[] = []
       voiceRecorder = new MediaRecorder(stream)
@@ -176,6 +196,11 @@ function toggleVoice() {
     }).catch(() => { voiceActive.value = false })
     return
   }
+  if (voiceSttConfigured.value) {
+    void speakVoiceText('当前浏览器无法录制音频，请检查麦克风权限。')
+    return
+  }
+  if (!Recognition) return
   const rec = new Recognition(); rec.lang = 'zh-CN'; rec.continuous = true; rec.interimResults = true
   rec.onresult = (event: any) => {
     let interim = ''
@@ -661,17 +686,6 @@ const composerEl = ref<InstanceType<typeof ChatComposer> | null>(null)
 const composerHeight = ref(0)
 let composerRO: ResizeObserver | null = null
 function focusComposer() { composerEl.value?.focus() }
-/** 空态的快捷问题（2026-10-20）：点一下就落到输入框里，不自动发送 ——
- *  用户可能想先改一改措辞。与概览页「试试问 AI」同一批问题。
- *  2026-11-20：改成「标题 + 一行说明」的卡片式（墨屿质感层），标题给动作、
- *  说明给边界，避免只丢一个干巴巴的短句让人猜。 */
-const QUICK_PROMPTS = [
-  { title: '梳理项目结构', hint: '按目录讲清这个仓库怎么组织', ask: '梳理项目结构' },
-  { title: '解释当前文件', hint: '打开的文件在做什么、为什么这么写', ask: '解释当前文件' },
-  { title: '分析报错原因', hint: '从报错一路挖到根因，不停在表面', ask: '分析报错原因' },
-  { title: '跑一次验证', hint: '真跑测试或构建，用结果说话', ask: '跑一次验证' },
-]
-function askQuick(q: string) { input.value = q; focusComposer() }
 const pendingImages = ref<File[]>([])
 const attachmentError = ref('')
 const videoBusy = ref(false)
@@ -705,6 +719,7 @@ const {
 } = useModelConfig({
   onSaved: () => {
     clearMessages()
+    void refreshVoiceStatus()
     // 切模型后窗口可能大变（如 16k → 256k）：立即重拉用量，避免仍显示旧窗口的剩余量
     void loadContextUsage()
   },
@@ -1165,6 +1180,7 @@ let projectSwitchSeq = 0
  *  继续复用旧 session id 会把新项目的对话写进旧项目，新项目自己刷新后反而看不到。
  *  因此按项目切换/恢复各自会话；没有记录的才新建。 */
 async function onProjectChanged() {
+  void refreshVoiceStatus()
   if (props.scope !== 'default') { resetChatContext(); return }
   const seq = ++projectSwitchSeq
   const project = getProjectId()
@@ -1692,10 +1708,7 @@ onMounted(() => {
   if (props.scope === 'panel') emit('session', currentSessionId())
   // 语音能力探测不再按 scope 门控：cockpit scope 已不存在，
   // 只在 cockpit 下探测等于**永远探测不到**，后端配了 STT/TTS 也用不上。
-  void voiceApi.status().then(status => {
-    voiceTtsConfigured.value = !!status.tts_configured
-    voiceSttConfigured.value = !!status.stt_configured
-  }).catch(() => { voiceTtsConfigured.value = false })
+  void refreshVoiceStatus()
   // 全局事件统一走类型化事件总线（eventBus.ts），返回值即取消订阅
   offFocusChat = appEvents.on('docmind:focus-chat', onFocusChat)
   offSendChat = appEvents.on('docmind:send-chat', onSendChat)
@@ -1945,7 +1958,6 @@ const webTitle = computed(() => webOn.value
         </span>
       </span>
       <span v-else class="cd-title cd-title-replay">{{ props.replayTitle || '子 Agent 对话' }}</span>
-      <span v-if="!isReplay" class="cd-hint">理解代码，一起完成下一步</span>
       <!-- 开发舱专属：把当前代码库搬到对话台同一行（完整路径在 title 里） -->
       <span v-if="props.scope === 'cockpit' && codeRootLabel" class="cd-root" :title="`当前代码库：${codeRoot}`">
         <svg width="11" height="11" viewBox="0 0 12 12" aria-hidden="true"><path d="M1 3 Q1 2.2 1.8 2.2 H4.6 L5.6 3.2 H10.2 Q11 3.2 11 4 V9 Q11 9.8 10.2 9.8 H1.8 Q1 9.8 1 9 Z" fill="none" stroke="currentColor" stroke-width="1.1"/></svg>
@@ -2032,22 +2044,7 @@ const webTitle = computed(() => webOn.value
       </button>
     </header>
 
-    <!-- Qoder 式状态条：模型 / 上下文占用 / 本轮花费 / 本轮模式。
-         这些是「这一轮在什么条件下跑」的常量指示，单独一行——混进消息流会被
-         读成回答的一部分。拿不到的指标不摆（见 refreshTurnCost 的注释）。 -->
-    <div class="cd-statusbar" aria-label="本轮状态">
-      <span class="cd-sb-model" :title="modelLabel">{{ modelLabel }}</span>
-      <span
-        v-if="usage"
-        class="cd-sb-ctx"
-        :data-level="usage.level"
-        :title="usageTitle"
-      >
-        <span class="cd-sb-ctx-bar" aria-hidden="true">
-          <i :style="{ width: Math.min(100, Math.max(0, usage.percent)) + '%' }" />
-        </span>
-        <span class="cd-sb-ctx-pct">{{ Math.round(usage.percent) }}%</span>
-      </span>
+    <div v-if="turnCostLabel || statusFlags.length || activeTurnLabel" class="cd-statusbar" aria-label="运行状态" aria-live="polite">
       <span v-if="turnCostLabel" class="cd-sb-cost" :title="turnCostTitle">{{ turnCostLabel }}</span>
       <span v-if="statusFlags.length" class="cd-sb-flags">
         <span v-for="flag in statusFlags" :key="flag" class="cd-sb-flag">{{ flag }}</span>
@@ -2082,29 +2079,9 @@ const webTitle = computed(() => webOn.value
       <div :id="`docmind-chat-body-${props.scope}`" ref="scroller" class="cd-body"
            aria-live="polite" aria-relevant="additions text" @scroll="onScroll" @wheel="onWheel">
         <p v-if="historyError" role="alert">{{ historyError }}</p>
-        <!-- 2026-10-20：对话台空态。此前 .cd-empty / .cd-quick 这套样式**写了却从未被渲染**
-             （模板里没有引用），所以右栏一打开就是一片空白 —— 改三栏 IDE 之后这块
-             空白更显眼。这里补上：一句引导 + 三个能直接问的快捷问题。 -->
         <div v-if="!messages.length" class="cd-empty">
-          <div v-if="isReplay" class="cd-empty-title">{{ props.replayEmptyHint || '暂无已归档的逐轮记录' }}</div>
-          <template v-else>
-            <!-- 墨屿质感层：居中标记 + 大标题 + 一行说明 + 四张能直接点的建议卡 -->
-            <div class="cd-empty-mark" aria-hidden="true">DM</div>
-            <div class="cd-empty-title">从哪一个问题开始？</div>
-            <p class="cd-empty-sub">可以直接问代码、查证改动、跑一次验证 —— 提问后由 agent 实际动手，不只是给建议。</p>
-            <div class="cd-quicks">
-              <button
-                v-for="q in QUICK_PROMPTS"
-                :key="q.title"
-                type="button"
-                class="cd-quick"
-                @click="askQuick(q.ask)"
-              >
-                <span>{{ q.title }}</span>
-                <span class="cd-quick-hint">{{ q.hint }}</span>
-              </button>
-            </div>
-          </template>
+          <p v-if="isReplay" class="cd-empty-title">{{ props.replayEmptyHint || '暂无已归档的逐轮记录' }}</p>
+          <p v-else class="cd-empty-hint">描述目标、贴上报错，或让 AI 检查当前文件。</p>
         </div>
         <div v-for="m in messages" :key="m.id" class="cd-msg" :class="`cd-msg-${m.role}`">
           <div v-if="m.role === 'activity'" class="cd-act-note">
@@ -2306,7 +2283,6 @@ const webTitle = computed(() => webOn.value
         :thinking-supported="thinkingSupported"
         :thinking-effective="thinkingEffective"
         :thinking-native="thinkingNative"
-        :thinking-mode="thinkingMode"
         :thinking-level="thinkingLevel"
         :thinking-adjustable="thinkingAdjustable"
         :thinking-title="thinkingTitle"
@@ -2330,17 +2306,6 @@ const webTitle = computed(() => webOn.value
         @plan="planOpen = true"
       />
 
-      <!-- 底部状态行（墨屿质感层）：左边说这台 agent 在不在忙，右边说清楚它的边界。
-           措辞按实际行为写，不承诺「不会改代码」——它就是会改，只是按你的要求改。 -->
-      <div class="cd-foot-note">
-        <span class="cd-foot-left">
-          <i class="cd-foot-dot" :class="{ busy: sending }" aria-hidden="true" />
-          {{ sending ? '流式输出已开启' : '可以开始提问' }}
-        </span>
-        <span class="cd-foot-spacer" />
-        <span>读操作限于当前项目，写操作按你的要求执行</span>
-      </div>
-
     <WorkflowMembersDock
       :active="!!wfActiveTeam"
       :members="wfActiveTeam?.members || []"
@@ -2355,6 +2320,7 @@ const webTitle = computed(() => webOn.value
         :memory-session-id="memoryPanelSessionId()"
         :agent-id="memoryAgentId"
         :agent-label="memoryAgentLabel"
+        :task-text="input"
       />
     </Teleport>
     <Teleport v-if="!isReplay" to="body">
@@ -2385,10 +2351,7 @@ const webTitle = computed(() => webOn.value
 </template>
 
 <style scoped>
-/* ---------------------------------------------------------------- 顶部状态条
-   Qoder 的对话台在消息区上方有一排常量指示。这边给的是能诚实给出的几项：
-   当前模型、上下文占用（后端按真实窗口估）、本轮花费、本轮模式开关、本轮耗时。
-   风格跟对话台既有令牌走，不另起一套色板。 */
+/* 只在有本轮结果或运行状态时出现，避免与输入栏重复模型和上下文信息。 */
 .cd-statusbar {
   display: flex;
   align-items: center;
@@ -2400,27 +2363,6 @@ const webTitle = computed(() => webOn.value
   white-space: nowrap;
   overflow: hidden;
 }
-.cd-sb-model { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.cd-sb-ctx { flex: none; display: inline-flex; align-items: center; gap: 4px; }
-.cd-sb-ctx-bar {
-  position: relative;
-  display: inline-block;
-  width: 46px;
-  height: 4px;
-  border-radius: var(--r-full, 999px);
-  background: color-mix(in srgb, var(--text-faint) 22%, transparent);
-  overflow: hidden;
-}
-.cd-sb-ctx-bar i {
-  position: absolute;
-  inset: 0 auto 0 0;
-  display: block;
-  border-radius: inherit;
-  background: var(--green);
-}
-.cd-sb-ctx[data-level="warn"] .cd-sb-ctx-bar i { background: var(--amber); }
-.cd-sb-ctx[data-level="high"] .cd-sb-ctx-bar i { background: var(--danger); }
-.cd-sb-ctx-pct { font-variant-numeric: tabular-nums; }
 .cd-sb-cost { flex: none; color: var(--green); font-variant-numeric: tabular-nums; }
 .cd-sb-flags { flex: none; display: inline-flex; gap: 6px; }
 .cd-sb-flag {
@@ -2626,24 +2568,11 @@ const webTitle = computed(() => webOn.value
    不用 justify-content:flex-end —— 它在可滚动容器里会把溢出内容顶到滚动起点之外
    （Chromium 的 flex-end 溢出裁剪问题），消息一多就够不到第一条。 */
 .cd-body > * { flex: 0 0 auto; }
-/* 2026-10-20：对话台回到**底部抽屉**形态（38vh）后，宽度横跨全屏 ——
-   空态那句引导和 3 个快捷问题如果也满宽，就会孤零零挤在左边、右侧一大片空白。
-   把空态收进与答案区同宽的阅读栏（--measure），空态与正式回答左对齐在同一列。 */
-.cd-empty { padding: 14px 6px; color: var(--text-muted); max-width: var(--measure); }
-.cd-empty-title { font-size: var(--fs-sm); margin: 0 0 10px; color: var(--text-muted); }
-.cd-quicks { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
-.cd-quick {
-  text-align: left; font-size: var(--fs-sm); padding: 4px 10px;
-  border: 1px solid var(--edge-ink-soft); border-radius: 12px;
-  background: transparent; color: var(--text-muted); cursor: pointer; transition: color .15s ease, border-color .15s ease, background .15s ease, transform .15s ease;
-}
-.cd-quick:hover { color: var(--accent-text); border-color: var(--border-strong); background: var(--bg-hover); }
+.cd-empty { padding: 10px 6px; color: var(--text-muted); max-width: var(--measure); }
+.cd-empty-title, .cd-empty-hint { margin: 0; font-size: var(--fs-md); line-height: 1.6; }
 .cd-idle:not(.cd-expanded):not(.cd-collapsed) { height: auto; min-height: 0; }
-.cd-idle .cd-body { min-height: 0; padding: 12px 20px; }
-.cd-idle .cd-empty { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; padding: 0; max-width: none; }
-.cd-idle .cd-empty-title { margin: 0; font-size: var(--fs-sm); }
-.cd-idle .cd-quicks { flex-direction: row; flex-wrap: wrap; gap: 8px; }
-.cd-idle .cd-quick { font-size: var(--fs-sm); border: 1px solid var(--border); border-radius: var(--r-sm); padding: 6px 12px; }
+.cd-idle .cd-body { min-height: 0; padding: 10px 20px; }
+.cd-idle .cd-empty { padding: 0; max-width: none; }
 
 .cd-msg { margin-bottom: 12px; }
 .cd-user-bubble {
@@ -3049,7 +2978,7 @@ const webTitle = computed(() => webOn.value
 .cd-send { box-shadow: 0 4px 11px color-mix(in srgb, var(--accent) 18%, transparent); transition: transform .16s var(--ease-spring), box-shadow .16s, filter .16s; }
 .cd-send:hover:not(:disabled) { transform: translateY(-1px); box-shadow: 0 7px 15px color-mix(in srgb, var(--accent) 24%, transparent); filter: brightness(1.03); }
 .cd-chip { transition: transform .16s var(--ease-spring), border-color .16s, background .16s, color .16s; }
-.cd-chip:hover:not(:disabled):not(.cd-chip-off) { transform: translateY(-1px); }
+.cd-chip:hover:not(:disabled) { transform: translateY(-1px); }
 
 @keyframes cd-message-in {
   from { opacity: 0; transform: translateY(4px); }
@@ -3079,7 +3008,7 @@ const webTitle = computed(() => webOn.value
   .cd-orphan .cd-mini { margin-left: 22px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .cd-mini, .cd-jump-bottom, .cd-quick, .cd-flow-row { transition: none; }
+  .cd-mini, .cd-jump-bottom, .cd-flow-row { transition: none; }
   .cd-pop, .cd-run-streaming::before { animation: none; }
 }
 </style>

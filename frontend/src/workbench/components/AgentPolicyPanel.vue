@@ -18,42 +18,19 @@ const route = ref('local')
 const complexity = ref(0)
 const auto = ref(false)
 const connectors = ref<{ key: string; label: string; enabled: boolean }[]>([])
-const externalPath = ref('')
-const approval = ref(false)
 const msg = ref('')
-const approvals = ref<any[]>([])
 const gateRequests = ref<any[]>([])
 let gateTimer: ReturnType<typeof setInterval> | undefined
 
 async function load() {
   try {
-    const [routing, connectorResult, approvalResult, gateResult] = await Promise.all([
-      agentApi.routing(), agentApi.connectors(), agentApi.approvals(), agentApi.approvalRequests(),
+    const [routing, connectorResult, gateResult] = await Promise.all([
+      agentApi.routing(), agentApi.connectors(), agentApi.approvalRequests(),
     ])
     auto.value = !!routing.auto_cloud_enabled
     connectors.value = connectorResult.connectors || []
-    approvals.value = approvalResult.approvals || []
     gateRequests.value = gateResult.items || []
   } catch (error) { msg.value = '设置加载失败：' + (error as Error).message }
-}
-
-async function request() {
-  if (!externalPath.value) { msg.value = '请填写目标文件路径'; return }
-  try {
-    if (!approval.value) {
-      const result = await agentApi.requestApproval([externalPath.value], '外部文件修改申请')
-      if (result.approval) approvals.value.push(result.approval)
-      msg.value = '已创建审批请求'
-      return
-    }
-    const result = await agentApi.permission({ path: externalPath.value, allow_external: true, approved: true })
-    msg.value = result.recorded ? '已记录授权' : (result.reason || '失败')
-  } catch (error) { msg.value = '授权请求失败：' + (error as Error).message }
-}
-
-async function decide(id: string, status: string) {
-  try { await agentApi.decide(id, status); await load() }
-  catch (error) { msg.value = '审批失败：' + (error as Error).message }
 }
 
 async function decideGate(id: string, approved: boolean) {
@@ -160,13 +137,7 @@ defineExpose({ show })
         <b class="ap-heading">外接工具</b>
         <div v-if="!connectors.length" class="ap-empty">暂无外接工具（游戏引擎等在下面的「游戏引擎连接」里连）</div>
         <div v-for="connector in connectors" :key="connector.key">{{ connector.label || connector.key }} · {{ connector.enabled ? '可用' : '未启用' }}</div>
-        <b class="ap-heading">改项目外文件的授权</b>
-        <input v-model="externalPath" placeholder="项目文件夹之外的路径" />
-        <label><input v-model="approval" type="checkbox" /> 我已确认，允许修改</label><button @click="request">提交授权</button><small>{{ msg }}</small>
-        <div v-for="item in approvals" :key="item.id" class="ap-approval">
-          <div>{{ item.id }} · {{ item.status === 'pending' ? '待批准' : item.status }}</div><div>{{ item.summary }}</div>
-          <pre v-if="item.diff">{{ item.diff }}</pre><button v-if="item.status === 'pending'" @click="decide(item.id, 'approved')">批准</button><button v-if="item.status === 'pending'" @click="decide(item.id, 'rejected')">拒绝</button>
-        </div>
+        <small v-if="msg">{{ msg }}</small>
       </div>
     </Teleport>
   </div>

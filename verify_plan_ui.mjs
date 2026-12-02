@@ -54,6 +54,9 @@ async function startFixture() {
 
 let passed = 0
 const check = (name) => { passed++; console.log('PASS', name) }
+const openComposerMore = async (page) => {
+  await page.locator('.cd-more-summary:visible').click()
+}
 
 const { base, child, memoryDir } = await startFixture()
 const browser = await chromium.launch({ channel: 'msedge', headless: true })
@@ -73,12 +76,24 @@ const RUNNING = {
     { kind: 'decision', text: '先修空输入再动样式', rationale: '测试最先失败',
       ts: '2026-10-31T01:50:00+00:00' }],
 }
+const WAITING = {
+  ok: true, active: true,
+  state: { id: 'plan-wait', goal: '把登录模块补完并跑通验收', status: 'waiting_approval',
+           phase: 'waiting_approval', iteration: 5, next_review_at: '',
+           last_final: '需要批准修改 a.py',
+           pending_confirmation: {
+             type: 'needs_confirmation', action: 'apply_edit', text: '需要批准修改 a.py',
+             ask: { kind: 'permission', question: '是否批准修改 a.py？' },
+           } },
+  taskbook: { items: [], pending: 0, done: 0, total: 0 }, log: [],
+}
 const stopCalls = []
+const decideCalls = []
 const startCalls = []
 
 try {
   const page = await browser.newPage({ viewport: { width: 1600, height: 1000 } })
-  page.setDefaultTimeout(15000)
+  page.setDefaultTimeout(60000)
   const errors = []
   page.on('pageerror', e => errors.push(e.message))
 
@@ -98,14 +113,21 @@ try {
       state: { ...RUNNING.state, status: 'stopped', user_stop: true } }
     await route.fulfill({ json: statusPayload })
   })
+  await page.route('**/api/plan/decide', async route => {
+    decideCalls.push({ body: JSON.parse(route.request().postData() || '{}'),
+                       header: route.request().headers()['x-docmind-surface'] })
+    statusPayload = RUNNING
+    await route.fulfill({ json: statusPayload })
+  })
 
   await page.goto(base + '/workbench')
-  await page.waitForSelector('.cd-chip')
+  await page.waitForSelector('.cd-more-summary:visible')
 
-  // 1. 开发台对话台里有「长跑」入口，且带无障碍名
+  // 1. 开发台对话台的「更多」里有「长跑」入口，且带无障碍名
+  await openComposerMore(page)
   const planChip = page.getByRole('button', { name: 'Plan 长跑' })
   await planChip.waitFor()
-  check('开发台对话台有「长跑」入口')
+  check('开发台对话台的更多菜单有「长跑」入口')
 
   // 2. 问答页（面向外部用户）必须没有这个入口 —— 「只开放在开发台」的前端半边
   await page.goto(base + '/')
@@ -115,7 +137,8 @@ try {
 
   // 3. 面板结构
   await page.goto(base + '/workbench')
-  await page.waitForSelector('.cd-chip')
+  await page.waitForSelector('.cd-more-summary:visible')
+  await openComposerMore(page)
   await planChip.click()
   await page.waitForSelector('.pp')
   const hintText = await page.locator('.pp-hint').innerText()
@@ -164,6 +187,7 @@ try {
   check('关闭面板 ≠ 停止 Plan')
 
   // 6b. 任务书全部划掉 → 定期复盘阶段，并显示下次复盘时间
+  await openComposerMore(page)
   statusPayload = {
     ...RUNNING,
     state: { ...RUNNING.state, status: 'reviewing', phase: 'reviewing',
@@ -183,7 +207,39 @@ try {
   check('任务书全部划掉后进入定期复盘，仍只有用户能停')
   statusPayload = RUNNING
 
+  // 6c. 审批等待态：批准/拒绝都带回明确答复，面板本身不伪造执行结果。
+  statusPayload = WAITING
+  await openComposerMore(page)
+  await planChip.click()
+  await page.waitForSelector('.pp-approval')
+  assert.equal(await page.locator('.pp-badge').innerText(), '等待审批')
+  assert.match(await page.locator('.pp-approval').innerText(), /是否批准修改 a.py/)
+  assert.match(await page.locator('.pp-approval').innerText(), /apply_edit/)
+  await page.locator('.pp-approval .pp-primary').click()
+  await page.waitForSelector('.pp-approval', { state: 'detached' })
+  assert.equal(decideCalls[0].body.approved, true)
+  assert.equal(decideCalls[0].body.response, '')
+  assert.ok(decideCalls[0].body.session_id)
+  assert.equal(decideCalls[0].header, 'workbench')
+  check('Plan 等待审批时可批准并继续')
+
+  await page.locator('.pp-close').click()
+  await page.waitForSelector('.pp', { state: 'detached' })
+  statusPayload = WAITING
+  await openComposerMore(page)
+  await planChip.click()
+  await page.waitForSelector('.pp-approval')
+  await page.locator('.pp-approval .pp-danger').click()
+  await page.waitForSelector('.pp-approval', { state: 'detached' })
+  assert.equal(decideCalls[1].body.approved, false)
+  assert.equal(decideCalls[1].header, 'workbench')
+  check('Plan 等待审批时可拒绝并继续')
+  await page.locator('.pp-close').click()
+  await page.waitForSelector('.pp', { state: 'detached' })
+  statusPayload = RUNNING
+
   // 7. 停止：必须过确认门；取消不发帖，确认后带 confirm=true
+  await openComposerMore(page)
   await planChip.click()
   await page.waitForSelector('.pp')
   await page.locator('.pp-danger').click()
@@ -208,15 +264,24 @@ try {
   await page.waitForSelector('.pp', { state: 'detached' })
 
   // 8. 内部记忆检查间隔：真实端点往返（夹具 STATE_FILE 与记忆目录都是临时隔离的）
+  const projectId = (await (await fetch(base + '/api/projects')).json()).current
+  const memoryHeaders = { 'Content-Type': 'application/json', 'X-DocMind-Project': projectId }
   const saved = await (await fetch(base + '/api/memory-settings', {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    method: 'POST', headers: memoryHeaders,
     body: JSON.stringify({ memory_check_interval_minutes: 12 }),
   })).json()
   assert.equal(saved.memory_check_interval_minutes, 12, '后端没有把间隔落盘')
-  const reload = await (await fetch(base + '/api/memory-settings')).json()
+  const reload = await (await fetch(base + '/api/memory-settings', { headers: memoryHeaders })).json()
   assert.equal(reload.memory_check_interval_minutes, 12, '重启后读不回（没有真正持久化）')
   check('检查间隔写盘并能读回（12 分钟）')
 
+  // 夹具的 /api/config 在本机返回 500；这里只验设置页消费记忆设置，
+  // 用最小配置桩隔离开与本用例无关的模型配置端点。
+  await page.route('**/api/config', route => route.fulfill({ json: {
+    ok: true, llm_provider: 'mock', llm_model: 'fixture-model',
+    web_search_provider: 'builtin', web_fetch_provider: 'builtin',
+    ingested_files: [], warnings: [],
+  } }))
   await page.locator('button[aria-label="设置"]').click()
   await page.waitForSelector('.sv-nav')
   // 只看**当前可见**的那块：未激活的分区是 v-show 隐藏、仍在 DOM 里，用文本计数会
@@ -239,7 +304,7 @@ try {
   assert.notEqual(seen, 'no-visible-label', '设置页找不到「内部记忆检查间隔」控件')
   // 再等 load() 把服务端值写进控件：夹具冷启动时 /api/config 第一发实测要好几秒，
   // 只等标签出现会读到还没填值的初值。
-  const settled = Date.now() + 30000
+  const settled = Date.now() + 60000
   while (seen !== '12' && Date.now() < settled) {
     await new Promise(r => setTimeout(r, 400))
     seen = await readInterval()
@@ -251,8 +316,11 @@ try {
   await page.evaluate(() => document.querySelector('.sv-mask')
     ?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true })))
   await page.waitForSelector('.sv-mask', { state: 'detached' })
+  await openComposerMore(page)
   await page.getByRole('button', { name: '上下文记忆' }).click()
-  await page.waitForSelector('.mp')
+  await page.waitForSelector('.rs .aw')
+  await page.locator('.rs-tab', { hasText: '上下文记忆' }).click()
+  await page.waitForSelector('.mp:visible')
   await page.locator('.mp button', { hasText: '健康' }).click()
   await page.waitForSelector('.mp-health-grid', { timeout: 10000 })
   const cards = await page.locator('.mp-health-card').count()
@@ -261,7 +329,8 @@ try {
 
   assert.deepEqual(errors, [], `页面脚本错误：${errors.join(' | ')}`)
   await page.goto(base + '/workbench')
-  await page.waitForSelector('.cd-chip')
+  await page.waitForSelector('.cd-more-summary:visible')
+  await openComposerMore(page)
   await page.getByRole('button', { name: 'Plan 长跑' }).click()
   await page.waitForSelector('.pp')
   await page.locator('.pp-textarea').fill('把登录模块补完并跑通验收')

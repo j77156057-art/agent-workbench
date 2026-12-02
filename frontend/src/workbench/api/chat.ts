@@ -165,41 +165,41 @@ export interface SaveVoiceConfigReq {
 }
 
 export const voiceApi = {
-  status() { return fetch('/api/voice/status').then(r => r.json() as Promise<{ browser_fallback: boolean; stt_configured: boolean; tts_configured: boolean; stt_model?: string; tts_model?: string; tts_voice?: string }>) },
+  status() { return fetch('/api/voice/status', withProject()).then(r => r.json() as Promise<{ browser_fallback: boolean; stt_configured: boolean; tts_configured: boolean; stt_model?: string; tts_model?: string; tts_voice?: string }>) },
   /** 读取语音模型设置（不含密钥） */
   config(): Promise<VoiceConfigInfo> {
-    return fetch('/api/voice/config').then(r => r.json() as Promise<VoiceConfigInfo>)
+    return fetch('/api/voice/config', withProject()).then(r => r.json() as Promise<VoiceConfigInfo>)
   },
   /** 保存语音模型设置；失败时返回 {ok:false,error}，由弹窗展示 */
   async saveConfig(req: SaveVoiceConfigReq): Promise<VoiceConfigInfo> {
-    const res = await fetch('/api/voice/config', {
+    const res = await fetch('/api/voice/config', withProject({
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(req),
-    })
+    }))
     const body = await res.json() as VoiceConfigInfo
     if (!res.ok && !body.error) return { ...body, ok: false, error: `保存失败（HTTP ${res.status}）` }
     return body
   },
   async transcribe(blob: Blob, language = ''): Promise<string> {
     const fd = new FormData(); fd.append('file', blob, 'voice.webm'); fd.append('language', language)
-    const res = await fetch('/api/voice/transcribe', { method: 'POST', body: fd })
+    const res = await fetch('/api/voice/transcribe', withProject({ method: 'POST', body: fd }))
     const body = await res.json() as { ok?: boolean; text?: string; error?: string }
     if (!res.ok || body.ok === false) throw new Error(body.error || '语音识别失败')
     return body.text || ''
   },
   async dialogue(text: string, mainResult = '', forward = true): Promise<{ text: string; forward_to_main?: boolean }> {
-    const res = await fetch('/api/voice/dialogue', {
+    const res = await fetch('/api/voice/dialogue', withProject({
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ text, main_result: mainResult, forward }),
-    })
+    }))
     const body = await res.json() as { ok?: boolean; text?: string; error?: string; forward_to_main?: boolean }
     if (!res.ok || body.ok === false) throw new Error(body.error || '语音协作失败')
     return { text: body.text || '', forward_to_main: body.forward_to_main }
   },
   async speech(text: string, voice = ''): Promise<Blob> {
-    const res = await fetch('/api/voice/speech', {
+    const res = await fetch('/api/voice/speech', withProject({
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ text, voice }),
-    })
+    }))
     if (!res.ok) {
       const body = await res.json().catch(() => ({})) as { error?: string }
       throw new Error(body.error || '语音合成失败')

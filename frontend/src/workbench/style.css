@@ -1793,9 +1793,6 @@ a:focus-visible,
 }
 #app .cd-send:hover:not(:disabled) { background: var(--accent-deep) !important; }
 
-#app a.ov-step,
-#app .ov-step-text { color: var(--ink) !important; }
-
 /* =============================================================
    （2026-10-19 删除：开发舱 .acp-* / .cmb-* 粗野风收口段，共 159 行）
    AutonomousCockpit.vue 与 CockpitModelBar.vue 都已从主区卸载，这两类类名
@@ -1808,7 +1805,6 @@ a:focus-visible,
 #app .cd-orphan-title,
 #app .cd-orphan-desc,
 #app .cd-orphan-err,
-#app .cd-quick,
 #app .cd-run-avatar,
 #app .cd-flow-meta,
 #app .cd-web-source-url,
@@ -1842,10 +1838,6 @@ a:focus-visible,
 #app .wb-demo-tag,
 #app .ft-head-label,
 #app .rh-dir,
-#app .rh-commit,
-#app .rh-hash,
-#app .rh-msg,
-#app .rh-time,
 #app .rh-missing-toggle,
 #app .rh-missing-go,
 #app .ov-strip-stats { font-size: var(--fs-cap) !important; }

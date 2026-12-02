@@ -12,7 +12,7 @@ import {
   harnessApi, setSessionId, getSessionId, startNewSession, fmtTraceError,
   type SessionInfo,
   type TraceItem, type TraceSummary, type SkillInfo, type SkillRegressionReport,
-  agentApi, type LangSmithStatus,
+  agentApi, evaluationApi, type LangSmithStatus, type EvalResult,
 } from '../api'
 import {
   demoMode,
@@ -25,7 +25,7 @@ import { costLabel } from '../composables/costLabel'
 const { openFlow } = useWorkbench()
 
 const open = ref(false)
-const tab = ref<'sessions' | 'trace' | 'skills'>('sessions')
+const tab = ref<'sessions' | 'trace' | 'skills' | 'evaluations'>('sessions')
 const loading = ref(false)
 const error = ref('')
 
@@ -35,6 +35,7 @@ const currentId = ref(getSessionId())
 const traces = ref<TraceItem[]>([])
 const traceSummary = ref<TraceSummary | null>(null)
 const skills = ref<SkillInfo[]>([])
+const evaluations = ref<EvalResult[]>([])
 const skillsDir = ref('')
 type RegressionState = { loading: boolean; report: SkillRegressionReport | null; error: string }
 const regressions = ref<Record<string, RegressionState>>({})
@@ -56,6 +57,7 @@ const TABS = [
   { key: 'sessions', label: '对话' },
   { key: 'trace', label: '操作记录' },
   { key: 'skills', label: '技能与扩展' },
+  { key: 'evaluations', label: '评估' },
 ] as const
 
 /**
@@ -131,6 +133,15 @@ function regressionStatus(report?: SkillRegressionReport | null): string {
   if (report.regressed) return report.baseline_success_rate === null ? '低于阈值' : '低于基线'
   return report.baseline_success_rate === null ? '未设基线' : '达到基线'
 }
+function evalStatus(status?: string): string {
+  return ({
+    passed: '通过', failed: '失败', unscored: '未评分',
+    error: '评估出错', inconclusive: '无法判定',
+  } as Record<string, string>)[String(status || '')] || String(status || '未知')
+}
+function evalScore(score?: number | null): string {
+  return score === null || score === undefined ? '—' : `${Math.round(score * 100)}%`
+}
 async function loadSkillRegression(skill: SkillInfo) {
   const rawBaseline = String(regressionBaselines.value[skill.name] ?? '').trim()
   const baselinePercent = rawBaseline ? Number(rawBaseline) : null
@@ -174,23 +185,26 @@ async function loadAll() {
       traces.value = [...demoTraceItems]
       traceSummary.value = demoTraceSummary as unknown as TraceSummary
       skills.value = [...demoSkills.items]
+      evaluations.value = []
       skillsDir.value = demoSkills.skills_dir
       regressions.value = {}
       hooksCounts.value = { ...demoHooks.counts }
       langsmith.value = { ok: true, installed: true, key_configured: true, enabled: false, realtime: false, project: 'demo' }
       return
     }
-    const [s, t, sk, hk, smith] = await Promise.all([
+    const [s, t, sk, hk, smith, evals] = await Promise.all([
       harnessApi.sessions(),
       harnessApi.trace(30),
       harnessApi.skills(),
       harnessApi.hooks(),
       agentApi.langsmith().catch(() => null),
+      evaluationApi.list(30).catch(() => null),
     ])
     sessions.value = s.items || []
     traces.value = t.items || []
     traceSummary.value = t.summary
     skills.value = sk.items || []
+    evaluations.value = evals?.items || []
     skillsDir.value = sk.skills_dir
     loadSkillRegressions(skills.value)
     hooksCounts.value = hk.counts || hooksCounts.value
@@ -461,6 +475,31 @@ defineExpose({ show })
           </div>
         </div>
 
+        <!-- ---------------- 统一评估 ---------------- -->
+        <div v-else-if="tab === 'evaluations'" class="hp-pane">
+          <p class="hp-plain">规则评估与 LLM-judge 分开记录；judge 出错不会冒充通过，规则失败也不会被 judge 翻案。</p>
+          <div v-if="!evaluations.length" class="hp-empty">暂无评估记录。黄金题或工作流产生结果后，会统一收在这里。</div>
+          <div v-else class="hp-list">
+            <article v-for="evaluation in evaluations" :key="evaluation.eval_id" class="hp-eval wb-card">
+              <header class="hp-eval-head">
+                <b>{{ evaluation.case_id || evaluation.eval_id }}</b>
+                <span class="hp-tag" :class="{ 'hp-tag-ok': evaluation.status === 'passed', 'hp-tag-err': evaluation.status === 'failed' || evaluation.status === 'error' }">{{ evalStatus(evaluation.status) }}</span>
+                <span class="hp-spacer" />
+                <span v-if="evaluation.baseline_diff && evaluation.status !== 'inconclusive'" class="hp-tag" :class="{ 'hp-tag-ok': !evaluation.baseline_diff.regressed, 'hp-tag-err': evaluation.baseline_diff.regressed }">{{ evaluation.baseline_diff.regressed ? '基线回归' : '基线未回归' }}</span>
+                <small>{{ evalScore(evaluation.score) }}</small>
+              </header>
+              <ul class="hp-eval-checks">
+                <li v-for="check in evaluation.checks" :key="check.id">
+                  <span :class="['hp-eval-dot', `is-${check.status}`]" aria-hidden="true" />
+                  <b>{{ check.id }}</b>
+                  <small>{{ check.kind === 'judge' ? '模型评审' : '规则' }}</small>
+                  <span v-if="check.detail" class="hp-eval-detail">{{ check.detail }}</span>
+                </li>
+              </ul>
+            </article>
+          </div>
+        </div>
+
         <!-- ---------------- 技能与扩展 ---------------- -->
         <div v-else-if="tab === 'skills'" class="hp-pane">
           <div class="hp-subhead">
@@ -587,6 +626,20 @@ defineExpose({ show })
 .hp-demo { margin-top: 10px; font-size: var(--fs-sm); line-height: 1.6; color: var(--amber); background: var(--bg-raised); border: 1px solid color-mix(in srgb, var(--amber) 45%, transparent); border-radius: 8px; padding: 8px 10px; }
 .hp-err { margin: 8px 0 0; font-size: var(--fs-sm); color: var(--danger); }
 .hp-actionmsg { margin: 8px 0 0; font-size: var(--fs-sm); color: var(--green); }
+.hp-eval { padding: 12px; }
+.hp-eval-head { display: flex; align-items: center; gap: 8px; }
+.hp-eval-head b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hp-eval-head small { color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.hp-eval-checks { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 6px; }
+.hp-eval-checks li { display: flex; align-items: center; gap: 6px; font-size: var(--fs-sm); }
+.hp-eval-checks b { font-weight: 500; }
+.hp-eval-checks small, .hp-eval-detail { color: var(--text-muted); }
+.hp-eval-detail { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hp-eval-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--text-faint); flex: none; }
+.hp-eval-dot.is-passed { background: var(--green); }
+.hp-eval-dot.is-failed, .hp-eval-dot.is-error { background: var(--danger); }
+.hp-eval-dot.is-inconclusive { background: var(--amber); }
+
 .hp-tabs { display: flex; gap: 4px; margin: 12px 0 10px; background: var(--bg); padding: 4px; border-radius: 9px; }
 .hp-tabs button {
   flex: 1; border: none; background: transparent; cursor: pointer;
@@ -702,7 +755,7 @@ defineExpose({ show })
 .hp-facts b { color: var(--text); font-family: var(--ui2-font-mono, var(--font-mono)); font-size: var(--fs-body); font-weight: 600; font-variant-numeric: tabular-nums; }
 .hp-fact-status b { color: var(--amber); font-family: var(--font-ui); font-size: var(--fs-sm); }
 .hp-fact-status.on b { color: var(--green); }
-.hp-tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0; margin: 12px 0; padding: 0; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; background: transparent; }
+.hp-tabs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0; margin: 12px 0; padding: 0; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; background: transparent; }
 .hp-tabs button { display: flex; align-items: center; justify-content: center; gap: 8px; padding: 8px 6px; border: 0; border-right: 1px solid var(--border); border-radius: 0; }
 .hp-tabs button:last-child { border-right: 0; }
 .hp-tabs button span { color: var(--text-faint); font-family: var(--ui2-font-mono, var(--font-mono)); font-size: var(--fs-cap); }

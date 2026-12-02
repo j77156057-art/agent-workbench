@@ -4,6 +4,8 @@ import '../fonts'
 // 2026-10-07 并层：brutalist-overrides.css / style-modes.css / hierarchy-fix.css
 // 三个覆盖补丁已分别折进 style.css（组件级收口区段）与 skins.css（造型令牌）。
 import './style.css'
+import './skins.css'
+import './skins-seed.css'
 // 画布身份色令牌：关系图 / 代码地图 / Unity 图 / 分区图 / 场景画布 共用一套
 // 55%（图形）/ 36%（文字）混合配方，混向 --ink 所以两套深浅皮肤都达标
 import './viz-tokens.css'

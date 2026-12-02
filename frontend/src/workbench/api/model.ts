@@ -84,11 +84,28 @@ export const visionApi = {
       body: JSON.stringify({ proposal_id: proposalId }),
     })).then(async res => ({ ...await res.json(), httpStatus: res.status }))
   },
-  analyzeVideo(file: File): Promise<{ ok: boolean; context?: string[]; info?: { frame_count?: number }; error?: string }> {
+  analyzeVideo(file: File, autoTranscribe = true): Promise<{
+    ok: boolean; context?: string[]; info?: { frame_count?: number }; error?: string
+    event_evaluation?: { status?: string; passed?: boolean; annotation_id?: string; metrics?: Record<string, number> }
+    audio_transcript?: {
+      available: boolean
+      cues?: { start: number; end: number; text: string }[]
+      audit?: { status?: string; reason?: string; cue_count?: number; elapsed_ms?: number }
+    }
+  }> {
     const fd = new FormData()
     fd.append('file', file, file.name || 'clip.mp4')
+    if (autoTranscribe) fd.append('auto_transcribe', 'true')
     return fetch('/api/vision/video', withProject({ method: 'POST', body: fd }))
-      .then(async (res) => (await res.json()) as { ok: boolean; context?: string[]; info?: { frame_count?: number }; error?: string })
+      .then(async (res) => (await res.json()) as {
+        ok: boolean; context?: string[]; info?: { frame_count?: number }; error?: string
+        event_evaluation?: { status?: string; passed?: boolean; annotation_id?: string; metrics?: Record<string, number> }
+        audio_transcript?: {
+          available: boolean
+          cues?: { start: number; end: number; text: string }[]
+          audit?: { status?: string; reason?: string; cue_count?: number; elapsed_ms?: number }
+        }
+      })
   },
   analyzeLiveFrame(blob: Blob, previousObservation = '', signal?: AbortSignal, focused = false): Promise<{
     ok: boolean; accepted?: boolean; throttled?: boolean; retry_after?: number

@@ -1,13 +1,9 @@
 <script setup lang="ts">
-// 概览驾驶舱主区：按分区展示职责、文件数、未提交改动、契约状态、最近一次提交。
-// 数据由 workbench 共享状态统一加载（loadTree 后拉取 / 演示态由 App 注入示例卡）。
-// 真实存在的分区以卡片网格呈现（卡片即导航交互）；契约里约定但尚未创建的分区
-// 默认折叠成一行，避免首页被"还没有的东西"稀释。
+// 概览只展示能帮助继续工作的分区状态；未创建的分区保持折叠。
 import { computed, ref } from 'vue'
 import { demoMode } from '../composables/demo'
 import { regionColor } from '../theme'
 import { useWorkbench } from '../composables/workbench'
-import type { RegionCard } from '../api'
 
 const { tree, revealPath, regionCards, regionCardsLoading, loadRegionCards, openRegionMap } = useWorkbench()
 
@@ -21,20 +17,7 @@ function openDir(dir: string) {
   revealPath(dir.replace(/\\/g, '/').replace(/\/+$/, ''))
 }
 
-function ago(ts: number | null): string {
-  if (!ts) return ''
-  const h = (Date.now() / 1000 - ts) / 3600
-  if (h < 1) return '刚刚'
-  if (h < 24) return `${Math.floor(h)} 小时前`
-  const d = Math.floor(h / 24)
-  return d < 30 ? `${d} 天前` : `${Math.floor(d / 30)} 个月前`
-}
 
-function contractText(c: RegionCard): string {
-  if (!c.exists) return '目录未创建'
-  if (c.missing_exports.length) return `契约缺 ${c.missing_exports.length} 项`
-  return c.exports.length ? '契约完整' : '无契约文件'
-}
 </script>
 
 <template>
@@ -42,7 +25,7 @@ function contractText(c: RegionCard): string {
     <header class="rh-head">
       <div>
         <h3>项目分区</h3>
-        <p>每个分区是一个带名称的文件夹，AI 只能在约定的分区里改代码；点卡片在左侧文件树定位。</p>
+        <p>点击分区在文件树中定位。</p>
       </div>
       <button v-if="!demoMode" class="rh-refresh" :disabled="regionCardsLoading" title="重新统计文件与提交状态" @click="loadRegionCards(true)">
         {{ regionCardsLoading ? '统计中…' : '刷新' }}
@@ -75,20 +58,9 @@ function contractText(c: RegionCard): string {
           </span>
           <span class="rh-desc">{{ c.desc || '暂无分区说明' }}</span>
 
-          <!-- 一行朴素文本统计：文件数 + 未提交（仅在有改动时出现，琥珀色） -->
-          <span class="rh-line">
-            <span class="rh-line-item"><b>{{ c.files }}</b> 个文件</span>
+          <span v-if="c.dirty_count > 0 || c.missing_exports.length" class="rh-line">
             <span v-if="c.dirty_count > 0" class="rh-line-warn"><b>{{ c.dirty_count }}</b> 个未提交</span>
-            <span class="rh-line-faint" :class="{ 'rh-line-bad': c.missing_exports.length }">
-              {{ contractText(c) }}
-            </span>
-          </span>
-
-          <!-- 最近提交：收成一行弱化信息 -->
-          <span v-if="c.last_commit" class="rh-commit">
-            <span class="rh-hash">{{ c.last_commit.hash }}</span>
-            <span class="rh-msg">{{ c.last_commit.message }}</span>
-            <span class="rh-time">{{ ago(c.last_commit.time) }}</span>
+            <span v-if="c.missing_exports.length" class="rh-line-faint rh-line-bad">契约缺 {{ c.missing_exports.length }} 项</span>
           </span>
         </span>
       </button>
@@ -100,7 +72,7 @@ function contractText(c: RegionCard): string {
         <svg class="rh-caret" :class="{ 'rh-caret-open': showMissing }" width="9" height="9" viewBox="0 0 9 9">
           <path d="M2 3 L4.5 5.5 L7 3" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/>
         </svg>
-        还有 <b>{{ missingCards.length }}</b> 个约定分区未创建（{{ missingCards.map(c => c.name).join('、') }}）
+        <b>{{ missingCards.length }}</b> 个分区未创建
       </button>
       <button v-if="!demoMode" type="button" class="rh-missing-go" @click="openRegionMap">去分区治理创建 →</button>
 
@@ -145,24 +117,10 @@ function contractText(c: RegionCard): string {
   border-radius: 10px; background: var(--bg-raised);
   padding: 0; cursor: pointer; overflow: hidden;
   font-family: var(--font-ui);
-  min-height: 142px;
-  transition: border-color .15s, box-shadow .15s, transform .16s var(--ease-spring), background .16s ease;
-  /* 进入时轻微淡入（分区多时按位置错峰，封顶前 8 个） */
-  animation: rh-in .22s ease both;
+  min-height: 0;
+  transition: border-color .15s ease, background .15s ease;
 }
-.rh-card:nth-child(1) { animation-delay: .02s }
-.rh-card:nth-child(2) { animation-delay: .05s }
-.rh-card:nth-child(3) { animation-delay: .08s }
-.rh-card:nth-child(4) { animation-delay: .11s }
-.rh-card:nth-child(5) { animation-delay: .14s }
-.rh-card:nth-child(6) { animation-delay: .17s }
-.rh-card:nth-child(7) { animation-delay: .20s }
-.rh-card:nth-child(8) { animation-delay: .23s }
-@keyframes rh-in {
-  from { opacity: 0; transform: translateY(4px); }
-  to { opacity: 1; transform: none; }
-}
-.rh-card:hover:not(:disabled) { border-color: #a9c5ef; background: var(--bg-raised); box-shadow: var(--mi-shadow-control); transform: translateY(-2px); }
+.rh-card:hover:not(:disabled) { border-color: var(--border-strong); background: var(--bg-hover); }
 .rh-card:disabled { cursor: default; }
 .rh-card:disabled .rh-locator { display: none; }
 .rh-rail { width: 3px; flex: 0 0 3px; }
@@ -192,30 +150,10 @@ function contractText(c: RegionCard): string {
   overflow: hidden;
 }
 
-/* 朴素文本统计行（替代原来的三个灰 pill） */
 .rh-line { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
-.rh-line-item { font-size: var(--fs-cap); color: var(--text-faint); }
-.rh-line-item b { color: var(--text-muted); font-weight: 700; }
-.rh-line-warn { font-size: var(--fs-cap); color: var(--amber); }
+.rh-line-warn, .rh-line-bad { font-size: var(--fs-cap); color: var(--amber); }
 .rh-line-warn b { font-weight: 700; }
 .rh-line-faint { font-size: var(--fs-cap); color: var(--text-faint); }
-.rh-line-bad { color: var(--amber); }
-
-/* 最近提交一行：小字 + 省略号 */
-.rh-commit {
-  display: flex; align-items: center; gap: 6px;
-  font-size: var(--fs-cap); color: var(--text-faint);
-  min-width: 0;
-}
-.rh-hash {
-  flex: 0 0 auto; font-family: var(--font-mono);
-  color: var(--text-muted);
-}
-.rh-msg {
-  min-width: 0; flex: 1;
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-}
-.rh-time { flex: 0 0 auto; }
 
 /* 未创建分区折叠条 */
 .rh-missing {

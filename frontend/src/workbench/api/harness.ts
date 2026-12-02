@@ -143,6 +143,7 @@ export interface SessionTurn {
   assistant: string
   ts?: string
   turn_id?: string
+  run_id?: string
   checkpoint_id?: string
   status?: string
   completed?: boolean

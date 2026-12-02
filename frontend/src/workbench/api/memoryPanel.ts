@@ -1,12 +1,25 @@
 // 记忆 v2 · 上下文面板 API（查看各层注入内容、直接编辑）。
 import { request } from './_base'
+import { encodeTask } from './taskHeader'
+
+export { encodeTask } from './taskHeader'
 
 export interface MemoryPanelEdge { type?: string; to?: string; direction?: string }
+export interface MemoryUtilityReason { code?: string; detail?: string }
+export interface MemoryUtility {
+  item_id?: string
+  status?: 'useful_now' | 'useful_later' | 'needs_validation' | 'suppress' | 'unknown'
+  score?: number | null
+  method?: string
+  reasons?: MemoryUtilityReason[]
+  evidence?: string[]
+}
 export interface MemoryPanelItem {
   id?: string
   kind?: string
   title?: string
   body?: string
+  utility?: MemoryUtility
   pinned?: boolean
   confidence?: number
   importance?: number
@@ -73,6 +86,7 @@ export interface MemoryContextResult {
   ts?: string
   layers?: MemoryLayer[]
   total_chars?: number
+  utility?: { task_evaluated?: boolean; method?: string; summary?: Record<string, number> }
 }
 
 export interface MemoryPinnedEntry {
@@ -407,12 +421,15 @@ export const memoryPanelApi = {
     if (soft) query.set('soft', '1')
     return request(`/api/agent/memory/inspect?${query.toString()}`)
   },
-  context(sessionId = '', mode: 'next' | 'last' = 'next', agentId = 'main'): Promise<MemoryContextResult> {
+  context(sessionId = '', mode: 'next' | 'last' = 'next', agentId = 'main', taskText = ''): Promise<MemoryContextResult> {
     const query = new URLSearchParams()
     if (sessionId) query.set('session_id', sessionId)
     if (agentId) query.set('agent_id', agentId)
     query.set('mode', mode)
-    return request(`/api/memory/context?${query.toString()}`)
+    const task = taskText.trim().slice(0, 2000)
+    return request(`/api/memory/context?${query.toString()}`, {
+      headers: task ? { 'X-DocMind-Task': encodeTask(task) } : {},
+    })
   },
   /** 固定事实：只读列表；agent 由后端解析到自己的会话（子 agent 不能读主会话）。 */
   pinned(sessionId = '', agentId = 'main'): Promise<MemoryPinnedResult> {
