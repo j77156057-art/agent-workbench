@@ -10,6 +10,7 @@ from config import get_runtime
 
 from . import (constitution, episodes, errors, hooks, injection, profile, promote,
                store, taskbook)
+from .. import memory_utility as utility
 
 # 面板分母必须与真实注入封顶同源：profile 引用 profile.PROFILE_INJECT_MAX_CHARS，
 # 其余四项沿用各自模块的实际注入下限（本轮不改它们的行为）。
@@ -90,7 +91,7 @@ def _mark_scope(layer):
     return layer
 
 
-def next_view(project_id, session_id, code_root="", agent_id="main"):
+def next_view(project_id, session_id, code_root="", agent_id="main", task_text=""):
     """下一回合将注入的内容；与 agent._build_messages 的取数口径一致。
 
     `agent_id` 只作用于会话级层（hook/summary）：子 Agent 一律解析到 `sub-<agent_id>`
@@ -192,9 +193,25 @@ def next_view(project_id, session_id, code_root="", agent_id="main"):
 
     for layer in layers:
         _mark_scope(layer)
+    utility_summary = {status: 0 for status in utility.STATUSES}
+    task_text = str(task_text or "").strip()[:2000]
+    if task_text:
+        for layer in layers:
+            if layer.get("key") not in {"shared", "legacy"}:
+                continue
+            groups = [layer.get("items") or [], layer.get("retrievable_items") or []]
+            for items in groups:
+                for item in items:
+                    if not isinstance(item, dict):
+                        continue
+                    assessed = utility.assess_rules(item, task_text, project_id=project)
+                    item["utility"] = assessed
+                    utility_summary[assessed["status"]] += 1
     return {"ok": True, "enabled": True, "mode": "next", "project": project,
             "session": session, "agent_id": owner, "layers": layers,
-            "total_chars": sum(layer["chars"] for layer in layers)}
+            "total_chars": sum(layer["chars"] for layer in layers),
+            "utility": {"task_evaluated": bool(task_text), "method": "rules",
+                        "summary": utility_summary}}
 
 
 def last_view(session_id, agent_id="main"):

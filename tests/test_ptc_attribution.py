@@ -297,9 +297,12 @@ class ServerScopeTests(unittest.TestCase):
         with patch.object(agent_mod, "_PTC_BRIDGE_ENABLED", True):
             with patch.object(tools_mod, "_PTC_BRIDGE_SERVER", sentinel):
                 with a._ptc_server_scope("python_exec", None):
-                    self.assertIsNot(tools_mod._PTC_BRIDGE_SERVER, sentinel)
-                    self.assertTrue(callable(tools_mod._PTC_BRIDGE_SERVER))
-                self.assertIs(tools_mod._PTC_BRIDGE_SERVER, sentinel)      # 恢复旧值
+                    binding = tools_mod._PTC_BRIDGE_BINDING.get()
+                    self.assertIsNotNone(binding)
+                    self.assertTrue(callable(binding["server"]))
+                    self.assertIs(tools_mod._PTC_BRIDGE_SERVER, sentinel)
+                self.assertIsNone(tools_mod._PTC_BRIDGE_BINDING.get())
+                self.assertIs(tools_mod._PTC_BRIDGE_SERVER, sentinel)
 
     def test_restores_on_exception(self):
         a = self._agent()
@@ -308,9 +311,10 @@ class ServerScopeTests(unittest.TestCase):
             with patch.object(tools_mod, "_PTC_BRIDGE_SERVER", sentinel):
                 with self.assertRaises(RuntimeError):
                     with a._ptc_server_scope("python_exec", None):
-                        self.assertTrue(callable(tools_mod._PTC_BRIDGE_SERVER))
+                        self.assertTrue(callable(tools_mod._PTC_BRIDGE_BINDING.get()["server"]))
                         raise RuntimeError("body boom")
-                self.assertIs(tools_mod._PTC_BRIDGE_SERVER, sentinel)      # 异常也必恢复
+                self.assertIsNone(tools_mod._PTC_BRIDGE_BINDING.get())
+                self.assertIs(tools_mod._PTC_BRIDGE_SERVER, sentinel)
 
 
 if __name__ == "__main__":

@@ -9,11 +9,10 @@
 所以先花一次调用把工具链打通 —— **在写整套之前**。
 这与今晚那条纪律一致：破坏性/高成本操作必须先做无害的前置自检。
 
-## 本脚本只做三件事
+## 本脚本只做两件事
 
 1. `LLMClient(provider="ollama")` 能不能建起来并回一句话
 2. `Agent.run()` 走通一个**不碰文件**的最小问答
-3. 埋点通道是否可用（`_write_intent` / 护栏触发判定能不能被观测）
 
 **不做**：多轮、不装东西、不改任何文件。
 
@@ -145,30 +144,6 @@ def main() -> int:
     final = next((ev for ev in reversed(events)
                   if isinstance(ev, dict) and ev.get("type") == "final"), None)
     print("    final 文本: %r" % str((final or {}).get("text", ""))[:100])
-
-    # ---------- 3. 埋点通道 ----------
-    step("3", "埋点通道：_write_intent / 护栏判定能否被观测")
-    from agent import (_WRITE_INTENT_DENIED, _WRITE_INTENT_GRANTED,
-                       _WRITE_INTENT_UNCERTAIN, _write_intent)
-
-    samples = [
-        ("改一下端口", "期望 granted（实测样本）"),
-        ("这条能提交吗", "期望 denied（实测样本）"),
-        ("这个改起来要几步？", "*** 第 6 节的关键样本 ***"),
-        ("b.py 别动", "*** 第 6 节的另一个关键样本 ***"),
-    ]
-    label = {id(_WRITE_INTENT_GRANTED): "granted",
-             id(_WRITE_INTENT_DENIED): "denied",
-             id(_WRITE_INTENT_UNCERTAIN): "uncertain"}
-    for text, why in samples:
-        got = _write_intent(text)
-        print("    %-22s -> %-9s  (%s)"
-              % (text, label.get(id(got), str(got)), why))
-
-    print()
-    print("  ⚠ **下一步要做的是**：先验「护栏关掉时模型会不会真的动手」。")
-    print("     若两组都不改文件，本次验证就**说明不了任何事** ——")
-    print("     那正是 §6 要求「必须有对照组」的原因。")
 
     print()
     print("=" * 74)

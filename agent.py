@@ -3,20 +3,21 @@
 这是整个项目的核心：它不是「检索完直接喂给 LLM」的朴素 RAG，而是让 LLM
 自主决定「调用哪个工具 / 何时停止」，形成一个可解释、可扩展的 Agent 推理链路。
 """
+import hashlib
 import json
 import os
 import re
 import time
-import uuid
 import traceback as _traceback_mod
 import contextvars
 from collections import deque
 from collections.abc import Mapping
-from datetime import datetime, timezone
+from datetime import datetime
 from contextlib import nullcontext as _nullcontext, contextmanager as _contextmanager
 from concurrent.futures import ThreadPoolExecutor
 
 from config import (
+    CAPABILITY_LEASE_RENEW_MARGIN_S,
     MAX_AGENT_STEPS,
     AUDIT_MAX_AGENT_STEPS,
     CODE_MAX_AGENT_STEPS,
@@ -78,6 +79,11 @@ from agent_runtime.tools import (
     Capability, SideEffect, coerce_tool_spec, execute_tool, tool_mutates,
     upgrade_registry, _DESKTOP_PRE_AUTHORIZED, _CHAT_WORKFLOW_ALLOWED,
 )
+from agent_runtime.policy_gateway import (
+    PolicyContext, PolicyDecision, PolicyOutcome, ToolCall, evaluate_policy,
+    hash_tool_argument,
+)
+from agent_runtime.run_store import RunConflict, RunStore
 from agent_runtime import tool_failure as _tool_failure
 from agent_runtime import mcp_bridge as _mcp_bridge
 from agent_runtime import langsmith as _langsmith
@@ -321,7 +327,8 @@ def _ptc_variant_system_prompt(channel_prompt: str) -> str:
 
 
 def _ptc_build_server(*, tool_lookup, spec_lookup, execute_tool_fn, is_failure,
-                      evidence_fn, turn, side_effect_default, failure_for=None):
+                      evidence_fn, turn, side_effect_default, failure_for=None,
+                      policy_fn=None, dispatch_fn=None, finish_fn=None):
     """PTC 服务回调构造器（步 6c）——纯依赖注入，便于用桩单测归因流。
 
     返回内层 `_server(name, arg) -> (ok, obs_text)`：把子进程 bridge 请求经父侧
@@ -347,12 +354,42 @@ def _ptc_build_server(*, tool_lookup, spec_lookup, execute_tool_fn, is_failure,
         except Exception:  # noqa: BLE001
             spec = None
         se = spec.side_effect if spec is not None else side_effect_default
+        if tool_mutates(spec) and se is SideEffect.PURE:
+            se = SideEffect.MUTATING
+        if policy_fn is not None:
+            try:
+                policy = policy_fn(name, arg)
+            except Exception as exc:  # noqa: BLE001
+                return (False, "bridge 策略检查异常：%s（未执行）" % type(exc).__name__)
+            if policy is None or not policy.allowed:
+                return (False, "bridge 策略拦截：%s（未执行）" %
+                        (getattr(policy, "message", "") or "策略不允许"))
         judge = failure_for(name, arg) if failure_for is not None else is_failure
+        claim_key = ""
+        if dispatch_fn is not None:
+            try:
+                claim_key = dispatch_fn(name, arg, side_effect=se, channel="ptc", turn=turn,
+                                        spec=spec) or ""
+            except Exception as exc:  # noqa: BLE001
+                return (False, "bridge 副作用 claim 失败：%s（未执行）" % type(exc).__name__)
         _t0 = time.monotonic()
         try:
             result = execute_tool_fn(fn, arg, judge, tool_name=name, side_effect=se)
         except Exception as e:  # noqa: BLE001
+            if finish_fn is not None:
+                try:
+                    finish_fn(name, arg, claim_key=claim_key, ok=False,
+                              error_kind="idempotency_in_doubt", channel="ptc", turn=turn)
+                except Exception:
+                    pass
             return (False, "bridge 服务异常：%s（未确认执行）" % type(e).__name__)
+        if finish_fn is not None:
+            try:
+                finish_fn(name, arg, claim_key=claim_key, ok=bool(getattr(result, "ok", False)),
+                          error_kind=str(getattr(result, "error_kind", "") or ""),
+                          channel="ptc", turn=turn)
+            except Exception as exc:  # noqa: BLE001
+                return (False, "bridge 副作用结算失败：%s（执行结果不确定）" % type(exc).__name__)
         obs = getattr(result, "text", "") or ""
         ok = bool(getattr(result, "ok", False)) and not judge(obs)
         dur_ms = int((time.monotonic() - _t0) * 1000)
@@ -370,43 +407,97 @@ def _ptc_build_server(*, tool_lookup, spec_lookup, execute_tool_fn, is_failure,
 
 
 def _ptc_build_write_executor(*, tool_lookup, spec_lookup, execute_tool_fn,
-                              is_failure, side_effect_default):
-    """PTC 轨道 B · 写执行器构造器（决策 A「带外直执」+ 决策 E「独立审计」）。
+                              is_failure, side_effect_default, policy_fn=None,
+                              dispatch_fn=None, finish_fn=None, confirm_context_fn=None,
+                              expected_project_id="", expected_session_id=""):
+    """Build the out-of-band executor with frozen source authorization."""
 
-    返回内层 `executor(name, arg) -> (ok, result_text)`：人工确认达阈值后，把延后的
-    bridged 写经父侧 `execute_tool` 走**完整治理**（stage 门 + 幂等 claim + 异常脱敏）
-    真正落盘。语义仿 `_ptc_build_server`，**关键差异**：
-
-    · **完全不持 `turn`**——确认发生在带外（原回合多半已结束），故不做 `tool_step` /
-      `add_tool_evidence` 归因（决策 E：执行写绝不进原回合 `numbers_strong` 背书，
-      审计留痕由 tools 侧 `confirm_bridge_write` 落 `ptc_write_executed` 事件承担）。
-
-    fail-closed：未知/无实现工具、execute_tool 抛异常 → 一律回 ok=False，绝不静默成功。
-    """
     def _executor(name, arg):
-        entry = tool_lookup(name)
-        if not entry:
-            return (False, "确认执行拒绝：未知工具 %r（未执行）" % (name,))
-        fn = None
-        try:
-            # 兼容两种注册表视图：测试里的裸 dict 与生产 self.tools 的 ToolSpec
-            # （collections.abc.Mapping，非 dict 子类）——二者都支持 .get("func")。
-            if hasattr(entry, "get"):
-                fn = entry.get("func")
-        except Exception:  # noqa: BLE001
-            fn = None
-        if fn is None:
+        confirm_context = {}
+        if confirm_context_fn is not None:
+            try:
+                confirm_context = confirm_context_fn() or {}
+            except Exception:
+                confirm_context = {}
+            confirm_run_id = str(confirm_context.get("run_id") or "")
+            confirm_project = str(confirm_context.get("project_id") or "")
+            confirm_session = str(confirm_context.get("session_id") or "")
+            auth_tools = confirm_context.get("auth_tools")
+            auth_specs = confirm_context.get("auth_specs")
+            auth_allowlist = confirm_context.get("auth_allowlist")
+            if (not confirm_run_id or confirm_project != str(expected_project_id or "")
+                    or confirm_session != str(expected_session_id or "")
+                    or str(confirm_context.get("name") or "") != str(name)
+                    or not isinstance(auth_tools, Mapping)
+                    or not callable(auth_tools.get(name))
+                    or not isinstance(auth_specs, Mapping)
+                    or not tool_mutates(auth_specs.get(name))
+                    or (auth_allowlist is not None and name not in auth_allowlist)):
+                return (False, "确认执行拒绝：待确认写的来源授权上下文不完整或不匹配。")
+            fn = auth_tools[name]
+        else:
+            entry = tool_lookup(name)
+            if entry is None:
+                return (False, "未知工具：%r（未执行）" % (name,))
+            fn = entry.get("func") if hasattr(entry, "get") else None
+        if not callable(fn):
             return (False, "确认执行拒绝：工具 %r 无可调用实现（未执行）" % (name,))
-        spec = None
-        try:
-            spec = spec_lookup(name)
-        except Exception:  # noqa: BLE001
-            spec = None
+        if confirm_context_fn is not None:
+            spec = auth_specs[name]
+        else:
+            try:
+                spec = spec_lookup(name)
+            except Exception:
+                spec = None
         se = spec.side_effect if spec is not None else side_effect_default
+        if tool_mutates(spec) and se is SideEffect.PURE:
+            se = SideEffect.MUTATING
+        confirm_run_id = str(confirm_context.get("run_id") or "")
+        confirm_turn_id = str(confirm_context.get("turn_id") or "")
+        try:
+            confirm_store = RunStore() if confirm_run_id else None
+        except Exception:
+            return (False, "确认执行拒绝：来源 Run 存储不可用。")
+        if policy_fn is not None:
+            try:
+                policy = (policy_fn(name, arg, store=confirm_store, run_id=confirm_run_id,
+                                    authorization=confirm_context, tool_spec=spec)
+                          if confirm_context_fn is not None else policy_fn(name, arg))
+            except Exception as exc:  # noqa: BLE001
+                return (False, "确认执行策略检查异常：%s（未执行）" % type(exc).__name__)
+            if policy is None or not policy.allowed:
+                return (False, "确认执行策略拦截：%s（未执行）" %
+                        (getattr(policy, "message", "") or "策略不允许"))
+        claim_key = ""
+        if dispatch_fn is not None:
+            try:
+                claim_key = dispatch_fn(
+                    name, arg, side_effect=se, channel="ptc_confirm", spec=spec,
+                    store=confirm_store, run_id=confirm_run_id, node_id=confirm_turn_id,
+                    attempt_group=str(confirm_context.get("dispatch_generation", 0) or 0),
+                ) or ""
+            except Exception as exc:  # noqa: BLE001
+                return (False, "确认执行 claim 失败：%s（未执行）" % type(exc).__name__)
         try:
             result = execute_tool_fn(fn, arg, is_failure, tool_name=name, side_effect=se)
-        except Exception as e:  # noqa: BLE001
-            return (False, "确认执行异常：%s（未确认成功）" % type(e).__name__)
+        except Exception as exc:  # noqa: BLE001
+            if finish_fn is not None:
+                try:
+                    finish_fn(name, arg, claim_key=claim_key, ok=False,
+                              error_kind="idempotency_in_doubt", channel="ptc_confirm",
+                              store=confirm_store, run_id=confirm_run_id,
+                              node_id=confirm_turn_id)
+                except Exception:
+                    pass
+            return (False, "确认执行异常：%s（未确认成功）" % type(exc).__name__)
+        if finish_fn is not None:
+            try:
+                finish_fn(name, arg, claim_key=claim_key, ok=bool(getattr(result, "ok", False)),
+                          error_kind=str(getattr(result, "error_kind", "") or ""),
+                          channel="ptc_confirm", store=confirm_store, run_id=confirm_run_id,
+                          node_id=confirm_turn_id)
+            except Exception as exc:  # noqa: BLE001
+                return (False, "确认执行结算失败：%s（执行结果不确定）" % type(exc).__name__)
         obs = getattr(result, "text", "") or ""
         ok = bool(getattr(result, "ok", False)) and not is_failure(obs)
         return (ok, obs)
@@ -494,6 +585,7 @@ _BATCH_WRITTEN_LINE = re.compile(r"^-\s+([^\s（(]+)")
 _VERIFY_AFTER_WRITE_TOOLS = ("apply_edit", "dev_apply_edits", "create_file",
                              "dev_region_edit", "dev_patch", "dev_apply_regions",
                              "dev_add_region", "dev_move")
+_DELEGATION_LEASE_TTL_SECONDS = 900
 
 
 def _parse_moved_rel(obs):
@@ -2346,314 +2438,6 @@ _MAX_FORMAT_STALLS = 2
 #: 一次**明确纠偏**（不回显那行标记，避免二次污染），仍复读才降级收尾。
 _MAX_MARKER_ECHOES = 2
 
-# 写动词表的**单一声明处**。`_RE_WRITE_INTENT` 与「否定作用域」那条正则都从这里取，
-# 不要手抄第二份：加词时忘了同步否定表，「不要只改 b.py」就会被判成**授权**
-# （实测踩过 —— `只改` 加进意图表却没进否定表，护栏朝危险方向失效）。
-_WRITE_VERBS = (
-    r"修改|修复|改正|改一下|改成|改好|重构|新建|创建|新增|添加|加上|"
-    r"生成|制作|导出|补全|删掉|删除|移除|替换|重写|提交代码|帮我改|动手改|"
-    # 下面这批是实测补上的缺口：每一条都对应一句**真实判错**的合法写请求。
-    # 英文侧原先只有 fix/refactor/create/generate/export，edit / delete / remove /
-    # update / rename / move / insert / patch 全缺 —— 「delete the obsolete file」
-    # 这种再明确不过的写请求会被判成没授权，然后被护栏拦死。
-    r"只改|动手修|修一下|修好|改下|改一改|"
-    # 谓语动词缺口：用户说「加个打开文件的按钮」「设计这个方案」「构建这个项目」，
-    # 这些句里**一个写动词都没有**（加/设计/构建/搭建/实现 全都不在表里），于是
-    # 在「没有任何写信号 -> denied」那一步就落下去 —— 用户明确要求动手，agent 不动。
-    # 方向是**过拦**（不会误改文件），症状表现为「模型不听指令」。
-    #
-    # 2026-10-15 真机 vibecoding 实测再补一类：**「写 + 量词」**。
-    # 「帮我在 vibe_test/ 下写一个单文件 HTML 贪吃蛇」被 create_file 拦死
-    # （`[安全拦截] 用户没有要求创建或修改文件`）—— 这是 vibecoding 最高频的
-    # 说法，而裸「写」按下面的理由不能加，卡死的是整个主用法。
-    # 裸「写」的 5 句误伤全是**名词/疑问**用法（写操作 / 写工具 / 怎么写的 /
-    # 写错 / 写操作失败了会怎样）；「写 + 量词」（写一个 / 写个 / 写一段 /
-    # 写一份 / 写下）是中文里最干净的祈使写信号。实测（tests 的 22 句
-    # MUST_STAY_DENIED 语料 + 6 句真实 vibecoding 说法）：
-    #     误伤拒绝语料 0/22    漏放行目标 0/6
-    # How-to 问句（「怎么写一个这样的功能？」）由疑问词分支兜住，不受影响。
-    r"写[一个段份些篇首封]|写下|"
-    # 2026-10-30：裸「实现/设计/写」仍不能整词加（名词/疑问误伤见下），但真实
-    # 写请求「帮我实现取消按钮 / 设计撤回机制 / 写取消函数 / 实现回滚功能」
-    # 一条都过不了。改成**带上下文排除**的模式：
-    #   · 实现：排除「这个/那个/当前/这种/该」+ 名词/副词后缀（方式/细节/方案/
-    #     的/有/是/会/可能/不了…）——「这个实现有什么问题」「怎么实现的」仍 denied；
-    #   · 设计：排除名词后缀与句末 ——「解释清楚设计。」仍 denied，
-    #     但「设计撤回机制」「设计这个方案」可放行；
-    #   · 写：排除名词/疑问后缀（的/错/操作/工具/在/了/过…）——「写操作」「写工具」
-    #     「写在哪里」仍 denied，但「写取消函数」「写代码」可放行。
-    r"(?<!这个)(?<!那个)(?<!当前)(?<!这种)(?<!该)实现"
-    r"(?!的|方式|细节|原理|逻辑|过程|思路|方案|中|里|上|代码|有|是|会|可能|不了|[，。；！？\s]|$)|"
-    r"设计(?!的|方式|细节|原理|逻辑|过程|思路|方案|中|里|上|代码|[，。；！？\s]|$)|"
-    r"写(?!的|错|操作|工具|入|出|法|在|到|成|了|着|过|完)|"
-    # 实测（`tests/test_write_intent_predicate.py`，用 `MUST_STAY_DENIED` 22 句
-    # 与 `NEWLY_FIXED` 15 句真语料，不自编）：
-    #   +加|设计|构建|搭建        守卫误放行 0/22  破坏合法 0/15  目标句放行 6/15
-    #   +加|设计|构建|搭建|实现   守卫误放行 0/22  破坏合法 0/15  目标句放行 10/15
-    #   再 +写                    守卫误放行 2/22 ✗
-    #
-    # ⚠ **「设计」不能加**（实测在别的语料里撞出来的，不在上面那三档里）：
-    #   「不必重构，只要解释清楚设计。」-> 从 denied 变 granted。
-    #   用户明说「不必」，而「设计」落在逗号之后、不在「不必」的 3 字作用域内 ——
-    #   于是护栏把一句明确禁止判成有写意图，**会放行落盘**。安全方向。
-    #   「设计」同时是名词用法（「这个设计方案」），本身就不是干净的谓语词。
-    #   拿 1 条安全方向缺陷换 2 句过拦改善，不划算，所以只留 加/构建/搭建。
-    #   守卫 `test_design_stays_out_because_of_a_negation_scope_collision` 钉住这条。
-    #
-    # ⚠ 刻意**不加**裸「写」和裸「实现」：
-    #   「写」在 22 句必须 denied 里出现 5 次 ——「看一下这个函数怎么写的」
-    #     「为什么这里会写错？」「分析一下写操作和读操作的区别」「列出所有写工具」
-    #     「写操作失败了会怎样」。加了必然误伤，实测漏 2 句。
-    #   「实现」是名词/副词用法 ——「这个实现有什么问题」
-    #     「当前的移动策略是怎么实现的」。名字像动词，但不是授权。
-    r"加|构建|搭建|"
-    r"fix|refactor|create|generate|export|"
-    r"edit|delete|remove|update|rename|move|insert|patch"
-    # ⚠ 刻意**不加**的（实测代价大于收益，别手贱加）：
-    #   裸「修」+3 但误放行「这个 bug 怎么修？」
-    #   裸「改」+4 但误放行「这个方案怎么改比较好？」「如果我改了配置会生效吗」
-    #   裸「动」+3 但误放行「移动端」「移动策略」（名词）
-    #   裸「写」+0 但误放行 5 句（「怎么写的」「写操作」「写工具」…）
-    #   「应用」+1 但误放行「这个模式的应用场景有哪些」「方案的应用方式」（名词）
-)
-_RE_WRITE_INTENT = re.compile(_WRITE_VERBS)
-
-# 否定词清单，故意按「长」的排前面：正则的 alternation 是从左往右逐位试的，
-# 「不要修改」必须先匹配到「不要」，否则先匹到「不」就只吃掉一个字，「要修改」
-# 留在原地，照样被判成写意图。
-#
-# `别(?!忘)` 是个必须加的例外：「别忘了帮我改一下 README」里的「别」**不是**否定，
-# 整句是在**授权**。不排除它的话，filler「忘了」会把「帮我改」一起吃掉，
-# 于是「禁止删除，别忘了帮我改一下 README」这种明明授权了的句子被判成没意图
-# —— 实测正是这样错的，属于这次改动自己引入的方向性缺陷。
-_RE_NEGATION_RE = re.compile(r"不要|不用|不必|无需|不需要|没必要|用不着|"
-                        r"不许|不能|不得|禁止|暂不|暂勿|先别|甭|勿|别|不")
-_RE_NEGATION = (r"不要|不用|不必|无需|不需要|没必要|用不着|不许|不能|不得|"
-                r"禁止|暂不|暂勿|先别|甭|勿|别(?!忘)|不")
-
-# 「否定词」与「它所否定的那个动词」之间允许一小段填充（「去」「再」「重新」…），
-# 但**不许跨标点**——否则「不需要解释，直接修改」里的「不需要」会一路吃到逗号
-# 后面的「修改」，把一句明确授权的请求判成没有授权。
-#
-# 上界 3 个字是量出来的两头：
-#   下界要容得下真实填充 —— 「不需要**重新**生成」「不许**擅自**重构」「不要**去**修改」；
-#   上界不能伸进内容词 —— 预算放到 4 时，「别磨蹭了快帮我改一下」里的「别」会
-#   越过「磨蹭了快」把「帮我改」吃掉，而那里的「别」否定的是「磨蹭」不是「帮我改」。
-#     被吃掉的动词同样是被授权的，于是模型在用户明确要求修改时不动手。
-_RE_NEGATED_WRITE = re.compile(
-    r"(?:%s)[^，。；、！？\n]{0,3}?(?:%s)" % (_RE_NEGATION, _WRITE_VERBS)
-)
-
-# 「取消型动作」—— 撤回一次写授权（"取消修改"、"撤销这次修改"）。
-#
-# 为什么**不能**把它们塞进 `_RE_NEGATION`（实测否决，7/9 正常请求被误伤）：
-# `_RE_NEGATED_WRITE` 表达的是「不要**改**」，否定词是修饰语，被否定的是写动作。
-# 而「取消按钮」不是「不要按钮」—— **「取消」本身就是那个动作**。当否定词用，
-# 等于把「实现取消按钮」读成「实现不要按钮」，于是 denied。
-# 「撤回词」与「否定词」语法不同类，混在一张表必然出错。
-#
-# 改用**句首位置**判据：「取消」在句首才是谓语（取消|修改），在句中就是定语
-# （实现|取消|按钮）。实测三条候选判据里这是唯一 0 误伤的：
-#   撤回词在句首   漏判 0/14  误拦 0/12
-#   后接写动词     漏判 0/14  误拦 0/12   ← 同样干净，但位置判据更直白
-#   短句裸成分     漏判 0/14  误拦 0/12
-#
-# filler 同样是 3 字，量出来的（`tests/test_write_intent_withdrawal.py`）：
-#   2 字 漏拦 4/14「取消这个修改」等（危险方向：用户说取消，agent 照样改）
-#   3 字 漏拦 0/14、误拦 0/12，代价是命中 1 句对抗样本
-#        「放弃重试再帮我改一下代码」——该句语义是授权
-#   6 字 开始误拦「放弃重试这个策略改成继续」（filler 伸进内容词）
-# 选 3 是拿 1 句摩擦换 0 句漏放行，与 `_RE_NEGATED_WRITE` 当年量出 3 字同一权衡。
-_WRITE_WITHDRAW_HEAD = (
-    r"取消|撤销|停止|放弃|撤回|终止|中止|作废|算了|关掉|搁置"
-)
-_RE_WRITE_WITHDRAW = re.compile(
-    r"^(?:先|帮我|那就|请|你)?\s*(?:%s)"
-    r"[^，。；、！？\n]{0,3}?(?:%s)" % (_WRITE_WITHDRAW_HEAD, _WRITE_VERBS)
-)
-
-
-def _write_intent_text(value):
-    """把文本整理成「可以交给 `_RE_WRITE_INTENT` 判」的形式。
-
-    两步，顺序不能换：
-
-    1. **先遮掉能力问句**。`能不能改一下` 里含有「**不能**」—— 直接扫否定会
-       把它当成否定词，连带 filler「能」把「改一下」一起吃掉，于是
-       「能不能帮我改一下这个文件」这种最常见的说法会被判成没意图。
-       复用已有的 `_WRITE_CAPABILITY_QUESTION`，不另造一份清单 ——
-       两份清单必然会漂移，而漂移之后没人会发现。
-    2. **再挖掉被否定的那个写动词**。
-
-    为什么第 2 步不能整句清零：中文否定只覆盖它自己管的那个动词。实测这两句
-    必须有区别：
-
-        「不要修改文档，直接重写整个实现」  -> 否定「修改」，但「重写」被授权
-        「不要修改。」                      -> 什么都没授权
-
-    整句清零会把第一句也判成没意图，于是模型在该写的时候不写 —— 那是反方向的
-    事故，而且更隐蔽（表现为「模型不听指令」而不是「模型乱改」）。
-
-    为什么用「挖掉」而不是「加个否定标志」：挖掉只会**移除**已有的授权，
-    不可能凭空造出授权。方向上天然安全。
-    """
-    text = value or ""
-    masked = _WRITE_CAPABILITY_QUESTION.sub(_WRITE_INTENT_MASK, text)
-    return _RE_NEGATED_WRITE.sub(" ", masked)
-_WRITE_CAPABILITY_QUESTION = re.compile(
-    r"(?i)(?:能不能|能否|可不可以|是否可以|可以不可以|支持不支持|能帮我|可以帮我)"
-)
-# 遮掉能力问句时替换成的占位符：必须既不含否定词、也不含任何写动词，
-# 否则遮罩本身会重新制造出一次误判。一个空格就够 —— 它不进任何一条词表。
-_WRITE_INTENT_MASK = " "
-_WRITE_DETAIL = re.compile(
-    r"(?i)(?:把.+?(?:改成|替换为|换成)|将.+?(?:改为|替换成)|"
-    r"(?:old_text|new_text|path\s*[:：])|[\w./\\-]+\.(?:gd|py|ts|tsx|js|jsx|vue|cs|cpp|json))"
-)
-_WRITE_BLOCKED_OBS = (
-    "安全拦截：用户本轮【没有】明确要求创建或修改文件，写操作被禁止执行。"
-    "请不要再次调用写工具，直接基于已有观察，在 Final Answer 中报告问题、"
-    "文件行号与建议改法（供用户自行决定是否修改）。"
-)
-# 「拿不准」与「没要求」是两件事，**说法必须不同**：
-# 对前者说「用户没有要求」，是在把我们的判不准说成用户的意思 —— 那正是这一族
-# 本体（「把没做的记成做了」的近亲：把不知道的说成知道了）。
-_WRITE_UNCERTAIN_OBS = (
-    "安全拦截：用户本轮的表述**不足以确定**是否授权写操作（例如「先确认方案再修改」"
-    "这类条件式说法，或只问「能不能改」而没说清目标）。写操作本轮不执行。"
-    "请不要重复调用同一个写工具，也不要自行推测用户意图 —— "
-    "直接在 Final Answer 里向用户确认：要改哪个文件、改成什么。"
-)
-
-# 写意图的**三种**判定结果。为什么要三值：二值时任何判定错误都是硬失败 ——
-# 判「有」就静默放行（用户明令禁止也写），判「没有」就硬拦（用户要求改也不改）。
-# 加一档「拿不准」，让不确定**显式化**，交回用户裁决，而不是替用户决定。
-_WRITE_INTENT_GRANTED = "granted"
-_WRITE_INTENT_DENIED = "denied"
-_WRITE_INTENT_UNCERTAIN = "uncertain"
-
-# 条件式/将来式授权：「先……再……」「确认之后再改」「等我确认下再改」。
-#
-# 两条边界都是实测出来的，别凭感觉调：
-#  · 「先…再…」**允许跨一个逗号** —— 「先不要改代码，让我确认方案再修改」是极常见
-#    的说法，不跨标点就打不中。这与「否定不许跨标点」不矛盾：那讲的是**否定作用域**，
-#    条件式的作用域本来就跨小句。
-#  · 「之后/以后」单独出现太宽 —— 「改完之后记得重构一下」「修复之后把测试补上」
-#    都是明确授权，被误抓成「拿不准」等于把正常的写请求变成提问。所以必须要求
-#    「先…（再/之后/才）」的配对结构。
-# 在 17 句「不能被误抓」的句子上零误触发（审查类 10 + 明确禁止 4 + 含条件字样的
-# 明确授权 3），命中 3 句真条件式。
-_RE_WRITE_INTENT_CONDITIONAL = re.compile(
-    r"(?:先[^。；]{0,20}?(?:，[^。；]{0,16}?)?(?:再|之后|以后|才)"
-    r"|确认(?:完|过)?(?:之后|以后|了)?再|等我(?:确认|同意|回复)|定了再说|回头再)"
-)
-
-# 「问方法 / 问代价 / 问影响」的疑问词。带着写动词出现在**问句**里时，那是在问，
-# 不是授权 —— 而护栏恰恰在审查类上最该生效。实测（`tests/test_write_intent_question_form.py`）：
-# 10 句这样的问句，改动前**全部**被判成 granted。
-#
-# 这批词与合法请求零重叠，所以判 denied 是净收益。
-_RE_WRITE_INTENT_QUESTION = re.compile(
-    r"(?:为什么|为何|多少|几步|哪些|什么|多久|难不难|怎么|怎样|如何|"
-    r"是不是|有何|哪个|会不会有)"
-)
-# 句末语气词与问号。这一批**不能**判 denied —— 它们同样出现在合法请求里
-# （「帮我改一下这个文件，可以吗？」），判 denied 会把上一笔刚修好的方向倒回去。
-# 所以只降成 uncertain：让模型去问用户一句，而不是断言用户没要求。
-_RE_WRITE_INTENT_HEDGED = re.compile(r"(?:吗|呢|吧)\s*[？?]?\s*$|[？?]\s*$")
-
-# 写租约的存续期。默认按「一次交互往返」给，不是按分钟 ——
-# 它要覆盖的是「agent 问用户『要改吗』→ 用户回『改吧』」这一段，外加本轮执行。
-_WRITE_LEASE_TTL_SECONDS = 300.0
-# 硬上限。租约是「本轮批准过」的物化，不是长期授权：放长意味着一句「改吧」
-# 之后整个会话都能写，而用户的意思是「这次可以」。
-_WRITE_LEASE_MAX_TTL_SECONDS = 900.0
-# 工作流能力租约临近到期多久时触发滑动续期。长工作流按小时计，固定窗口
-# 不能成为中途拦死工具的理由；续期器由工作流执行器注入（见 _lease_blocked）。
-_CAPABILITY_LEASE_RENEW_MARGIN_S = 300.0
-
-
-def _write_intent(question):
-    """判定用户本轮是否授权写操作，返回 granted / denied / uncertain。
-
-    分支顺序有讲究：
-
-    1. 先挖掉被否定的写动词（「不要修改任何文件」含「修改」，原先被判成**有**写
-       意图，于是那道「用户没要求就别写」的护栏反而放行 —— 用户明确禁止被读成
-       明确授权。实测 12 句否定问法里 9 句是这个方向的误判）。
-    2. 没有任何写信号 -> **denied**。审查类问题（「分析一下架构」）必须落在这里，
-       绝不能变成「拿不准」—— 那会让每个审查请求都变成一次提问，比现在更糟。
-    3. 能力问句（拿**原文**判，见下）-> **uncertain**。「能不能改一下」是在问
-       可行性，不是在授权。**必须排在第 4 步之前**，否则问号会被当成「没要求」。
-    4. 疑问词（问方法/代价/影响）-> **denied**。「修复要几步」是在问工作量。
-    5. 语气词/句末问号 -> **uncertain**。它们同样出现在合法请求里
-       （「帮我改一下，可以吗？」），判 denied 会误伤，只能降成「拿不准」。
-    6. 条件式说法 -> **uncertain**。「确认之后再改」现在还没授权落盘。
-    7. **撤回句**（「取消修改」「撤销这次修改」）-> **denied**。见下。
-    8. 其余 -> **granted**。
-    """
-    raw = _user_question(question)
-    value = _write_intent_text(raw)
-    if not _RE_WRITE_INTENT.search(value):
-        return _WRITE_INTENT_DENIED
-    # 撤回句必须排在能力问句/疑问词**之前**：那些分支都会提前返回，撤回句若落到
-    # 它们之后就永远走不到这里。而「取消修改」既不是能力问句也不是疑问句，
-    # 所以先判它不会抢走任何现有分支的归属。
-    if _RE_WRITE_WITHDRAW.search(value):
-        return _WRITE_INTENT_DENIED
-    # 能力问句必须拿**原文**判：`value` 已经被 `_write_intent_text` 遮掉了
-    # 「能不能」这类词，在它上面搜等于搜一个已经不存在的东西。
-    # （上一版就是在这儿把判断写在了遮罩后的文本上，于是这个分支成了死代码，
-    #   靠 `run()` 开头那次早退掩盖着 —— 一次条件变更就会变成活的口子。）
-    if _WRITE_CAPABILITY_QUESTION.search(raw) and not _WRITE_DETAIL.search(raw):
-        return _WRITE_INTENT_UNCERTAIN
-    if _RE_WRITE_INTENT_QUESTION.search(value):
-        return _WRITE_INTENT_DENIED
-    # 句末问号/语气词只降成 uncertain，而且**有具体细节时不算**：
-    # 「能不能把 a.txt 改成 b？」带着明确的路径与转换动作（`_WRITE_DETAIL` 命中），
-    # 它是请求，不是拿不准。判据与上面能力问句分支一致 —— 都是「够具体就不追问」。
-    if (not _WRITE_DETAIL.search(raw)
-            and _RE_WRITE_INTENT_HEDGED.search(value)):
-        return _WRITE_INTENT_UNCERTAIN
-    if _RE_WRITE_INTENT_CONDITIONAL.search(value):
-        return _WRITE_INTENT_UNCERTAIN
-    return _WRITE_INTENT_GRANTED
-
-
-def _has_write_intent(question):
-    """布尔版：只认「明确授权」。
-
-    「拿不准」在这里算 False —— 护栏仍然不执行写入，这与二值时代的行为一致。
-    区别在于**说法**：护栏会改用 `_WRITE_UNCERTAIN_OBS` 让模型去问用户，
-    而不是告诉模型「用户没有要求」。
-    """
-    return _write_intent(question) == _WRITE_INTENT_GRANTED
-
-
-def _ambiguous_write_request(question):
-    """Return a short clarification for capability-only edit questions."""
-    raw = _user_question(question).strip()
-    # 「是不是能力问句」必须拿**原文**判：`_write_intent_text` 会把
-    # 「能不能」这类词遮掉，若拿遮罩后的文本判，这里就再也认不出能力问句，
-    # 于是「能不能改一下这个文件？」永远等不到澄清话术。
-    if not _WRITE_CAPABILITY_QUESTION.search(raw):
-        return ""
-    # 而「有没有写意图」必须用挖掉否定之后的文本：否则用户说
-    # 「不要修改，能不能直接改」，这里会回一句「可以修改文件，但当前还没有执行
-    # 任何写操作」—— 把用户的明令禁止原样顶回去。
-    if not (_RE_WRITE_INTENT.search(_write_intent_text(raw))
-            and not _WRITE_DETAIL.search(raw)):
-        return ""
-    return (
-        "可以修改文件，但当前还没有执行任何写操作。请先选择你想要的方式：\n"
-        "1. 修改现有逻辑：提供文件路径、要改的行为和期望结果；\n"
-        "2. 新增功能或文件：描述功能、放置位置和验收标准；\n"
-        "3. 修复报错：提供报错信息和相关文件；\n"
-        "4. 只查看修改方案：我先检索并给出方案，等你确认后再修改。\n"
-        "请告诉我具体目标，确认后我会先读取文件，再给出修改方案和审核点。"
-    )
-
-
 # 桌面动作的「本轮口头授权」判据。游戏控制（点击/输入/拖拽）本是普通对话工具，
 # 但 dev_desktop_action / vision_click 带一道 per-action 审批门——它原本只在
 # 工作流里靠 sandbox lease 批量放行，聊天路径永远拿不到 lease，于是「帮我点一下
@@ -2743,63 +2527,6 @@ def _meaningless_input_clarification(question):
         return ("这条消息看起来只有标点或符号。请补充具体想问的内容"
                 "（文件/函数、报错信息，或你想达成的改动），我才能帮你定位和解答。")
     return ""
-
-
-# P0（BUG-11）：悬空指代的先行词判据。时间性回指词（刚才/之前/上次…）叠上"改动/
-# 修改/这个/它"这类被指对象，却【没有】给出具体路径时，指代目标是否能在本会话里落地，
-# 完全取决于有没有前文。首问（history 为空）时先行词在本会话内【根本不存在】——此时
-# 绝不该去借跨会话记忆把"刚才的改动"脑补成某个文件再动手（这正是锚/A/E/G/J 的翻车面）。
-_RE_ANAPHOR = re.compile(
-    r"(?:刚才|刚刚|之前|上次|上回|先前|前面|上面|前述|这?次|这?回|那?些|它)"
-    r"[^。；\n]{0,6}?(?:改动?|修改|变更|调整|编辑|操作|文件|代码|内容|那个|这个)"
-    r"|(?:优化|改一下|调整一下|改改|修修)\s*$"
-)
-
-
-def _unresolved_anaphor_clarification(question, history):
-    """首问里出现悬空写指代、又没给具体路径时，返回澄清 + 结构化 ask；否则空串。
-
-    只在**本会话没有任何前文**时触发：有前文时先行词多半能在会话内落地（R/S/M 证明
-    会话内可核对时模型不犯），强行弹问反而是过度打扰。判据保守——必须同时满足：
-      1) 有写动词信号（复用 `_RE_WRITE_INTENT`，与护栏同一把尺）；
-      2) 命中悬空指代（`_RE_ANAPHOR`）；
-      3) 没有给出可落地的具体路径/细节（`_WRITE_DETAIL` 不命中）。
-    三者齐备 = "用户想写、但没说要写哪儿、也没上文可追"，唯一正确动作是问。
-    """
-    if history:
-        return ""
-    raw = _user_question(question).strip()
-    if not raw:
-        return ""
-    value = _write_intent_text(raw)
-    if not _RE_WRITE_INTENT.search(value):
-        return ""
-    if not _RE_ANAPHOR.search(raw):
-        return ""
-    if _WRITE_DETAIL.search(raw):
-        return ""
-    text = (
-        "这条请求要修改文件，但用的是「刚才/这个改动」这类回指说法，而本次对话里"
-        "并没有可供对应的前文。我不能凭记忆替你猜测指的是哪个文件、改成什么——那会把"
-        "并不存在的授权当成你说的。请点选下面任一项，或直接补充「文件路径 + 要改的行为 + "
-        "期望结果」。"
-    )
-    return {
-        "text": text,
-        "ask": {
-            "kind": "clarify",
-            "question": "这次想让我改哪个文件、改什么？",
-            "allow_free_text": True,
-            "options": [
-                {"label": "我来指定具体文件和改法",
-                 "value": "我来指定具体文件和改法：文件路径、要改的行为、期望结果如下——"},
-                {"label": "先列出项目里的候选文件让我挑",
-                 "value": "先列出项目里跟这次改动相关的候选文件，我从中挑一个再告诉你怎么改。"},
-                {"label": "只是想先看方案，暂不改文件",
-                 "value": "先不要改任何文件，只给我修改方案和影响，我确认后再决定。"},
-            ],
-        },
-    }
 
 
 def _format_verbatim(action, obs):
@@ -4696,6 +4423,10 @@ def _extract_plan(text):
     return [s[:200] for s in steps][:8]
 
 
+_WRITE_INTENT_GRANTED = "granted"
+_WRITE_INTENT_DENIED = "denied"
+
+
 class Agent:
     def __init__(self, llm=None, session_id=None, tool_mode=None, plan_mode=False,
                  depth=0, tool_allowlist=None, project_id=None, tool_registry=None,
@@ -4823,9 +4554,6 @@ class Agent:
         self.capability_lease = dict(capability_lease or {})
         # 工作流执行器注入的滑动续期回调；None = 不续期（普通对话/子代理默认）。
         self.capability_lease_renew = None
-        # 挂在类上供守卫引用 —— 测试要能直接读到上下界，否则「被夹住了」这句断言
-        # 就只能照抄一个魔数，那样测的是魔数不是行为。
-        self._WRITE_LEASE_MAX_TTL_SECONDS = _WRITE_LEASE_MAX_TTL_SECONDS
         # 子代理逐任务步数覆盖（_run_child 按工作流任务 max_steps 注入）：
         # None = 沿用 _step_budget(question) 的动态预算。
         self.tool_step_override = None
@@ -4965,7 +4693,7 @@ class Agent:
         spec = self._tool_spec(action_name)
         return bool(spec and spec.capability == Capability.NETWORK)
 
-    def _intent_for_delegated(self, action_name):
+    def _intent_for_delegated(self, action_name, *, lease=None, spec=None):
         """委派子代理（depth > 0）的写意图判定：**只认结构，不读散文**。
 
         为什么不能读 `question`：子代理的 `question` 是 `spec["hint"]`（角色提示词），
@@ -4983,125 +4711,46 @@ class Agent:
         False, ""`），所以必须**额外要求租约存在**：否则父 agent 从未授权时
         委派子代理照样能写。第一版就漏了这一句，由探针当场抓出。
         """
-        if not self.capability_lease:
+        lease = self.capability_lease if lease is None else lease
+        if not lease:
             return _WRITE_INTENT_DENIED
-        blocked, _reason = self._lease_blocked(action_name)
+        blocked, _reason = self._lease_blocked(
+            action_name, lease=lease, allow_renew=False, spec=spec)
         return _WRITE_INTENT_DENIED if blocked else _WRITE_INTENT_GRANTED
 
-    def _intent_for_top_turn(self, question, action_name):
-        """顶层回合（depth == 0）的写意图判定 + 租约铸造/让位。
-
-        委派子代理**不走这里** —— 它按 `tool_allowlist` 与继承来的租约判定，
-        因为它手里的 `question` 是角色提示词而不是用户的请求。
-
-        会话内授权租约：用户在这一轮说过「改吧」，那是个**事实**，比从「改吧」
-        这种孤立一句里猜出来的 denied 更权威。所以租约有效时 denied 让位。
-
-        但**撤回句永远压过租约**：「取消修改」不能因为上一轮批准过就放行 ——
-        用户改主意了。`_RE_WRITE_WITHDRAW` 已实测能识别这一族（句首谓语判据），
-        所以这里显式排除它，而不是靠「租约在同轮内有效」这种巧合兜着。
-
-        只在 granted 时**铸造**租约：uncertain 时铸会让用户问完还是不能写。
-        """
-        # 「留地板、拆其余」重构：顶层聊天回合不再用 `_write_intent` 正则猜
-        # 「用户这句算不算授权写文件」，也不再铸那张**故意不含 EXEC** 的写租约
-        # （旧行为里，一旦授权写反而把跑命令的能力收窄掉，与工作台定位相悖）。
-        # 现在写工具默认放行；`capability_lease` 保持为空 → `_lease_blocked` 全通过。
-        # 灾难地板仍在 tools.py：路径越狱 jail、受保护契约文件、凭据/系统目录硬拦
-        # 都照常生效，这里拆掉的只是「猜意图 + 事后拦截」这一层。
-        return _WRITE_INTENT_GRANTED
-
-    def _mint_write_lease(self, *, ttl_seconds=None, capabilities=None):
-        """铸一张写租约：本轮用户已授权写入的**物化凭证**。
-
-        为什么需要它：`_write_intent` 是**逐条消息、无状态**的纯函数，它只看
-        当前这一句话。于是多轮会话里最自然的批准语全部失效 ——
-        「改吧」「动手吧」「那就修吧」「你改吧」都判 denied（实测 8/10 批准语被拦）。
-        用户明确批准了，agent 仍然不动，而用户已经答过了，无从再答。
-
-        词表这条路已实测否决：加裸「改」/「修」会破三条守卫，其中两条伤的是
-        `e0bdb53`（否定作用域）与 `966212a`（条件式 fallback）刚修好的东西。
-        根因是结构性的 —— 词表逐条消息，而缺陷跨轮，往里加跨轮批准语必然要开始
-        处理「否定+批准语」「条件式+批准语」的组合，那是无限 regress。
-
-        所以改成在**判定结果**上做文章：本方法由 granted 轮次调用，把「用户已批准」
-        落成 `_lease_blocked` 能消费的结构。检查侧（`agent.py:4418` / `5146`）本来就
-        是活的，只是对话路径下 `capability_lease` 恒为空、永远放行 —— 这里补的就是
-        那座缺失的桥。
-
-        租约字段与 `game_workflow._ensure_capability_lease` 完全一致
-        （id / capabilities / created_at / expires_at / expires_at_epoch / status /
-        source），这样检查侧不需要为两种来源写两套判定。
-
-        `capabilities` 缺省时取全部写能力，**从工具声明反推**而不是硬编码 ——
-        依据是 `_is_write_tool`（同文件），与 `agent_runtime.tools._WRITE_TOOLS`
-        同源。
-
-        本方法**只铸造、不接判定**。故意留这个中间态：这样「铸了但没人消费」是可测的，
-        而不是在接上判定之后才发现铸造点选错了地方。
-        """
-        if capabilities is None:
-            write_caps = sorted({spec.capability.value for name in
-                                 (self.tool_allowlist or self.tools)
-                                 if (spec := self._tool_spec(name)) is not None
-                                 and spec.capability in (Capability.WRITE_LOCAL,
-                                                         Capability.WRITE_EXTERNAL)})
-            if not write_caps:
-                # 没有写能力就别铸租约。**这个判据必须在补只读之前**：
-                # 补完只读再判空，`selected` 永远非空，于是一份「只含只读」的
-                # 租约会被铸出来 —— 名字叫写租约，内容却是纯只读。
-                # （守卫 `test_no_lease_is_minted_when_no_write_capability_exists`
-                #   抓到的就是这个。）
-                return {}
-            selected = list(write_caps)
-        else:
-            selected = [str(item) for item in capabilities if str(item)]
-            write_caps = [c for c in selected
-                          if c in (Capability.WRITE_LOCAL.value,
-                                   Capability.WRITE_EXTERNAL.value)]
-            if not write_caps:
-                return {}
-        # 只读能力**必须**一并授予，否则这份租约会把 agent 锁在「能写但不能读」——
-        # 连要改的那个文件都读不到。而 `_lease_blocked` 的语义是**收窄**
-        # （不在 capabilities 里就拦），所以「只授写能力」会被当成「禁止读」。
-        # 实测：无租约时 read_file 放行，铸出只含 write_* 的租约后它变成
-        # 「当前工作流未租用 read_local 能力」。这比原缺陷更糟。
-        #
-        # 只加**只读**能力、不加 ADMIN/EXEC/NETWORK：授权写操作不蕴含授权跑命令
-        # 或改配置，那三类的边界另有其人。
-        selected += [cap.value for cap in (Capability.READ_LOCAL,
-                                           Capability.READ_EXTERNAL)]
-        selected = list(dict.fromkeys(selected))
-        selected = list(dict.fromkeys(selected))
-        if not selected:
+    def _lease_for_child(self, allowed):
+        """Derive a child lease from the parent's actual tool authority."""
+        if self.capability_lease:
+            return dict(self.capability_lease)
+        if self.depth > 0:
             return {}
-        now = time.time()
-        try:
-            ttl = float(ttl_seconds if ttl_seconds is not None
-                        else _WRITE_LEASE_TTL_SECONDS)
-        except (TypeError, ValueError):
-            ttl = float(_WRITE_LEASE_TTL_SECONDS)
-        # 上限刻意收紧到一轮：租约是「本轮批准过」的物化，不是长期授权。
-        # 放长意味着一句「改吧」之后整个会话都能写 —— 那不是用户的意思。
-        ttl = max(1.0, min(ttl, _WRITE_LEASE_MAX_TTL_SECONDS))
-        expires = now + ttl
+        capabilities = []
+        for name in allowed:
+            spec = self._tool_spec(name)
+            capability = getattr(spec.capability, "value", str(spec.capability)) if spec else ""
+            if capability and capability not in capabilities:
+                capabilities.append(capability)
+        if not capabilities:
+            return {}
         return {
-            "id": "lease-" + uuid.uuid4().hex[:16],
-            "capabilities": selected,
-            "created_at": datetime.fromtimestamp(
-                now, timezone.utc).isoformat(timespec="seconds"),
-            "expires_at": datetime.fromtimestamp(
-                expires, timezone.utc).isoformat(timespec="seconds"),
-            "expires_at_epoch": expires,
+            "id": f"delegation-{self.agent_id}-{time.time_ns()}",
+            "capabilities": capabilities,
             "status": "active",
-            "source": "write_intent",
+            "expires_at_epoch": time.time() + _DELEGATION_LEASE_TTL_SECONDS,
+            "source": "delegation",
+            "parent_agent_id": self.agent_id,
         }
 
-    def _lease_blocked(self, action_name):
+    def _lease_blocked(self, action_name, *, lease=None, allow_renew=True, required=False,
+                       spec=None):
         """Return ``(blocked, reason)`` for an expired or insufficient lease."""
-        spec = self._tool_spec(action_name)
-        lease = self.capability_lease
-        if not lease or spec is None:
+        spec = spec or self._tool_spec(action_name)
+        lease = self.capability_lease if lease is None else lease
+        if spec is None:
+            return False, ""
+        if not lease:
+            if required:
+                return True, "当前委派子代理没有可用的父级能力租约"
             return False, ""
         if lease.get("status", "active") != "active":
             return True, "当前工作流的工具权限租约已释放或无效"
@@ -5112,7 +4761,7 @@ class Agent:
         # 滑动续期：工作流可能连续跑几小时，临近到期时由执行器注入的回调
         # 延长同一份租约（保留 capabilities），而不是到点就把工具全部拦死。
         renew = getattr(self, "capability_lease_renew", None)
-        if callable(renew) and expires_at - time.time() < _CAPABILITY_LEASE_RENEW_MARGIN_S:
+        if allow_renew and callable(renew) and expires_at - time.time() < CAPABILITY_LEASE_RENEW_MARGIN_S:
             try:
                 fresh = renew() or {}
             except Exception:  # noqa: BLE001 - 续期失败按过期处理，绝不放开
@@ -5137,6 +4786,86 @@ class Agent:
         value = self.tools.get(name)
         return coerce_tool_spec(name, value) if value is not None else None
 
+    def _policy_decide(self, name, argument, *, channel="direct", turn=None,
+                       store=None, run_id="", authorization=None, tool_spec=None):
+        spec = tool_spec or self._tool_spec(name)
+        if spec is None:
+            decision = PolicyDecision(
+                outcome=PolicyOutcome.DENY,
+                decision_id="policy-unknown-tool",
+                reason_code="unknown_tool",
+                message="未知工具。",
+                rule_ids=("tool.known",),
+                args_hash="",
+                policy_hash="",
+                effective_argument=str(argument or ""),
+            )
+            self._record_run_event("policy.decided", {
+                "tool": name, "outcome": decision.outcome.value,
+                "reason_code": decision.reason_code, "decision_id": decision.decision_id,
+                "args_hash": decision.args_hash, "rule_ids": list(decision.rule_ids),
+            }, store=store, run_id=run_id)
+            return decision
+        auth = authorization or {}
+        auth_depth = int(auth.get("auth_depth", self.depth) or 0)
+        auth_lease = auth.get("auth_lease") if auth else None
+        auth_allowlist = auth.get("auth_allowlist") if auth else self.tool_allowlist
+        delegated_mutation = auth_depth > 0 and tool_mutates(spec)
+        lease_blocked, lease_reason = self._lease_blocked(
+            name, lease=auth_lease, allow_renew=False, required=delegated_mutation,
+            spec=spec,
+        ) if auth else self._lease_blocked(name, required=delegated_mutation, spec=spec)
+        write_intent = _WRITE_INTENT_GRANTED
+        if (auth_depth > 0 and spec.capability in {
+                Capability.WRITE_LOCAL, Capability.WRITE_EXTERNAL}
+                and name not in {"memory_save", "memory_forget"}):
+            write_intent = self._intent_for_delegated(
+                name, lease=auth_lease, spec=spec)
+        context = PolicyContext(
+            project_id=str(getattr(self, "project_id", "") or ""),
+            session_id=str(self.session_id or ""),
+            turn_id=str(getattr(turn, "turn_id", "") or ""),
+            agent_id=str(getattr(self, "agent_id", "") or ""),
+            surface="workbench",
+            channel=channel,
+            depth=auth_depth,
+            stage_root=str(getattr(self, "code_root", "") or ""),
+            tool_allowed=(auth_allowlist is None or name in auth_allowlist),
+            web_allowed=not (spec.group == "web" and not self.web_enabled),
+            lease_allowed=not lease_blocked,
+            lease_reason=lease_reason,
+            write_intent=write_intent,
+            budget_ok=not bool(getattr(getattr(self, "run_budget", None), "exhausted", False)),
+        )
+        call = ToolCall(spec=spec, argument=str(argument or ""),
+                        normalized_argument=str(argument or ""))
+        decision = evaluate_policy(context, call)
+        self._record_run_event("policy.decided", {
+            "tool": name, "outcome": decision.outcome.value,
+            "reason_code": decision.reason_code, "decision_id": decision.decision_id,
+            "args_hash": decision.args_hash, "rule_ids": list(decision.rule_ids),
+        }, store=store, run_id=run_id)
+        return decision
+
+    def _write_approval_event(self, name):
+        return {
+            "type": "needs_confirmation",
+            "text": ("[需要用户确认] %s 未执行：委派子代理没有可用的"
+                     "工具能力租约，需由主 Agent 向用户确认后继续。" % name),
+            "action": name,
+            "ask": {
+                "kind": "permission",
+                "question": "是否授权执行工具「%s」？" % name,
+                "allow_free_text": True,
+                "options": [
+                    {"label": "批准执行", "value": "确认授权：请执行刚才被拦下的写操作。"},
+                    {"label": "先给我看会改哪些文件/影响再决定",
+                     "value": "先不要落盘，列出这次写操作会改哪些文件、影响范围，我看过再决定。"},
+                    {"label": "取消这次写操作", "value": "取消这次写操作，不要修改任何文件。"},
+                ],
+            },
+        }
+
     @_contextmanager
     def _ptc_server_scope(self, action_name, turn):
         """PTC 开模式 + python_exec 派发期间临时注入 bridge 服务回调（步 6c）。
@@ -5157,6 +4886,7 @@ class Agent:
             yield
             return
         import tools as tools_mod
+        from agent_runtime import tools as runtime_tools
         server = _ptc_build_server(
             tool_lookup=lambda n: self.tools.get(n),
             spec_lookup=self._tool_spec,
@@ -5166,24 +4896,46 @@ class Agent:
             evidence_fn=_tool_evidence_from_obs,
             turn=turn,
             side_effect_default=SideEffect.PURE,
+            policy_fn=lambda n, a: self._policy_decide(n, a, channel="ptc", turn=turn),
+            dispatch_fn=lambda n, a, **kw: self._run_tool_claimed(n, a, **kw),
+            finish_fn=lambda n, a, **kw: self._run_tool_finished(n, a, **kw),
         )
-        prev = getattr(tools_mod, "_PTC_BRIDGE_SERVER", None)
-        tools_mod._PTC_BRIDGE_SERVER = server
-        _write_on = False
-        prev_sid = None
-        try:
-            _write_on = bool(tools_mod._ptc_bridge_write_enabled())
-        except Exception:  # noqa: BLE001
-            _write_on = False
-        if _write_on:
-            prev_sid = getattr(tools_mod, "_PTC_BRIDGE_SESSION_ID", "")
-            tools_mod._PTC_BRIDGE_SESSION_ID = self.session_id or "default"
+        binding_token = tools_mod._PTC_BRIDGE_BINDING.set({
+            "server": server,
+            "session_id": self.session_id or "default",
+            "identity": {
+                "project_id": str(getattr(self, "project_id", "") or ""),
+                "run_id": str(getattr(self, "_active_run_id", "") or ""),
+                "turn_id": str(getattr(turn, "turn_id", "") or ""),
+                "code_root": str(_tool_code_root() or ""),
+                "stage_active": bool(tools_mod.stage_execution_active()),
+                "stage_origin": str(runtime_tools.stage_origin_root() or ""),
+                "memory_scope": str(getattr(self, "memory_scope", "") or ""),
+                "memory_agent": str(getattr(self, "agent_id", "") or "main"),
+                "memory_user_text": str(_memory.current_scope()[1] or ""),
+                "read_store": getattr(self, "_read_store", None),
+                "auth_depth": self.depth,
+                "auth_lease": dict(self.capability_lease or {}),
+                "auth_allowlist": (None if self.tool_allowlist is None
+                                   else list(self.tool_allowlist)),
+                "auth_tools": {
+                    name: (getattr(entry, "func", None)
+                           or (entry.get("func") if isinstance(entry, Mapping) else None))
+                    for name, entry in self.tools.items()
+                    if callable(getattr(entry, "func", None)
+                                or (entry.get("func") if isinstance(entry, Mapping) else None))
+                },
+                "auth_specs": {
+                    name: self._tool_spec(name) for name in self.tools
+                    if self._tool_spec(name) is not None
+                },
+                "dispatch_generation": int(getattr(turn, "dispatch_generation", 0) or 0),
+            },
+        })
         try:
             yield
         finally:
-            tools_mod._PTC_BRIDGE_SERVER = prev
-            if _write_on:
-                tools_mod._PTC_BRIDGE_SESSION_ID = prev_sid
+            tools_mod._PTC_BRIDGE_BINDING.reset(binding_token)
 
     def ptc_bridge_write_confirm(self, pid, session_id):
         """轨道 B 带外确认落盘（方案 A：带外直执 + 硬底线二次复核）。
@@ -5195,13 +4947,34 @@ class Agent:
         （不落盘、保留待确认、不谎报）——本方法只在写 bridge 启用时提供执行件。
         """
         import tools as tools_mod
+        from agent_runtime import tools as runtime_tools
         _write_on = False
         try:
             _write_on = bool(tools_mod._ptc_bridge_write_enabled())
         except Exception:  # noqa: BLE001
             _write_on = False
-        prev_exec = getattr(tools_mod, "_PTC_BRIDGE_WRITE_EXECUTOR", None)
-        prev_sid = getattr(tools_mod, "_PTC_BRIDGE_SESSION_ID", "")
+        project_id = str(getattr(self, "project_id", "") or "")
+        owner = tools_mod.bridge_write_context(
+            pid, session_id=session_id or (self.session_id or "default"), project_id=project_id)
+        if not owner or not owner.get("run_id"):
+            return False, "待确认写缺少来源 Run，拒绝执行。"
+        if (not owner.get("code_root") or not owner.get("memory_scope")
+                or not owner.get("memory_agent") or owner.get("read_store") is None
+                or "memory_user_text" not in owner
+                or (owner.get("stage_active") and not owner.get("stage_origin"))):
+            return False, "待确认写缺少来源执行作用域，拒绝执行。"
+        if tools_mod._edit_confirm_on():
+            return False, "EDIT_CONFIRM 已开启，桥接写不能替代内层人工确认，拒绝执行。"
+        try:
+            source_run = RunStore().get_run(owner["run_id"])
+        except Exception:
+            return False, "来源 Run 存储不可用，拒绝执行。"
+        if (not source_run or str(source_run.get("project_id") or "") != project_id
+                or str(source_run.get("session_id") or "") != str(owner.get("session") or "")):
+            return False, "待确认写与来源 Run 的项目或会话不一致，拒绝执行。"
+        if str(source_run.get("status") or "") in {"succeeded", "cancelled", "unknown"}:
+            return False, "来源 Run 已处于不可确认状态，拒绝执行。"
+        executor = None
         if _write_on:
             executor = _ptc_build_write_executor(
                 tool_lookup=lambda n: self.tools.get(n),
@@ -5209,15 +4982,46 @@ class Agent:
                 execute_tool_fn=execute_tool,
                 is_failure=_is_failure,
                 side_effect_default=SideEffect.PURE,
+                policy_fn=lambda n, a, **kw: self._policy_decide(n, a, channel="ptc_confirm", **kw),
+                dispatch_fn=lambda n, a, **kw: self._run_tool_claimed(n, a, **kw),
+                finish_fn=lambda n, a, **kw: self._run_tool_finished(n, a, **kw),
+                confirm_context_fn=lambda: tools_mod._ptc_bridge_confirm_context(),
+                expected_project_id=project_id,
+                expected_session_id=session_id or (self.session_id or "default"),
             )
-            tools_mod._PTC_BRIDGE_WRITE_EXECUTOR = executor
-            tools_mod._PTC_BRIDGE_SESSION_ID = session_id or (self.session_id or "default")
+        session_root_token = _set_ctx_session_code_root(owner["code_root"])
+        read_token = bind_read_conversation(owner["read_store"])
+        memory_token = _memory.bind(owner["memory_scope"], owner.get("memory_user_text", ""))
+        memory_agent_token = _memory.bind_agent(owner["memory_agent"])
+        journal_turn_token = _write_journal.bind_turn(owner.get("turn_id", ""))
         try:
-            return tools_mod.confirm_bridge_write(pid, session_id=session_id)
+            stage_scope = (runtime_tools.project_stage_scope(owner["stage_origin"])
+                           if owner.get("stage_active") else _nullcontext())
+            with stage_scope:
+                result = tools_mod.confirm_bridge_write(
+                    pid, session_id=session_id or (self.session_id or "default"), project_id=project_id,
+                    executor=executor, use_global_executor=False)
+            if tools_mod.bridge_write_context(
+                    pid, session_id=owner.get("session"), project_id=project_id) is None:
+                if tools_mod.pending_bridge_write_count(
+                        owner["run_id"], owner.get("session"), project_id) == 0:
+                    try:
+                        store = RunStore()
+                        settled = store.settle_turn_if_inactive(
+                            owner["run_id"],
+                            outcome=("completed" if tools_mod.bridge_write_run_passed(
+                                owner["run_id"]) else "failed"))
+                        if settled:
+                            tools_mod.clear_bridge_write_outcomes(owner["run_id"])
+                    except Exception:
+                        pass
+            return result
         finally:
-            if _write_on:
-                tools_mod._PTC_BRIDGE_WRITE_EXECUTOR = prev_exec
-                tools_mod._PTC_BRIDGE_SESSION_ID = prev_sid
+            _write_journal.reset_turn(journal_turn_token)
+            _memory.reset_agent(memory_agent_token)
+            _memory.reset(memory_token)
+            end_read_conversation(read_token)
+            _reset_ctx_session_code_root(session_root_token)
 
     def _is_write_tool(self, name):
         spec = self._tool_spec(name)
@@ -5991,19 +5795,6 @@ class Agent:
         # 「处处受限」+ 事后降级章 —— 拆掉，交给模型自己处理（真没内容时模型会自然追问）。
         # 函数 _meaningless_input_clarification 保留（直接调用它的测试仍在钉判据）。
 
-        # "能不能修改文件？" capability-question gate.
-        # 「留地板、拆其余」重构：这道门用正则猜"这是不是能力问句"，命中就在模型
-        # 之前弹澄清、标 degraded。它不是灾难地板，是"处处受限"的一种 —— 拆掉，
-        # 交给模型自己判断（真拿不准时模型会正常发问）。函数 _ambiguous_write_request
-        # 保留（直接调用它的测试仍在钉判据）。
-
-        # P0（BUG-11）：首问用悬空写指代（"刚才的改动/优化下"）又没给具体路径时，
-        # 本会话无先行词可落地，禁借跨会话记忆脑补目标 —— 弹提问框请用户指明。
-        # 「留地板、拆其余」重构：这道门靠正则猜意图，会在一个自足的任务里
-        # （比如正文出现"上面得到的结果"这类词）把任务整个挡在模型之前，正是用户
-        # 抱怨的"处处受限"。它不是灾难地板，拆掉 —— 真拿不准时让模型自己去问。
-        # 函数 _unresolved_anaphor_clarification 保留（直接调用它的测试仍在钉判据）。
-
         sh.history_start = len(self.history)
         sh.checkpoint_id = _resume_rec.get("id") if _resume_rec else None
         sh.journal_state = dict(_resume_journal) if _resume_journal else None
@@ -6018,12 +5809,14 @@ class Agent:
             self._shell_update_journal(sh, state)
 
         try:
+            self._shell_open_run(sh)
             persist_checkpoint()
             if self.session_id:
                 try:
                     _memory.capture_preferences(self.memory_write_scope, sh.question)
                 except Exception:
                     pass
+            self._record_run_event("llm.started", {"turn_id": sh.turn.turn_id})
             sh.inner = self._run(sh.question, turn=sh.turn, stream=stream, images=images, deadline=deadline,
                               cancel_event=cancel_event,
                               journal=sh.journal_state,
@@ -6038,7 +5831,11 @@ class Agent:
             self._shell_on_error(sh, e)
             raise
         finally:
-            self._shell_finish(sh, persist_checkpoint)
+            try:
+                self._shell_finish(sh, persist_checkpoint)
+            finally:
+                self._active_run_store = None
+                self._active_run_id = ""
 
     def _shell_prepare_resume(self, question, resume):
         """准备本轮问答的输入：会话压缩 + 断点续跑现场。
@@ -6115,6 +5912,101 @@ class Agent:
             else:
                 _resume_rec = None
         return question, _resume_rec, _resume_journal
+
+    def _shell_open_run(self, sh):
+        """为新顶层 Run 建立外部状态机；旧 checkpoint 通过 journal.run_id 续接。"""
+        if self.depth != 0 or not self.session_id:
+            return
+        journal = sh.journal_state if isinstance(sh.journal_state, dict) else {}
+        run_id = str(journal.get("run_id") or sh.turn.turn_id)
+        store = RunStore()
+        existing = store.get_run(run_id)
+        if existing and existing.get("status") in {"succeeded", "cancelled", "unknown"}:
+            raise RunConflict(f"Run {run_id} 已处于不可恢复终态：{existing.get('status')}")
+        if not existing:
+            store.create_run(
+                run_id=run_id,
+                request_id=run_id,
+                project_id=str(self.project_id or ""),
+                session_id=str(self.session_id),
+                metadata={
+                    "turn_id": sh.turn.turn_id,
+                    "checkpoint_id": sh.checkpoint_id or "",
+                    "question_hash": hashlib.sha256(str(sh.question).encode("utf-8")).hexdigest(),
+                },
+            )
+        sh.run_id = run_id
+        sh.run_store = store
+        if isinstance(sh.journal_state, dict):
+            sh.journal_state["run_id"] = run_id
+        store.start_turn(run_id, sh.turn.turn_id, resumed=bool(existing),
+                         checkpoint_id=sh.checkpoint_id or "")
+        self._active_run_store = store
+        self._active_run_id = run_id
+
+    def _record_run_event(self, event_type, payload=None, *, store=None, run_id=""):
+        store = store or getattr(self, "_active_run_store", None)
+        run_id = str(run_id or getattr(self, "_active_run_id", "") or "")
+        if store is None or not run_id:
+            return
+        store.append_event(run_id, event_type, payload or {})
+
+    def _run_tool_claimed(self, name, argument, *, side_effect, channel, turn=None, spec=None,
+                          store=None, run_id="", node_id="", attempt_group=""):
+        store = store or getattr(self, "_active_run_store", None)
+        run_id = str(run_id or getattr(self, "_active_run_id", "") or "")
+        if store is None or not run_id:
+            return ""
+        args_hash = hash_tool_argument(name, argument)
+        node_id = str(node_id or getattr(turn, "turn_id", "") or "operation")
+        mutating = tool_mutates(spec) if spec is not None else side_effect is not SideEffect.PURE
+        if not mutating:
+            self._record_run_event("tool.claimed", {
+                "node_id": node_id, "tool": name, "args_hash": args_hash,
+                "channel": channel,
+            }, store=store, run_id=run_id)
+            self._record_run_event("tool.started", {
+                "node_id": node_id, "tool": name, "args_hash": args_hash,
+                "channel": channel,
+            }, store=store, run_id=run_id)
+            return ""
+        claim = store.claim_dispatch(
+            run_id, node_id=node_id, tool=name, argument_hash=args_hash,
+            attempt_group=str(attempt_group or "default"),
+        )
+        if not claim.get("created"):
+            if claim["status"] == "completed":
+                raise RunConflict("工具副作用已完成，拒绝重复执行：%s" % name)
+            if claim["status"] == "unknown":
+                raise RunConflict("工具副作用状态不确定，拒绝自动重试：%s" % name)
+            raise RunConflict("工具副作用 claim 仍处于 running，拒绝重复执行：%s" % name)
+        self._record_run_event("tool.started", {
+            "node_id": node_id, "tool": name, "args_hash": args_hash,
+            "channel": channel, "claim_key": claim["claim_key"],
+        }, store=store, run_id=run_id)
+        return str(claim["claim_key"])
+
+    def _run_tool_finished(self, name, argument, *, claim_key, ok, error_kind="",
+                           channel, turn=None, store=None, run_id="", node_id=""):
+        store = store or getattr(self, "_active_run_store", None)
+        run_id = str(run_id or getattr(self, "_active_run_id", "") or "")
+        if store is None or not run_id:
+            return
+        args_hash = hash_tool_argument(name, argument)
+        node_id = str(node_id or getattr(turn, "turn_id", "") or "operation")
+        if claim_key:
+            if error_kind in {"idempotency_in_doubt", "exception", "timeout"}:
+                store.mark_dispatch_unknown(run_id, claim_key, reason=error_kind)
+            else:
+                store.complete_dispatch(
+                    run_id, claim_key, ok=bool(ok),
+                    result_ref=node_id, error_kind=error_kind,
+                )
+            return
+        self._record_run_event("tool.completed" if ok else "tool.failed", {
+            "node_id": node_id, "tool": name, "args_hash": args_hash,
+            "channel": channel, "ok": bool(ok), "error_kind": error_kind,
+        }, store=store, run_id=run_id)
 
     def _shell_open_turn(self, question, deadline):
         """开一个回合：预算账本 + trace turn + 回合级撤销令牌 + 截止时间。"""
@@ -6220,6 +6112,9 @@ class Agent:
                 sh.final_text = ev.get("text") or ""
                 incomplete = {"verification_incomplete", "failed", "deadline_exceeded", "max_steps", "truncated", "empty"}
                 status = sh.turn.outcome if sh.turn.outcome in incomplete else "completed"
+                self._record_run_event("llm.completed", {
+                    "turn_id": sh.turn.turn_id, "outcome": status,
+                })
                 # 终态也写进 journal：进程在这之后崩掉时，恢复端能看出这轮已经
                 # 有结论（而不是停在某个动作前面），不会把最后一步再跑一遍。
                 if sh.journal_state is not None:
@@ -6232,7 +6127,10 @@ class Agent:
                 if sh.checkpoint_id:
                     ev["checkpoint_id"] = sh.checkpoint_id
                 if len(self.history) == sh.history_start:
-                    self.history.append({"user": sh.question, "assistant": sh.final_text})
+                    self.history.append({"user": sh.question, "assistant": sh.final_text,
+                                         "run_id": sh.run_id})
+                elif sh.run_id and self.history:
+                    self.history[-1]["run_id"] = sh.run_id
                 if status != "completed":
                     self.history[-1].update({"checkpoint_id": sh.checkpoint_id,
                         "failure_reason": _memory.scrub(sh.final_text, 1200),
@@ -6280,6 +6178,9 @@ class Agent:
     def _shell_on_error(self, sh, e):
         """失败收尾：把「用户问了什么」写进历史，并记下失败原因。"""
         sh.error = _memory.scrub(f"{type(e).__name__}: {e}", 1200)
+        self._record_run_event("llm.failed", {
+            "turn_id": getattr(sh.turn, "turn_id", ""), "error": sh.error,
+        })
         # 失败也要把「用户问了什么」写进历史。此前的历史只在成功路径 append+save，
         # 于是任意一次 400 / 连接错误都会让整轮问答凭空消失，下一轮完全不记得
         # 用户问过（实测：一轮 web_fetch 图片触发 400 后，"广西北海" 就查无此问）。
@@ -6288,6 +6189,7 @@ class Agent:
                 self.history.append({
                     "user": sh.question,
                     "assistant": f"（本轮未完成：{type(e).__name__}，请重试。）",
+                    "run_id": sh.run_id,
                     "checkpoint_id": sh.checkpoint_id,
                     "failure_reason": sh.error,
                     "resume_context": _memory.scrub("失败原因：" + sh.error + "\n" + "\n".join(sh.recovery_events)),
@@ -6308,7 +6210,7 @@ class Agent:
             try:
                 if len(self.history) == sh.history_start:
                     self.history.append({"user": sh.question, "assistant": "（本轮未完成，可核对现场后继续。）",
-                        "checkpoint_id": sh.checkpoint_id, "failure_reason": reason,
+                        "run_id": sh.run_id, "checkpoint_id": sh.checkpoint_id, "failure_reason": reason,
                         "resume_context": _memory.scrub("失败/中断原因：" + reason + "\n" + "\n".join(sh.recovery_events))})
                 if self.session_id:
                     _sessions.save(self.session_id, self.history, self.summary, self.project_id)
@@ -6415,6 +6317,34 @@ class Agent:
             error=sh.error,
             aborted=sh.aborted,
         )
+        if sh.run_store is not None:
+            from tools import (bridge_write_run_failed, bridge_write_run_passed,
+                               clear_bridge_write_outcomes, pending_bridge_write_count)
+            pending_writes = pending_bridge_write_count(
+                sh.run_id, self.session_id or "default",
+                project_id=str(getattr(self, "project_id", "") or ""))
+            outcome = "interrupted" if sh.aborted else "failed" if sh.error else (
+                "waiting_approval" if pending_writes else
+                "failed" if bridge_write_run_failed(sh.run_id) else
+                "succeeded" if (sh.final_text or "").strip() and sh.turn.outcome in (None, "", "completed", "verbatim")
+                else "failed"
+            )
+            sh.run_store.append_event(sh.run_id, "turn.finalized", {
+                "turn_id": getattr(sh.turn, "turn_id", ""),
+                "outcome": outcome,
+                "checkpoint_id": sh.checkpoint_id or "",
+            })
+            if outcome == "waiting_approval" and pending_bridge_write_count(
+                    sh.run_id, self.session_id or "default",
+                    project_id=str(getattr(self, "project_id", "") or "")) == 0:
+                settled = sh.run_store.settle_turn_if_inactive(
+                    sh.run_id,
+                    outcome=("completed" if bridge_write_run_passed(sh.run_id) else "failed"),
+                    turn_id=getattr(sh.turn, "turn_id", ""))
+                if settled:
+                    clear_bridge_write_outcomes(sh.run_id)
+            elif outcome != "waiting_approval":
+                clear_bridge_write_outcomes(sh.run_id)
         if self.run_budget is not None:
             sh.turn.task_budget = self.run_budget.snapshot()
         # ③ 按 provider 计价 + 预算累计（本地 provider 恒为 0，不影响离线演示）
@@ -6466,10 +6396,17 @@ class Agent:
             self.last_checkpoint_id = sh.checkpoint_id
         except Exception:
             pass
+        if sh.run_store is not None and sh.checkpoint_id:
+            sh.run_store.save_checkpoint(
+                sh.run_id, sh.checkpoint_id, kind="journal",
+                payload=sh.journal_state or {},
+            )
 
     def _shell_update_journal(self, sh, state):
         """把内层 journal 现场换掉并立刻落盘。"""
-        sh.journal_state = state
+        sh.journal_state = dict(state) if isinstance(state, dict) else state
+        if sh.run_id and isinstance(sh.journal_state, dict):
+            sh.journal_state["run_id"] = sh.run_id
         self._shell_persist_checkpoint(sh)
             # 历史摘要压缩在正常完成路径执行（需要 yield notice 事件）；
             # 断连现场在上方持久化，不在 finally 中调用模型压缩。
@@ -6744,6 +6681,7 @@ class Agent:
                         else:
                             st._permanent_failures = _val
             st.ran_python_exec = bool(journal.get("ran_python_exec", st.ran_python_exec))
+            st.dispatch_generation = max(0, int(journal.get("dispatch_generation", 0) or 0))
             st.plan_emitted = bool(journal.get("plan_emitted", st.plan_emitted))
             st.forced_final_reason = str(journal.get("forced_final_reason") or st.forced_final_reason)
             st.last_action = journal.get("last_action", st.last_action)
@@ -6819,6 +6757,11 @@ class Agent:
         st.action_name = st.parsed["action"]
         st.action_arg = _normalize_tool_arg(st.action_name, (st.parsed["action_input"] or "").strip())
         st.sig = (st.action_name, st.action_arg)
+        self._record_run_event("tool.proposed", {
+            "tool": st.action_name,
+            "args_hash": hash_tool_argument(st.action_name, st.action_arg),
+            "channel": "sequential",
+        })
 
         # 强制收尾（步数耗尽/重复空转）已发出后，模型仍输出任何 Action——
         # 即使换了不同参数——也不再执行/回填，直接用已有观察证据确定性兜底。
@@ -6833,88 +6776,20 @@ class Agent:
                 f"（工具 {st.parsed['action']} 已连续返回不可重试的失败，已停止重试。）"))
             return "stop"
 
-        # 写操作同意护栏：没有明确授权时拒绝真正落盘，以一条 Observation 把模型引导
-        # 回「只报告 / 去问用户」模式（不消耗工具步数）。
-        # Memory writes update advisory state, not project source files;
-        # capability leases and preference evidence checks still apply.
-        #
-        # 三值判定：denied（没要求）与 uncertain（拿不准）**都不放行**，但
-        # 说法必须不同 —— 对「拿不准」说「用户没有要求」，是把我们的判不准
-        # 说成用户的意思。
-        if self._is_write_tool(st.parsed["action"]) and st.parsed[
-                "action"] not in {"memory_save", "memory_forget"}:
-            if self.depth > 0:
-                # 委派层被挡时，除了拦下来，还要**把「需要用户确认」上浮**。
-                # 子代理手里没有用户的原始请求，所以它无法自己去问 ——
-                # 而父 agent 有。让父去问，才问得对人。
-                _d_intent = self._intent_for_delegated(st.parsed["action"])
-                if _d_intent != _WRITE_INTENT_GRANTED:
-                    _needs_confirmation = {
-                        "action": st.parsed["action"],
-                        "reason": ("子代理拿不到用户的原始请求，"
-                                   "无法自行确认写授权"),
-                    }
-                    yield {
-                        "type": "needs_confirmation",
-                        "text": ("[需要用户确认] %s 未执行：委派子代理没有可用的"
-                                 "写授权租约，需由主 Agent 向用户确认后继续。"
-                                 % st.parsed["action"]),
-                        "action": st.parsed["action"],
-                        "ask": {
-                            "kind": "permission",
-                            "question": ("是否授权执行写操作「%s」？"
-                                         % st.parsed["action"]),
-                            "allow_free_text": True,
-                            "options": [
-                                {"label": "批准执行",
-                                 "value": "确认授权：请执行刚才被拦下的写操作。"},
-                                {"label": "先给我看会改哪些文件/影响再决定",
-                                 "value": "先不要落盘，列出这次写操作会改哪些文件、影响范围，我看过再决定。"},
-                                {"label": "取消这次写操作",
-                                 "value": "取消这次写操作，不要修改任何文件。"},
-                            ],
-                        },
-                    }
-                # 委派子代理：**不从角色提示词猜权限**。
-                #
-                # `question` 在这里是 `spec["hint"]`（角色提示词），不是用户的
-                # 请求 —— 拿它判写授权会出两个方向都错的结论：
-                #   coder     「在授权范围内**改**代码」-> denied（职责就是改代码）
-                #   designer  「可以**创建**设计文档」   -> granted（与用户无关）
-                # 实测 11 个角色里 10 个碰巧对，**唯一错的就是 coder** ——
-                # 那个职责就是改代码的角色，永远被拦。
-                #
-                # 权威改由两处结构性来源给：
-                #   1. `tool_allowlist`（4571 已拦不在名单里的工具；
-                #      且 `_READ_ONLY_ROLES` 已按 ToolSpec 把写工具滤掉）
-                #   2. 父 agent 的授权租约（`_run_child` 已继承，见 5430）
-                # 二者都要成立，缺一即拒 —— 与 opencode 查授权表、
-                # Hermes 查工具开关同一个思路：权威来自结构，不来自散文。
-                _intent = self._intent_for_delegated(st.parsed["action"])
-            else:
-                _intent = self._intent_for_top_turn(st.question, st.parsed["action"])
-            if _intent != _WRITE_INTENT_GRANTED:
-                _uncertain = _intent == _WRITE_INTENT_UNCERTAIN
-                _note = (_WRITE_UNCERTAIN_OBS if _uncertain
-                         else _WRITE_BLOCKED_OBS)
-                _why = ("拿不准用户是否授权" if _uncertain
-                        else "用户没有要求创建或修改文件")
-                st.trail.append(
-                    {"role": "assistant", "content": _clip(st.acc, TRAIL_ASSISTANT_CHARS)}
-                )
-                st.trail.append(
-                    {"role": "user", "content": "Observation: " + _note}
-                )
-                st.executed.add(st.sig)  # 再试同样的写调用会被防重复逻辑拦住
-                yield {
-                    "type": "action",
-                    "text": f"{st.parsed['action']}({st.parsed['action_input']}) [已拦截：未授权写操作]",
-                }
-                yield {
-                    "type": "observation",
-                    "text": f"[安全拦截] {st.parsed['action']} 未执行：{_why}。",
-                }
-                return "continue"
+        # 顶层回合直接执行；委派子代理的任何变异工具都必须持有父级能力租约。
+        if (self.depth > 0 and tool_mutates(self._tool_spec(st.parsed["action"]))
+                and self._intent_for_delegated(st.parsed["action"]) != _WRITE_INTENT_GRANTED):
+            yield self._write_approval_event(st.parsed["action"])
+            note = "委派子代理没有有效的工具能力租约，本次未执行。"
+            st.trail.append({"role": "assistant", "content": _clip(st.acc, TRAIL_ASSISTANT_CHARS)})
+            st.trail.append({"role": "user", "content": "Observation: " + note})
+            st.executed.add(st.sig)
+            yield {
+                "type": "action",
+                "text": f"{st.parsed['action']}({st.parsed['action_input']}) [已拦截：未授权工具操作]",
+            }
+            yield {"type": "observation", "text": f"[安全拦截] {note}"}
+            return "continue"
 
         # 防重复空转：同参数调用结果已在上文 Observation，不再执行第二次
         if st.sig in st.executed:
@@ -7058,11 +6933,27 @@ class Agent:
         # 只回填 Observation，让模型自行收尾或申请新的工作流。
         _lease_blocked, _lease_reason = self._lease_blocked(st.action_name)
         if _lease_blocked:
+            if self.depth > 0 and tool_mutates(self._tool_spec(st.action_name)):
+                yield self._write_approval_event(st.action_name)
             _obs = f"[权限租约] {st.action_name} 未执行：{_lease_reason}。"
             st.trail.append({"role": "assistant", "content": _clip(st.acc, TRAIL_ASSISTANT_CHARS)})
             st.trail.append({"role": "user", "content": f"Observation: {_obs}"})
             yield {"type": "action", "text": f"{st.action_name}({st.action_arg}) [已拦截：权限租约]"}
             yield {"type": "observation", "text": _obs}
+            st.executed.add(st.sig)
+            return "continue"
+
+        _policy = self._policy_decide(st.action_name, st.action_arg,
+                                      channel="sequential", turn=st.turn)
+        if not _policy.allowed:
+            if _policy.needs_approval:
+                yield self._write_approval_event(st.action_name)
+            _obs = f"[策略拦截] {st.action_name} 未执行：{_policy.message}"
+            st.trail.append({"role": "assistant", "content": _clip(st.acc, TRAIL_ASSISTANT_CHARS)})
+            st.trail.append({"role": "user", "content": f"Observation: {_obs}"})
+            if st.turn is not None:
+                st.turn.tool_step(st.action_name, st.action_arg, 0, _obs, ok=False)
+            yield {"type": "observation", "text": _obs, "ok": False}
             st.executed.add(st.sig)
             return "continue"
 
@@ -7085,6 +6976,19 @@ class Agent:
             yield {"type": "observation", "text": _obs}
             return "continue"
         st.action_arg = _harg
+        _policy_after_hook = self._policy_decide(
+            st.action_name, st.action_arg, channel="sequential", turn=st.turn)
+        if not _policy_after_hook.allowed:
+            if _policy_after_hook.needs_approval:
+                yield self._write_approval_event(st.action_name)
+            _obs = f"[策略拦截] {st.action_name} 未执行：{_policy_after_hook.message}"
+            st.trail.append({"role": "assistant", "content": _clip(st.acc, TRAIL_ASSISTANT_CHARS)})
+            st.trail.append({"role": "user", "content": f"Observation: {_obs}"})
+            if st.turn is not None:
+                st.turn.tool_step(st.action_name, st.action_arg, 0, _obs, ok=False)
+            yield {"type": "observation", "text": _obs, "ok": False}
+            st.executed.add(st.sig)
+            return "continue"
         return None
     def _tool_execute(self, st, observation_limit, _snapshot):
         """真正执行工具并拿到观察结果。"""
@@ -7103,9 +7007,16 @@ class Agent:
         # 的工具则 fail-closed，不自动重放（见 _run 顶部的恢复逻辑）。
         _spec = self._tool_spec(st.action_name)
         _side_effect = (_spec.side_effect if _spec is not None else SideEffect.PURE)
+        if tool_mutates(_spec) and _side_effect is SideEffect.PURE:
+            _side_effect = SideEffect.MUTATING
+        _claim_key = self._run_tool_claimed(
+            st.action_name, st.action_arg, side_effect=_side_effect,
+            channel="sequential", turn=st.turn, spec=_spec,
+            attempt_group=str(st.dispatch_generation),
+        )
         _snapshot("action_started", started={
             "name": st.action_name, "arg": st.action_arg,
-            "side_effect": _side_effect is not SideEffect.PURE,
+            "side_effect": tool_mutates(_spec),
         })
         st.executed.add(st.sig)
         # 免费目录导航只占导航额度（与并行批次同一口径），其余工具占 1 个工具步数。
@@ -7134,12 +7045,19 @@ class Agent:
                 input_chars=len(str(st.action_arg or "")))
         except Exception:
             _tool_trace = _nullcontext()
+        if st.turn is not None:
+            st.turn.dispatch_generation = st.dispatch_generation
         with self._ptc_server_scope(st.action_name, st.turn), _tool_trace:
             st._result = execute_tool(
                 _fn, st.action_arg, _failure_for(st.action_name, st.action_arg),
                 tool_name=st.action_name,
                 side_effect=_side_effect,
             )
+        self._run_tool_finished(
+            st.action_name, st.action_arg, claim_key=_claim_key,
+            ok=st._result.ok, error_kind=st._result.error_kind,
+            channel="sequential", turn=st.turn,
+        )
         st.obs = _hooks.run_post_tool(st.action_name, st.action_arg, st._result.text)
         st.obs, st.obs_images = self._gate_tool_images(st.obs, st._result.data)
         st._tool_ok = st._result.ok and (
@@ -7244,6 +7162,11 @@ class Agent:
             # 黄金题评分中性。与 artifacts 同因不写图片正文/巨块，按条数封顶。
             observation_event["file_diffs"] = list(_fdiffs)[:16]
         yield observation_event
+        if st.turn is not None:
+            confirmation = st.turn.pop_needs_confirmation()
+            if confirmation:
+                yield confirmation
+                return "stop"
         # 实时刷新上下文用量指示：把本轮已产生的工具往返一并计入。旧实现只在
         # 开工/压缩后各上报一次，长回合里进度条会一直停在初始值（用户反馈的
         # 「上下文永远 5%」）。限频以免每步都触发网络计数。
@@ -7408,6 +7331,7 @@ class Agent:
         # 重新跑测试做验证（防重复护栏针对的是无意义空转，不是改后复验）。
         if st.parsed["action"] in _VERIFY_AFTER_WRITE_TOOLS:
             st.executed.clear()
+            st.dispatch_generation += 1
 
         # 写后自验证收尾门（Phase 1 闭环）：写成功即校验改动，失败把结果回填
         # 模型触发 ReAct 自修；成功则在 trace 标记 verified=True。纯内部调用，
@@ -7628,6 +7552,16 @@ class Agent:
                            "step_cost": 0 if _free else 1}
                 for nm, ar, obs, _ok, _imgs, _ek in results:
                     yield {"type": "observation", "text": obs, "ok": bool(_ok)}
+                if st.turn is not None:
+                    had_confirmation = False
+                    while True:
+                        confirmation = st.turn.pop_needs_confirmation()
+                        if not confirmation:
+                            break
+                        had_confirmation = True
+                        yield confirmation
+                    if had_confirmation:
+                        return "stop"
                 # 这里**不写**一条「（并行调用）read_file、…」的 assistant 消息。
                 # 那是给人看的调度摘要，却以自然语言塞进了模型自己的历史；模型会
                 # 把它当成「我上轮说过的话」原样复读（longrun-a1 实测），而复读出的
@@ -8512,6 +8446,7 @@ class Agent:
                 "evidence": list(st.evidence),
                 "audit_steps": list(st.audit_steps),
                 "ran_python_exec": bool(st.ran_python_exec),
+                "dispatch_generation": st.dispatch_generation,
                 "plan_emitted": bool(st.plan_emitted),
                 "forced_final_reason": st.forced_final_reason,
                 "last_action": st.last_action,
@@ -8642,10 +8577,29 @@ class Agent:
                     out[i] = (name, arg, f"[权限租约] {name} 未执行：{lease_reason}。",
                               False, None, "lease_blocked")
                     return
+                self._record_run_event("tool.proposed", {
+                    "tool": name,
+                    "args_hash": hash_tool_argument(name, arg),
+                    "channel": "batch",
+                })
+                policy = self._policy_decide(name, arg, channel="batch", turn=turn)
+                if not policy.allowed:
+                    if policy.needs_approval and turn is not None:
+                        turn.add_needs_confirmation(self._write_approval_event(name))
+                    out[i] = (name, arg, f"[策略拦截] {name} 未执行：{policy.message}",
+                              False, None, "policy_denied")
+                    return
                 blocked, reason, arg2 = _hooks.run_pre_tool(name, arg)
                 if blocked:
                     out[i] = (name, arg, f"[钩子拦截] {name} 未执行：{reason}",
                               False, None, "hook_blocked")
+                    return
+                policy_after_hook = self._policy_decide(name, arg2, channel="batch", turn=turn)
+                if not policy_after_hook.allowed:
+                    if policy_after_hook.needs_approval and turn is not None:
+                        turn.add_needs_confirmation(self._write_approval_event(name))
+                    out[i] = (name, arg2, f"[策略拦截] {name} 未执行：{policy_after_hook.message}",
+                              False, None, "policy_denied")
                     return
                 lifecycle = _hooks.run_workflow("before_tool", _tool_event_payload(
                     name, arg2, depth=self.depth,
@@ -8662,6 +8616,13 @@ class Agent:
                 else:
                     function = self.tools[name]["func"]
                 spec = self._tool_spec(name)
+                _side_effect = spec.side_effect if spec is not None else SideEffect.PURE
+                if tool_mutates(spec) and _side_effect is SideEffect.PURE:
+                    _side_effect = SideEffect.MUTATING
+                _claim_key = self._run_tool_claimed(
+                    name, arg2, side_effect=_side_effect,
+                    channel="batch", turn=turn, spec=spec,
+                )
                 try:
                     _tool_trace = _langsmith.tool_call(
                         name="tool.%s" % name, session_id=self.session_id or "",
@@ -8671,8 +8632,13 @@ class Agent:
                 with _tool_trace:
                     result = execute_tool(
                         function, arg2, _failure_for(name, arg2), tool_name=name,
-                        side_effect=spec.side_effect if spec is not None else SideEffect.PURE,
+                        side_effect=_side_effect,
                     )
+                self._run_tool_finished(
+                    name, arg2, claim_key=_claim_key,
+                    ok=result.ok, error_kind=result.error_kind,
+                    channel="batch", turn=turn,
+                )
                 obs = _hooks.run_post_tool(name, arg2, result.text)
                 obs, obs_images = self._gate_tool_images(obs, result.data)
                 ok = result.ok and (
@@ -9159,6 +9125,8 @@ class Agent:
             # 递归编排是一等能力；跨层递归会在入口处按风险分档要求审批。
             cs.allowed = list(dict.fromkeys(cs.allowed + [
                 name for name in ("delegate", "orchestrate") if name in self.tools]))
+        parent_effective = set(self._effective_tool_names())
+        cs.allowed = [name for name in cs.allowed if name in parent_effective]
         # 显式点名了非空名单、过滤后却一个不剩 → **结构上无法完成**，当场失败。
         #
         # 为什么不放它跑（2026-10-16 实测，见 `.tmp/repro_planner_zero_tools.py`）：
@@ -9206,7 +9174,7 @@ class Agent:
             tool_registry=self.tools,
             application_id=self.application_id,
             system_prompt=self.system_prompt,
-            capability_lease=self.capability_lease,
+            capability_lease=self._lease_for_child(cs.allowed),
             run_budget=self.run_budget,
             agent_id=(cs.delegation_ticket or "main"),
             memory_session_id=cs.interactive_session,
@@ -9431,6 +9399,12 @@ class Agent:
             # 第三种状态：不是失败，是**等用户拍板**。措辞不能说「失败」——
             # 那会让主 Agent 去重试或放弃，而正确做法是去问用户。
             need = out["needs_confirmation"]
+            if turn is not None and need.get("kind") != "delegation":
+                event = self._write_approval_event(need.get("action", "delegate"))
+                event["text"] = ("[需要用户确认] 子代理 %s：%s。"
+                                 % (need.get("action", "写操作"),
+                                    need.get("reason", "子代理无法自行确认写授权")))
+                turn.add_needs_confirmation(event)
             if need.get("kind") == "delegation":
                 return ("[delegate 等待派发审批] 子代理尚未执行。审批编号 %s；%s。"
                         "请在 Agent 树中查看派发人、任务和预计影响，由用户批准或拒绝。"
@@ -9680,6 +9654,15 @@ class Agent:
         final_task_count = len(report.get("tasks") or tasks)
         if turn is not None:
             turn.subagents_dispatched += max(0, final_task_count - len(tasks))
+            for result in (report.get("results") or {}).values():
+                need = (result or {}).get("needs_confirmation") or {}
+                if need and need.get("kind") != "delegation":
+                    event = self._write_approval_event(need.get("action", "orchestrate"))
+                    event["text"] = ("[需要用户确认] 子代理 %s：%s。"
+                                     % (need.get("action", "写操作"),
+                                        need.get("reason", "子代理无法自行确认写授权")))
+                    turn.add_needs_confirmation(event)
+                    break
         return report
 
     def _orchestrate_tool(self, arg, turn=None):

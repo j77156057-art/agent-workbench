@@ -712,6 +712,24 @@ class SubagentPlanningRoleTests(unittest.TestCase):
         self.assertNotIn("apply_edit", spec["tools"])
         self.assertIn("任务拆解", spec["hint"])
 
+    def test_child_cannot_inherit_tools_outside_parent_effective_allowlist(self):
+        calls = []
+        parent = agent_mod.Agent(
+            llm=_ScriptedLLM([_act("apply_edit", "path: a.py"), _FINAL_OK]),
+            tool_allowlist=["read_file"],
+            tool_registry={
+                "read_file": {"func": lambda _arg: "content"},
+                "apply_edit": {"func": lambda arg: calls.append(arg) or "written"},
+            },
+        )
+        result = parent._run_child(
+            "coder", "修改 a.py", tool_allowlist=["apply_edit"],
+            mcp_policy="deny", reflect=False, llm=parent.llm,
+        )
+        self.assertEqual(result["status"], "failed")
+        self.assertEqual(result["dropped_tools"], ["apply_edit"])
+        self.assertEqual(calls, [])
+
     def test_tester_can_run_harness_game_playtest(self):
         class ChildLLM(_ScriptedLLM):
             def chat(self, messages, stream=True, **kwargs):

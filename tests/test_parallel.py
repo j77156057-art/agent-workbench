@@ -147,6 +147,7 @@ class ParallelBatchTests(_Iso):
             "description": "test network probe", "func": timeout_probe,
         }}
         a = agent_mod.Agent(llm=_CloningLLM(), tool_registry=registry)
+        a.web_enabled = True
         with patch.object(agent_mod._hooks, "run_workflow", side_effect=observe):
             results = a._run_batch([("web_timeout_probe", "ping")], None)
         self.assertFalse(results[0][3])
@@ -220,6 +221,27 @@ class ParallelBatchTests(_Iso):
         actions = [e for e in events if e["type"] == "action"]
         self.assertEqual(len(actions), 2)
         self.assertEqual(agent_trace.recent(1)[0]["n_steps"], 2)
+
+    def test_native_batch_surfaces_child_confirmations_and_stops(self):
+        llm = _CloningLLM([
+            ("tools", [("delegate", {"input": "role: coder\ntask: 改 A"}),
+                       ("delegate", {"input": "role: coder\ntask: 改 B"})]),
+            ("tools", [("apply_edit", {"input": "path: a.py\nnew_text: x"})]),
+        ])
+        a = agent_mod.Agent(llm=llm, tool_mode="native")
+
+        def blocked_child(*args, **kwargs):
+            return {"status": "failed", "conclusion": "", "steps": 1, "error": "",
+                    "needs_confirmation": {"action": "apply_edit", "reason": "缺少父级授权"}}
+
+        with patch.object(a, "_run_child", side_effect=blocked_child):
+            events = list(a.run("并行改两处", stream=True))
+        approvals = [event for event in events if event.get("type") == "needs_confirmation"]
+        self.assertEqual(len(approvals), 2, events)
+        self.assertEqual(llm.i, 1, "审批批次后仍继续请求模型/执行后续工具")
+        self.assertFalse(any(event.get("type") == "action"
+                             and str(event.get("text") or "").startswith("apply_edit")
+                             for event in events))
 
     def test_batch_with_side_effect_tool_falls_back_to_sequential(self):
         # python_exec 在 _NO_PARALLEL_TOOLS 里：整批退回顺序，但仍两条都执行

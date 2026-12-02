@@ -49,6 +49,17 @@ class GridTests(unittest.TestCase):
         self.assertEqual(sheet.size, (200, 150))
 
 
+def _write_scene_video(path, n=240, fps=24, size=(64, 64)):
+    import imageio
+    import numpy as np
+    frames = []
+    for i in range(n):
+        arr = np.zeros((size[1], size[0], 3), dtype='uint8')
+        arr[..., 0 if i < n // 2 else 2] = 220
+        frames.append(arr)
+    imageio.mimsave(path, frames, fps=fps, macro_block_size=None)
+
+
 class ExtractFramesTests(unittest.TestCase):
     def setUp(self):
         self._td = tempfile.TemporaryDirectory()
@@ -82,6 +93,73 @@ class ExtractFramesTests(unittest.TestCase):
             f.write(b'not a video')
         with self.assertRaises(g.GenError):
             g.extract_frames(p)
+
+
+class KeyframeTests(unittest.TestCase):
+    def setUp(self):
+        self._td = tempfile.TemporaryDirectory()
+        self.video = os.path.join(self._td.name, 'scenes.mp4')
+        _write_scene_video(self.video)
+
+    def tearDown(self):
+        self._td.cleanup()
+
+    def test_keyframes_cover_full_duration(self):
+        frames, info = g.extract_keyframes(self.video, max_frames=4)
+        self.assertEqual(len(frames), 4)
+        self.assertEqual(info['sampling'], 'adaptive_scene')
+        self.assertGreaterEqual(info['duration'], 9.9)
+        self.assertGreaterEqual(info['timestamps'][-1], 9.0)
+        self.assertEqual(len(set(info['src_indices'])), 4)
+
+    def test_scene_cut_is_sampled(self):
+        _frames, info = g.extract_keyframes(self.video, max_frames=4)
+        self.assertTrue(any(4.4 <= stamp <= 5.6 for stamp in info['timestamps']), info)
+
+    def test_max_frames_cap(self):
+        frames, info = g.extract_keyframes(self.video, max_frames=2)
+        self.assertEqual(len(frames), 2)
+        self.assertEqual(info['frame_count'], 2)
+
+    def test_short_video_takes_all_frames(self):
+        path = os.path.join(self._td.name, 'short.mp4')
+        _write_test_video(path, n=8, fps=24)
+        frames, info = g.extract_keyframes(path, max_frames=8)
+        self.assertEqual(len(frames), 8)
+        self.assertEqual(info['frame_count'], 8)
+        self.assertEqual(info['src_indices'], list(range(8)))
+
+    def test_uses_actual_frame_count_for_variable_frame_rate(self):
+        import numpy as np
+
+        class Reader:
+            def get_meta_data(self):
+                return {"fps": 24.0, "duration": 10.0}
+
+            def count_frames(self):
+                return 8
+
+            def set_image_index(self, _index):
+                return None
+
+            def get_next_data(self):
+                return np.zeros((16, 16, 3), dtype='uint8')
+
+            def close(self):
+                return None
+
+        with mock.patch('imageio.get_reader', return_value=Reader()):
+            frames, info = g.extract_keyframes('variable-rate.mp4', max_frames=8)
+        self.assertEqual(len(frames), 8)
+        self.assertEqual(info['src_indices'], list(range(8)))
+        self.assertEqual(info['timestamp_basis'], 'estimated_average_fps')
+
+    def test_bad_video_raises(self):
+        path = os.path.join(self._td.name, 'bad.mp4')
+        with open(path, 'wb') as handle:
+            handle.write(b'not a video')
+        with self.assertRaises(g.GenError):
+            g.extract_keyframes(path)
 
 
 class FfmpegResolutionTests(unittest.TestCase):

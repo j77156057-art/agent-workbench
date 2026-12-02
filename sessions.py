@@ -839,7 +839,7 @@ def history(session_id, project_id=None):
     """返回给 Agent 回放的 turns 列表（list[{user, assistant}]）。"""
     return [{"user": t.get("user", ""), "assistant": t.get("assistant", ""),
              **({"resume_context": str(t["resume_context"])[-6000:]} if "resume_context" in t else {}),
-             **{key: str(t[key])[:1200] for key in ("checkpoint_id", "failure_reason") if t.get(key)}}
+             **{key: str(t[key])[:1200] for key in ("checkpoint_id", "failure_reason", "run_id") if t.get(key)}}
             for t in load(session_id, project_id).get("turns", []) if isinstance(t, dict)]
 
 
@@ -1010,7 +1010,7 @@ def _save_unlocked(session_id, turns, summary=None, project_id=None, archived=No
                    "turn_id": _inherit_turn_id(t, sig, carry_map)}
             if "resume_context" in t:
                 out["resume_context"] = str(t["resume_context"])[-6000:]
-            for key in ("checkpoint_id", "failure_reason"):
+            for key in ("checkpoint_id", "failure_reason", "run_id"):
                 if t.get(key):
                     out[key] = str(t[key])[:1200]
             return out

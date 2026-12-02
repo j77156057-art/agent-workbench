@@ -330,7 +330,11 @@ def _run_real_child(tmp_path):
     # 而我当时跑的所有组合里都没包含这个文件 —— 是全量回归抓到的。
     # 教训：**改了委派/权限路径，必须扫一遍所有真跑子代理的测试文件**，
     # 只跑自己新写的守卫会漏。
-    parent.capability_lease = parent._mint_write_lease()
+    parent.capability_lease = {
+        "id": "lease-test",
+        "capabilities": ["write_local", "read_local", "read_external"],
+        "status": "active", "expires_at_epoch": 9e9, "source": "test",
+    }
     return parent._run_child(
         "文档撰写专员", "把说明写进 guard_probe.md",
         tool_allowlist=["create_file"], reflect=False,

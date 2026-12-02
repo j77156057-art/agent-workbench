@@ -361,8 +361,9 @@ def tool_mutates(spec: ToolSpec | None) -> bool:
     """
     if spec is None:
         return False
-    return (spec.capability in _MUTATING_CAPABILITIES
-            or spec.side_effect is not SideEffect.PURE)
+    capability = getattr(spec, "capability", None)
+    side_effect = getattr(spec, "side_effect", SideEffect.PURE)
+    return capability in _MUTATING_CAPABILITIES or side_effect is not SideEffect.PURE
 
 
 def _apply_domains(spec: ToolSpec) -> ToolSpec:

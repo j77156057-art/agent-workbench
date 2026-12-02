@@ -129,5 +129,51 @@ class OrchestrationResumeTests(unittest.TestCase):
         self.assertFalse(resumed["report"]["final"])
 
 
+    def test_unstarted_nodes_resume_after_serial_or_single_worker_wave_crash(self):
+        cases = [
+            ([{"id": "t1", "task": "第一步", "parallel_safe": True},
+              {"id": "t2", "task": "第二步", "parallel_safe": False},
+              {"id": "t3", "task": "第三步", "parallel_safe": True}], 3),
+            ([{"id": "t1", "task": "第一步", "parallel_safe": True},
+              {"id": "t2", "task": "第二步", "parallel_safe": True},
+              {"id": "t3", "task": "第三步", "parallel_safe": True}], 1),
+        ]
+        for tasks, max_parallel in cases:
+            with self.subTest(max_parallel=max_parallel):
+                plan_ids = []
+
+                class _CrashAgent:
+                    memory_session_id = self.session
+                    session_id = self.session
+                    project_id = "p"
+
+                    def _task_runner(self, task, _context, turn=None):
+                        plan_ids.append(task["_plan_id"])
+                        if task["id"] == "t2":
+                            raise KeyboardInterrupt
+                        return {"status": "ok", "conclusion": task["id"], "steps": 1}
+
+                runner = _CrashAgent()
+                with self.assertRaises(KeyboardInterrupt):
+                    orchestration.run(runner, "orchestrate", tasks,
+                                      {"synth": False, "replan": False,
+                                       "max_parallel": max_parallel})
+
+                plan_id = plan_ids[0]
+                persisted = orchestration.get(plan_id)
+                self.assertEqual(persisted["results"]["t1"]["status"], "ok")
+                self.assertEqual(persisted["results"]["t2"]["status"], "running")
+                self.assertNotIn("t3", persisted["results"])
+
+                resumed = orchestration.resume(plan_id, {
+                    "task_id": "t2",
+                    "result": {"status": "unknown", "conclusion": "", "steps": 0,
+                               "error": "进程在节点运行期间退出；结果未知，未自动重跑"},
+                }, agent=runner)
+                self.assertEqual(resumed["report"]["results"]["t2"]["status"], "unknown")
+                self.assertEqual(resumed["report"]["results"]["t3"]["status"], "ok")
+                self.assertFalse(resumed["final"])
+
+
 if __name__ == "__main__":
     unittest.main()

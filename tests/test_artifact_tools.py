@@ -5,7 +5,6 @@ import unittest
 from unittest import mock
 
 import artifact_tools
-import agent
 
 
 class ArtifactToolsTests(unittest.TestCase):
@@ -105,8 +104,6 @@ class ArtifactToolsTests(unittest.TestCase):
         self.assertEqual(spec.capability, Capability.WRITE_LOCAL)
         self.assertEqual(spec.side_effect, SideEffect.MUTATING)
         self.assertFalse(spec.parallel_safe)
-        self.assertTrue(agent._has_write_intent("请生成一份 PDF 报告"))
-        self.assertFalse(agent._has_write_intent("请审查这份 PDF 报告"))
 
 
 if __name__ == "__main__":

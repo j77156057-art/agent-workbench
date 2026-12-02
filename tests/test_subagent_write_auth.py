@@ -39,6 +39,7 @@
 from __future__ import annotations
 
 import sys
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -53,11 +54,49 @@ import tools as T  # noqa: E402
 G, D = agent_mod._WRITE_INTENT_GRANTED, agent_mod._WRITE_INTENT_DENIED
 
 
+def _lease(**overrides):
+    value = {
+        "id": "lease-test",
+        "capabilities": ["write_local", "read_local", "read_external"],
+        "status": "active",
+        "expires_at_epoch": 9e9,
+        "source": "test",
+    }
+    value.update(overrides)
+    return value
+
+
+_FINAL = "Final Answer: done"
+
+
+def _act(tool: str, argument: str) -> str:
+    return f"Action: {tool}\nAction Input: {argument}"
+
+
+class _ScriptedLLM:
+    provider = "fake"
+    model = "fake"
+
+    def __init__(self, scripts):
+        self.scripts = scripts
+        self.i = 0
+        self.last_usage = {}
+
+    def chat(self, messages, stream=True, **kwargs):
+        script = self.scripts[min(self.i, len(self.scripts) - 1)]
+        self.i += 1
+        self.last_usage = {"prompt_tokens": 7, "completion_tokens": 3}
+        return iter(script) if stream else script
+
+    def count_tokens(self, text):
+        return max(1, len(str(text)) // 3)
+
+
 def _child(role, lease=False):
     a = agent_mod.Agent(llm=None, tool_registry=dict(T.TOOLS), depth=1,
                         tool_allowlist=list(agent_mod._SUBAGENT_ROLES[role]["tools"]))
     if lease:
-        a.capability_lease = a._mint_write_lease()
+        a.capability_lease = _lease()
     return a
 
 
@@ -113,8 +152,7 @@ def test_coder_cannot_write_without_the_parent_granting():
 def test_an_expired_lease_does_not_authorize_the_child():
     """反向守卫：过期租约不等于授权。"""
     a = _child("coder")
-    a.capability_lease = a._mint_write_lease(ttl_seconds=1)
-    a.capability_lease["expires_at_epoch"] = 0.0     # 强行过期
+    a.capability_lease = _lease(expires_at_epoch=0.0)
     assert not _delegated_writes(a), "过期租约仍放行了委派写入"
 
 
@@ -128,8 +166,45 @@ def test_a_lease_missing_the_write_capability_does_not_authorize_the_child():
 
 def test_a_released_lease_does_not_authorize_the_child():
     a = _child("coder")
-    a.capability_lease = dict(a._mint_write_lease(), status="released")
+    a.capability_lease = _lease(status="released")
     assert not _delegated_writes(a), "已释放的租约仍放行了委派写入"
+
+
+def test_top_level_delegation_lease_is_derived_from_allowed_tool_specs():
+    parent = agent_mod.Agent(llm=None, tool_registry=dict(T.TOOLS))
+    lease = parent._lease_for_child(["read_file", "run_command", "apply_edit"])
+    assert set(lease["capabilities"]) == {"read_local", "exec", "write_local"}
+    assert lease["status"] == "active"
+    assert lease["source"] == "delegation"
+    assert float(lease["expires_at_epoch"]) > time.time()
+    assert parent.capability_lease == {}, "父 Agent 不应被铸造租约"
+
+
+def test_delegated_agent_cannot_mint_a_lease_for_its_child():
+    child = _child("coder", lease=False)
+    assert child._lease_for_child(["run_command"]) == {}
+
+
+def test_existing_parent_lease_is_never_widened_for_a_child():
+    parent = agent_mod.Agent(
+        llm=None, tool_registry=dict(T.TOOLS),
+        capability_lease=_lease(capabilities=["read_local"]),
+    )
+    lease = parent._lease_for_child(["run_command"])
+    assert lease["capabilities"] == ["read_local"]
+
+
+def test_policy_gateway_rejects_every_delegated_mutation_without_parent_lease():
+    registry = dict(T.TOOLS)
+    registry["dev_irreversible_network"] = {
+        "func": lambda _arg: "ok", "capability": "network",
+        "side_effect": "irreversible", "parallel_safe": False,
+    }
+    child = agent_mod.Agent(llm=None, tool_registry=registry, depth=1)
+    for action in ("python_exec", "run_command", "dev_commit", "dev_plan",
+                   "dev_irreversible_network"):
+        decision = child._policy_decide(action, "x")
+        assert not decision.allowed, f"空租约仍放行了委派变异工具 {action}"
 
 
 # --------------------------------------------------------------------------
@@ -137,28 +212,21 @@ def test_a_released_lease_does_not_authorize_the_child():
 # --------------------------------------------------------------------------
 
 def test_the_top_turn_gate_is_removed_always_granted():
-    """「留地板、拆其余」：顶层回合（depth == 0）写意图护栏已拆，恒放行。
-
-    旧行为里顶层仍读用户原话判 granted/denied；现在改由 tools.py 的灾难地板兜底，
-    `_intent_for_top_turn` 不再据正则拦写。
-    """
-    def fresh():
-        a = agent_mod.Agent(llm=None, tool_registry=dict(T.TOOLS))
-        assert a.depth == 0, "前置：本例应是顶层 agent"
-        return a
-
-    assert fresh()._intent_for_top_turn("请修改 a.txt", "apply_edit") == G
-    assert fresh()._intent_for_top_turn("分析一下架构", "apply_edit") == G
-    assert fresh()._intent_for_top_turn("取消修改", "apply_edit") == G
+    """顶层回合不再按用户句子分类拦写。"""
+    a = agent_mod.Agent(llm=None, tool_registry=dict(T.TOOLS))
+    assert a.depth == 0
+    assert a._policy_decide("apply_edit", "path: a.txt").allowed
+    assert a._policy_decide("dev_commit", "message: x").allowed
+    assert a._policy_decide("run_command", "echo ok").allowed
+    assert a._policy_decide("python_exec", "print(1)").allowed
 
 
 def test_the_top_turn_mints_no_lease():
-    """顶层不再铸造那张不含 EXEC、反而收窄能力的写租约。"""
+    """顶层不再铸造写意图租约。"""
     a = agent_mod.Agent(llm=None, tool_registry=dict(T.TOOLS))
-    assert a._intent_for_top_turn("请修改 a.txt", "apply_edit") == G
-    assert not a.capability_lease, "重构后顶层不应再铸租约"
-    assert a._intent_for_top_turn("分析一下架构", "apply_edit") == G
-    assert not a.capability_lease
+    assert a._policy_decide("apply_edit", "path: a.txt").allowed
+    assert a.capability_lease == {}
+    assert not hasattr(a, "_mint_write_lease")
 
 
 def test_a_child_cannot_mint_its_own_lease():
@@ -191,7 +259,6 @@ def test_the_branch_is_chosen_by_depth_not_by_the_hint():
     正确行为：委派分支 -> denied -> 拦截，且**没有**铸出租约。
     """
     from config import set_runtime
-    from test_write_intent_three_valued import _FINAL, _ScriptedLLM, _act
 
     hint = agent_mod._SUBAGENT_ROLES["designer"]["hint"]
     called: list[str] = []
@@ -221,8 +288,7 @@ def test_the_branch_is_chosen_by_depth_not_by_the_hint():
         "只有顶层能从用户的话里得出这个结论"
     )
     text = "\n".join(str(e.get("text", "")) for e in events if isinstance(e, dict))
-    assert "未授权写操作" in text, text
-    assert "未授权写操作" in text, text
+    assert "未授权工具操作" in text, text
 
 
 def test_the_role_hint_no_longer_decides_write_permission():

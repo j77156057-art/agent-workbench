@@ -29,6 +29,8 @@ class _ShellState:
     question: str = ""
     turn: Any = None
     deadline: Any = None
+    run_id: str = ""
+    run_store: Any = None
 
     # ---- 结局 ----------------------------------------------------------
     aborted: bool = False

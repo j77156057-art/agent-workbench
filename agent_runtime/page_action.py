@@ -527,6 +527,31 @@ def live_pages() -> list[dict[str, Any]]:
     return out
 
 
+def drain(page: str = "", seconds: float = 0.5,
+          domain: str = "loopback") -> dict[str, Any]:
+    row = _get(page, domain)
+    row.devtools.drain(max(0.0, min(5.0, float(seconds))))
+    return {"action": "drain", "page": row.id, "ok": True,
+            "seconds": max(0.0, min(5.0, float(seconds)))}
+
+
+def diagnostics(page: str = "", domain: str = "loopback") -> dict[str, Any]:
+    row = _get(page, domain)
+    return {
+        "console_errors": [item for item in row.devtools.console
+                           if item.get("level") == "error"],
+        "runtime_errors": list(row.devtools.runtime_errors),
+        "failed_requests": list(row.devtools.failed_requests),
+    }
+
+
+def screenshot(root: str | Path, *, page: str = "", domain: str = "loopback") -> dict[str, Any]:
+    row = _get(page, domain)
+    path, digest = _capture(row, "screenshot")
+    return {"action": "screenshot", "page": row.id, "ok": bool(path),
+            "screenshot": path, "shot_digest": digest}
+
+
 def live_snapshot(page_id: str) -> dict[str, Any]:
     """实况面板的一次采样：最新 JPEG 帧 + 当前地址/标题 + 最近动作。
 

@@ -2,6 +2,7 @@
 import json, os, re, subprocess, math, time, mimetypes, sys, ast as _ast, urllib.request, urllib.parse, urllib.error, shutil, zipfile, tempfile, uuid, hashlib, threading, base64, atexit
 from collections import deque
 import mcp_client
+from config import APPROVAL_TTL_SECONDS
 import gpu_coordinator as _gpu
 import project_state as _project_state
 from gpu_coordinator import process_environment as _gpu_process_environment
@@ -2975,9 +2976,6 @@ def performance_sample(root, command):
 # 执行前必须存在一条「在有效期内、action+target 匹配」的 approved 记录，否则被拦截。
 # 这样既约束 API 端点，也约束 Agent 的 dev_* 工具（它们最终都走 regions.py 底层函数）。
 # ---------------------------------------------------------------------------
-APPROVAL_TTL_SECONDS = 1800  # 审批有效期 30 分钟
-
-
 def approval_ledger_path(root):
     return _project_state.path(root, 'approvals.jsonl', legacy='.docmind_approvals.jsonl')
 

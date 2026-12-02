@@ -96,6 +96,31 @@ class RunPlanTests(unittest.TestCase):
             config.reset_context_code_root(token)
             config.set_runtime("code_root", old)
 
+    def test_serial_runner_keeps_context_per_task(self):
+        old = config.get_runtime("code_root")
+        token = config.set_context_code_root("project-root-for-serial-orchestrator")
+        seen = {}
+        try:
+            def runner(task, _context):
+                seen[task["id"]] = config.get_runtime("code_root")
+                config.set_context_code_root("mutated-" + task["id"])
+                return {"status": "ok", "conclusion": task["id"], "steps": 1}
+
+            result = orch.run_plan([
+                {"id": "a", "task": "a", "parallel_safe": False},
+                {"id": "b", "task": "b", "parallel_safe": True},
+            ], runner, max_parallel=2)
+            self.assertTrue(result["ok"])
+            self.assertEqual(seen, {
+                "a": "project-root-for-serial-orchestrator",
+                "b": "project-root-for-serial-orchestrator",
+            })
+            self.assertEqual(config.get_runtime("code_root"),
+                             "project-root-for-serial-orchestrator")
+        finally:
+            config.reset_context_code_root(token)
+            config.set_runtime("code_root", old)
+
     def _plan(self):
         return orch.parse_plan([
             {"id": "a", "task": "甲"},
@@ -127,6 +152,58 @@ class RunPlanTests(unittest.TestCase):
         self.assertEqual(seen["a"], {})
         self.assertEqual(seen["b"].get("a"), "结论文本-a")
         self.assertEqual(seen["c"].get("a"), "结论文本-a")
+
+    def test_wave_with_unsafe_task_runs_serially_in_declared_order(self):
+        events = []
+
+        def runner(task, _ctx):
+            events.append(("start", task["id"]))
+            time.sleep(0.05)
+            events.append(("end", task["id"]))
+            return {"status": "ok", "conclusion": task["id"], "steps": 1}
+
+        rep = orch.run_plan([
+            {"id": "safe_a", "task": "甲", "parallel_safe": True},
+            {"id": "unsafe", "task": "乙", "parallel_safe": False},
+            {"id": "safe_b", "task": "丙", "parallel_safe": True},
+        ], runner, max_parallel=3)
+
+        self.assertTrue(rep["ok"])
+        self.assertEqual(rep["waves"], [["safe_a", "unsafe", "safe_b"]])
+        self.assertEqual(events, [
+            ("start", "safe_a"), ("end", "safe_a"),
+            ("start", "unsafe"), ("end", "unsafe"),
+            ("start", "safe_b"), ("end", "safe_b"),
+        ])
+        self.assertEqual(rep["steps_used"], 3)
+
+    def test_task_started_follows_actual_start_instead_of_wave_dispatch(self):
+        events = []
+
+        def observe(kind, payload):
+            if kind == "wave":
+                events.append(("wave", tuple(payload["tasks"])))
+            elif kind == "task_started":
+                events.append(("started", payload["id"]))
+            elif kind == "task":
+                events.append(("done", payload["id"]))
+
+        def runner(task, _ctx):
+            events.append(("run", task["id"]))
+            return {"status": "ok", "conclusion": task["id"], "steps": 1}
+
+        orch.run_plan([
+            {"id": "a", "task": "甲"},
+            {"id": "b", "task": "乙"},
+            {"id": "c", "task": "丙"},
+        ], runner, max_parallel=1, on_event=observe)
+
+        self.assertEqual(events, [
+            ("wave", ("a", "b", "c")),
+            ("started", "a"), ("run", "a"), ("done", "a"),
+            ("started", "b"), ("run", "b"), ("done", "b"),
+            ("started", "c"), ("run", "c"), ("done", "c"),
+        ])
 
     def test_failure_blocks_downstream(self):
         def runner(task, ctx):

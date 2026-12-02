@@ -152,12 +152,13 @@ def score_record(rec, llm=None, judge=False):
 
 _JUDGE_PROMPT = (
     "你是严格的答案评审。根据下面的评判标准，判断【答案】是否达标。\n"
-    "只输出一行 JSON：{\"pass\": true/false, \"reason\": \"不超过40字\"}。\n\n"
+    "只输出一行 JSON：{{\"pass\": true/false, \"reason\": \"不超过40字\"}}。\n\n"
     "评判标准：{criteria}\n\n问题：{question}\n\n答案：{answer}\n"
 )
 
 
-def _llm_judge(llm, rec, criteria):
+def judge_record(llm, rec, criteria):
+    """返回可审计的 judge 状态；调用/解析失败不等于被试失败。"""
     try:
         out = llm.chat([{
             "role": "user",
@@ -166,11 +167,24 @@ def _llm_judge(llm, rec, criteria):
                 answer=_final(rec)[:2000],
             ),
         }], stream=False, temperature=0.0)
-        m = re.search(r"\{.*\}", out or "", re.S)
-        obj = json.loads(m.group(0)) if m else {}
-        return bool(obj.get("pass")), str(obj.get("reason", ""))[:80]
+        m = re.search(r"\{.*\}", out or "", re.DOTALL)
+        if not m:
+            return {"status": "error", "reason": "judge 未返回 JSON"}
+        obj = json.loads(m.group(0))
+        if not isinstance(obj, dict) or not isinstance(obj.get("pass"), bool):
+            return {"status": "error", "reason": "judge JSON 缺少布尔 pass"}
+        return {
+            "status": "passed" if obj["pass"] else "failed",
+            "reason": str(obj.get("reason", ""))[:80],
+            "raw": obj,
+        }
     except Exception as e:  # noqa: BLE001 —— judge 失败不能拖垮评分
-        return False, f"judge 调用失败：{type(e).__name__}"
+        return {"status": "error", "reason": f"judge 调用失败：{type(e).__name__}"}
+
+
+def _llm_judge(llm, rec, criteria):
+    result = judge_record(llm, rec, criteria)
+    return result["status"] == "passed", result["reason"]
 
 
 def load_results(path):

@@ -20,7 +20,8 @@ if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
 import tools as tools_mod  # noqa: E402
-from config import set_runtime  # noqa: E402
+from config import (get_runtime, reset_context_code_root, set_context_code_root,
+                    set_runtime)  # noqa: E402
 
 
 class _LoopHarness(unittest.TestCase):
@@ -53,6 +54,22 @@ class RoundTripTests(_LoopHarness):
         self.assertIn("R1 ECHO:2+2", out)
         self.assertIn("FIN", out)
         self.assertEqual(log, [("calculate", "2+2")])
+
+    def test_stdout_thread_inherits_project_context(self):
+        seen = []
+
+        def server(name, arg):
+            seen.append(get_runtime("code_root"))
+            return (True, "ok")
+
+        project_root = os.path.join(self.tmp, "project-a")
+        os.makedirs(project_root, exist_ok=True)
+        token = set_context_code_root(project_root)
+        try:
+            self._run('ok, r = calculate("1")\nprint(r)', server)
+        finally:
+            reset_context_code_root(token)
+        self.assertEqual(seen, [project_root])
 
     def test_multiple_calls_all_served(self):
         log = []

@@ -6,6 +6,7 @@ import os
 import re
 import sys
 import threading
+import urllib.parse
 from datetime import datetime
 import tempfile
 
@@ -700,6 +701,10 @@ EXEC_APPROVAL = os.getenv("DOCMIND_EXEC_APPROVAL", "1") == "1"
 # 各档需要的连续确认次数：第二档一次、第三档三次（红）。第一档 0（免批）。
 EXEC_TIER2_CONFIRM = int(os.getenv("DOCMIND_EXEC_TIER2_CONFIRM", "1"))
 EXEC_TIER3_CONFIRM = int(os.getenv("DOCMIND_EXEC_TIER3_CONFIRM", "3"))
+# Harness 审批与能力租约的统一时间口径；0 可用于每次确认的严格模式。
+APPROVAL_TTL_SECONDS = max(0, int(os.getenv("DOCMIND_APPROVAL_TTL_SECONDS", "1800")))
+CAPABILITY_LEASE_RENEW_MARGIN_S = max(
+    1.0, float(os.getenv("DOCMIND_CAPABILITY_LEASE_RENEW_MARGIN_S", "300")))
 API_TOKEN = os.getenv("DOCMIND_API_TOKEN", "").strip()  # 为空保持本机免鉴权
 
 # ---- 外部接入 Agent 工作台 API 的 CORS ----
@@ -921,7 +926,7 @@ STATE_FILE = os.path.join(STATE_ROOT, ".docmind_state.json")
 _STATE_WRITE_LOCK = threading.RLock()
 
 
-def save_state(key, value):
+def save_state_values(values, *, strict=False):
     with _STATE_WRITE_LOCK:
         try:
             # 进程内 RLock 挡不住第二个服务实例：读-改-写必须再用 OS 文件锁串行化，
@@ -934,7 +939,7 @@ def save_state(key, value):
                             data = json.load(f)
                     except (ValueError, OSError):
                         data = {}
-                data[key] = value
+                data.update(values)
                 directory = os.path.dirname(STATE_FILE) or "."
                 os.makedirs(directory, exist_ok=True)
                 fd, temporary = tempfile.mkstemp(prefix=".docmind_state.", suffix=".tmp",
@@ -950,7 +955,12 @@ def save_state(key, value):
                         pass
                     raise
         except OSError:
-            pass
+            if strict:
+                raise
+
+
+def save_state(key, value, *, strict=False):
+    save_state_values({key: value}, strict=strict)
 
 
 def load_state(key, default=None):
@@ -1387,14 +1397,24 @@ def _voice_kind(kind):
     return key
 
 
+def valid_voice_url(value):
+    try:
+        parsed = urllib.parse.urlsplit(str(value or "").strip())
+    except ValueError:
+        return False
+    return parsed.scheme.lower() in {"http", "https"} and bool(parsed.netloc)
+
+
 def _normalize_voice_item(kind, item):
     """把状态文件/请求里的语音配置收敛成固定字段，非法值抛 ValueError。"""
     key = _voice_kind(kind)
     item = item if isinstance(item, dict) else {}
-    provider = str(item.get("provider") or "env").strip()[:40] or "env"
+    provider = str(item.get("provider") or "env").strip().lower()[:40] or "env"
     url = str(item.get("url") or "").strip()[:500]
-    if url and not url.lower().startswith(("http://", "https://")):
+    if url and not valid_voice_url(url):
         raise ValueError("语音接口地址必须以 http:// 或 https:// 开头。")
+    if provider == "env" and url:
+        raise ValueError("语音接口选择「跟随环境变量」时不要填写接口地址。")
     model = str(item.get("model") or "").strip()[:160]
     voice = str(item.get("voice") or "").strip()[:80] if key == "tts" else ""
     return {"provider": provider, "url": url, "model": model, "voice": voice}
@@ -1420,21 +1440,32 @@ def effective_voice_config(kind):
     if item.get("provider") == "env":
         prefix = key.upper()
         item["url"] = os.getenv(f"DOCMIND_{prefix}_URL", "").strip()
+        if not valid_voice_url(item["url"]):
+            item["url"] = ""
         item["model"] = os.getenv(f"DOCMIND_{prefix}_MODEL", "").strip()
         if key == "tts":
             item["voice"] = os.getenv("DOCMIND_TTS_VOICE", "").strip()
     return item
 
 
+def set_voice_configs(items):
+    normalized = []
+    for item in items:
+        kind = _voice_kind(item.get("kind"))
+        value = _normalize_voice_item(kind, item)
+        normalized.append((kind, value))
+    save_state_values({f"voice_{kind}": value for kind, value in normalized}, strict=True)
+    for kind, value in normalized:
+        _VOICE_CONFIG[kind] = value
+    return [dict(value) for _kind, value in normalized]
+
+
 def set_voice_config(kind, *, provider="env", url="", model="", voice=""):
     """保存语音覆盖并跨重启持久化；返回**用户保存值**（不含密钥）。"""
-    key = _voice_kind(kind)
-    item = _normalize_voice_item(key, {
-        "provider": provider, "url": url, "model": model, "voice": voice,
-    })
-    _VOICE_CONFIG[key] = item
-    save_state(f"voice_{key}", item)
-    return dict(item)
+    return set_voice_configs([{
+        "kind": kind, "provider": provider, "url": url,
+        "model": model, "voice": voice,
+    }])[0]
 
 
 def get_voice_realtime_config():

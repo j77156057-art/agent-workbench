@@ -108,6 +108,230 @@ def test_live_stream_discards_intermediate_frames_while_model_is_busy():
     assert seen == [b"first", b"latest"]
 
 
+def test_video_endpoint_uses_adaptive_keyframes_and_returns_timestamps():
+    from PIL import Image
+    frames = [Image.new("RGB", (8, 8), "red")]
+    info = {"sampling": "adaptive_scene", "timestamps": [0.0, 9.5],
+            "src_indices": [0, 228], "frame_count": 1}
+    with patch.object(api.asset_gen, "extract_keyframes", return_value=(frames, info)) as extract, \
+            patch.object(api, "analyze_video_keyframes",
+                         return_value=(None, (), {"mode": "unavailable"})), \
+            patch.object(api, "analyze_images", return_value=(None, ("关键帧观察",), {"mode": "harness"})):
+        response = TestClient(api.app).post(
+            "/api/vision/video", files={"file": ("clip.mp4", b"video", "video/mp4")})
+    assert response.status_code == 200
+    assert response.json()["info"]["timestamps"] == [0.0, 9.5]
+    assert response.json()["context"] == ["关键帧观察"]
+    extract.assert_called_once()
+
+
+def test_video_endpoint_returns_timestamped_event_timeline():
+    from PIL import Image
+    frames = [Image.new("RGB", (8, 8), "red")]
+    info = {"sampling": "adaptive_scene", "timestamps": [0.0],
+            "src_indices": [0], "frame_count": 1, "duration": 1.0}
+    timeline = {"status": "passed", "passed": True, "event_count": 1,
+                "events": [{"timestamp": 0.0, "event": "start"}]}
+    srt = "1\n00:00:00,000 --> 00:00:01,000\n开始游戏\n"
+    with patch.object(api.asset_gen, "extract_keyframes", return_value=(frames, info)), \
+            patch.object(api, "analyze_video_keyframes", return_value=(
+                None, ("【视频时间线】",),
+                {"mode": "harness_video_timeline", "timeline": timeline})) as analyze, \
+            patch.object(api, "analyze_images") as fallback:
+        response = TestClient(api.app).post(
+            "/api/vision/video", files={"file": ("clip.mp4", b"video", "video/mp4"),
+                                        "subtitles": ("clip.srt", srt.encode(), "application/x-subrip")})
+    assert response.status_code == 200
+    assert response.json()["timeline"]["event_count"] == 1
+    assert response.json()["context"] == ["【视频时间线】"]
+    assert response.json()["subtitle_alignment"]["coverage"] == 1.0
+    assert analyze.call_args.kwargs["subtitles"][0]["text"] == "开始游戏"
+    fallback.assert_not_called()
+
+
+def test_video_endpoint_evaluates_timestamped_event_annotations():
+    from PIL import Image
+    frames = [Image.new("RGB", (8, 8), "red")]
+    info = {"timestamps": [0.4, 2.1], "duration": 3.0}
+    timeline = {"status": "passed", "passed": True, "event_count": 2,
+                "events": [
+                    {"timestamp": 0.4, "event": "start", "confidence": 0.9, "evidence": "menu"},
+                    {"timestamp": 2.1, "event": "jump", "confidence": 0.8, "evidence": "airborne"},
+                ]}
+    annotation = json.dumps({
+        "schema_version": "video-events-v1", "id": "clip-v1", "title": "测试片段",
+        "duration_s": 3.0, "events": [
+            {"name": "start", "timestamp_s": 0.2, "tolerance_s": 0.5},
+            {"name": "jump", "timestamp_s": 2.4, "tolerance_s": 0.6},
+        ],
+    })
+    with patch.object(api.asset_gen, "extract_keyframes", return_value=(frames, info)), \
+            patch.object(api, "analyze_video_keyframes", return_value=(
+                None, ("【视频时间线】",),
+                {"mode": "harness_video_timeline", "timeline": timeline})):
+        response = TestClient(api.app).post(
+            "/api/vision/video", files={
+                "file": ("clip.mp4", b"video", "video/mp4"),
+                "expectations": ("events.json", annotation.encode(), "application/json"),
+            })
+    assert response.status_code == 200
+    evaluation = response.json()["event_evaluation"]
+    assert evaluation["status"] == "passed"
+    assert evaluation["metrics"]["f1"] == 1.0
+    assert [row["distance_s"] for row in evaluation["matched"]] == [0.2, 0.3]
+
+
+def test_video_endpoint_rejects_malformed_event_annotation():
+    response = TestClient(api.app).post(
+        "/api/vision/video", files={
+            "file": ("clip.mp4", b"video", "video/mp4"),
+            "expectations": ("events.json", b"{bad", "application/json"),
+        })
+    assert response.status_code == 400
+    assert "事件标注无法解析" in response.json()["error"]
+
+
+def test_video_endpoint_rejects_oversized_numeric_annotation_without_500():
+    annotation = json.dumps({
+        "schema_version": "video-events-v1", "id": "huge", "title": "超大整数",
+        "duration_s": 10 ** 400, "events": [],
+    })
+    response = TestClient(api.app).post(
+        "/api/vision/video", files={
+            "file": ("clip.mp4", b"video", "video/mp4"),
+            "expectations": ("events.json", annotation.encode(), "application/json"),
+        })
+    assert response.status_code == 400
+    assert "事件标注无法解析" in response.json()["error"]
+
+
+def test_video_endpoint_event_evaluation_is_inconclusive_without_timeline():
+    from PIL import Image
+    frames = [Image.new("RGB", (8, 8), "red")]
+    info = {"timestamps": [0.0], "duration": 1.0}
+    annotation = json.dumps({
+        "schema_version": "video-events-v1", "id": "clip-v1", "title": "测试片段",
+        "duration_s": 1.0, "events": [{"name": "start", "timestamp_s": 0.0}],
+    })
+    with patch.object(api.asset_gen, "extract_keyframes", return_value=(frames, info)), \
+            patch.object(api, "analyze_video_keyframes",
+                         return_value=(None, (), {"mode": "unavailable"})), \
+            patch.object(api, "analyze_images", return_value=(None, ("画面",), {"mode": "harness"})):
+        response = TestClient(api.app).post(
+            "/api/vision/video", files={
+                "file": ("clip.mp4", b"video", "video/mp4"),
+                "expectations": ("events.json", annotation.encode(), "application/json"),
+            })
+    assert response.status_code == 200
+    assert response.json()["event_evaluation"]["reason"] == "timeline_unavailable"
+
+
+def test_video_endpoint_auto_transcribes_audio_into_timestamped_context():
+    from PIL import Image
+    frames = [Image.new("RGB", (8, 8), "red")]
+    info = {"sampling": "adaptive_scene", "timestamps": [1.5], "duration": 3.0}
+    cues = [{"start": 1.0, "end": 2.0, "text": "角色跳跃"}]
+    timeline = {"status": "passed", "passed": True, "event_count": 0,
+                "events": [], "observations": []}
+    with patch.object(api.asset_gen, "extract_keyframes", return_value=(frames, info)), \
+            patch.object(api, "effective_voice_config", return_value={
+                "url": "https://stt.example/v1", "model": "whisper-x", "provider": "custom"}), \
+            patch.object(api, "_voice_key", return_value=("", "none")), \
+            patch.object(api.audio_transcript, "transcribe_video", return_value=(
+                cues, {"status": "transcribed", "cue_count": 1})) as transcribe, \
+            patch.object(api, "analyze_video_keyframes", return_value=(
+                None, ("【视频时间线】",),
+                {"mode": "harness_video_timeline", "timeline": timeline})) as analyze:
+        response = TestClient(api.app).post(
+            "/api/vision/video", files={"file": ("clip.mp4", b"video", "video/mp4")},
+            data={"auto_transcribe": "true"})
+    assert response.status_code == 200
+    body = response.json()
+    assert body["audio_transcript"]["available"] is True
+    assert body["audio_transcript"]["cues"] == cues
+    assert "角色跳跃" in body["context"][0]
+    assert analyze.call_args.kwargs["subtitles"] == cues
+    transcribe.assert_called_once()
+
+
+def test_video_endpoint_reports_unconfigured_auto_transcription_without_blocking_vision():
+    from PIL import Image
+    frames = [Image.new("RGB", (8, 8), "red")]
+    info = {"timestamps": [0.0], "duration": 1.0}
+    with patch.object(api.asset_gen, "extract_keyframes", return_value=(frames, info)), \
+            patch.object(api, "effective_voice_config", return_value={
+                "url": "", "model": "", "provider": "custom"}), \
+            patch.object(api.audio_transcript, "transcribe_video") as transcribe, \
+            patch.object(api, "analyze_video_keyframes",
+                         return_value=(None, (), {"mode": "unavailable"})), \
+            patch.object(api, "analyze_images", return_value=(None, ("画面",), {"mode": "harness"})):
+        response = TestClient(api.app).post(
+            "/api/vision/video", files={"file": ("clip.mp4", b"video", "video/mp4")},
+            data={"auto_transcribe": "true"})
+    assert response.status_code == 200
+    assert response.json()["context"] == ["画面"]
+    assert response.json()["audio_transcript"]["audit"]["reason"] == "stt_not_configured"
+    transcribe.assert_not_called()
+
+
+def test_video_endpoint_cloud_stt_without_key_is_not_called():
+    from PIL import Image
+    frames = [Image.new("RGB", (8, 8), "red")]
+    info = {"timestamps": [0.0], "duration": 1.0}
+    with patch.object(api.asset_gen, "extract_keyframes", return_value=(frames, info)), \
+            patch.object(api, "effective_voice_config", return_value={
+                "url": "https://api.example/v1", "model": "whisper-x", "provider": "OpenAI"}), \
+            patch.object(api, "_voice_key", return_value=("", "none")) as voice_key, \
+            patch.object(api.audio_transcript, "transcribe_video") as transcribe, \
+            patch.object(api, "analyze_video_keyframes",
+                         return_value=(None, (), {"mode": "unavailable"})), \
+            patch.object(api, "analyze_images", return_value=(None, ("画面",), {"mode": "harness"})):
+        response = TestClient(api.app).post(
+            "/api/vision/video", files={"file": ("clip.mp4", b"video", "video/mp4")},
+            data={"auto_transcribe": "true"})
+    assert response.status_code == 200
+    assert response.json()["audio_transcript"]["audit"]["reason"] == "stt_credentials_missing"
+    assert voice_key.call_args.args == ("stt", "openai")
+    assert voice_key.call_args.kwargs["allow_generic_env_key"] is False
+    transcribe.assert_not_called()
+
+
+def test_video_endpoint_user_subtitles_take_precedence_over_auto_transcription():
+    from PIL import Image
+    frames = [Image.new("RGB", (8, 8), "red")]
+    info = {"timestamps": [0.5], "duration": 1.0}
+    srt = "1\n00:00:00,000 --> 00:00:01,000\n开始游戏\n"
+    with patch.object(api.asset_gen, "extract_keyframes", return_value=(frames, info)), \
+            patch.object(api.audio_transcript, "transcribe_video") as transcribe, \
+            patch.object(api, "analyze_video_keyframes",
+                         return_value=(None, (), {"mode": "unavailable"})), \
+            patch.object(api, "analyze_images", return_value=(None, ("画面",), {"mode": "harness"})):
+        response = TestClient(api.app).post(
+            "/api/vision/video", files={"file": ("clip.mp4", b"video", "video/mp4"),
+                                        "subtitles": ("clip.srt", srt.encode(), "application/x-subrip")},
+            data={"auto_transcribe": "true"})
+    assert response.status_code == 200
+    assert response.json()["audio_transcript"]["audit"]["reason"] == "user_transcript_provided"
+    transcribe.assert_not_called()
+
+
+def test_video_endpoint_rejects_malformed_subtitle_without_500():
+    bad = b"1\n00:00:00,000 --> \nempty end\n"
+    response = TestClient(api.app).post(
+        "/api/vision/video", files={"file": ("clip.mp4", b"video", "video/mp4"),
+                                    "subtitles": ("clip.srt", bad, "application/x-subrip")})
+    assert response.status_code == 400
+    assert "有效时间轴条目" in response.json()["error"]
+
+
+def test_video_endpoint_rejects_oversize_upload():
+    with patch.object(api, "CHAT_VIDEO_MAX_BYTES", 4):
+        response = TestClient(api.app).post(
+            "/api/vision/video", files={"file": ("clip.mp4", b"12345", "video/mp4")})
+    assert response.status_code == 400
+    assert "超过" in response.json()["error"]
+
+
 PNG = base64.b64decode(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScL/nwAAAABJRU5ErkJggg=="
 )

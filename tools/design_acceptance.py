@@ -488,7 +488,7 @@ LEVEL_MARK = {"red": "✗ 红", "yellow": "! 黄", "ok": "✓ 绿"}
 
 def print_report(rep: dict, rows: list[dict], as_json: bool) -> None:
     if as_json:
-        print(json.dumps({"report": rep, "gates": rows}, ensure_ascii=False, indent=2))
+        print(json.dumps({"report": rep, "gates": rows}, ensure_ascii=True, indent=2))
         return
     print("=" * 74)
     print("DocMind 设计系统 · 商业化验收   （扫描 %d 个样式单元）" % rep["units_scanned"])

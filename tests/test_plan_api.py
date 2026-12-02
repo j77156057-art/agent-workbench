@@ -9,7 +9,7 @@
 import os
 import sys
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -28,6 +28,8 @@ class PlanSurfaceGateTests(unittest.TestCase):
         with TestClient(api.app) as client:
             for url, payload in (
                 ("/api/plan/start", {"session_id": "s", "goal": "跑完全部任务"}),
+                ("/api/plan/resume", {"session_id": "s"}),
+                ("/api/plan/decide", {"session_id": "s", "approved": True}),
                 ("/api/plan/stop", {"session_id": "s", "confirm": True}),
             ):
                 with self.subTest(url=url):
@@ -72,6 +74,19 @@ class PlanStartGuardTests(unittest.TestCase):
                               _WORKBENCH)
             self.assertEqual(resp.status_code, 400)
 
+    def test_resume_requires_session(self):
+        flag, client = self._client()
+        with flag, patch.object(api, "_request_project_id", return_value="p"), client as c:
+            resp = _post_plan(c, "/api/plan/resume", {"session_id": ""}, _WORKBENCH)
+            self.assertEqual(resp.status_code, 400)
+
+    def test_decide_requires_explicit_approved(self):
+        from starlette.testclient import TestClient
+        with patch.object(api, "_request_project_id", return_value="p"), \
+                TestClient(api.app) as c:
+            resp = _post_plan(c, "/api/plan/decide", {"session_id": "s"}, _WORKBENCH)
+            self.assertEqual(resp.status_code, 422)
+
     def test_stop_requires_confirm(self):
         from starlette.testclient import TestClient
         with patch.object(api, "_request_project_id", return_value="p"), \
@@ -79,6 +94,23 @@ class PlanStartGuardTests(unittest.TestCase):
             resp = _post_plan(c, "/api/plan/stop", {"session_id": "s"}, _WORKBENCH)
             self.assertEqual(resp.status_code, 400)
             self.assertIn("confirm", resp.json()["detail"])
+
+    def test_legacy_mode_plan_uses_same_lease_key_as_chat(self):
+        from starlette.testclient import TestClient
+        fixture = {"ok": True, "state": {"status": "running"}}
+        with patch.object(api, "get_memory_v2", return_value=True), \
+                patch.object(api, "_request_project_id", return_value=""), \
+                patch.object(api, "_ctx_project_id", return_value=""), \
+                patch.object(api.projects, "current_project_id", return_value="legacy"), \
+                patch.object(api, "_agent_for", return_value=Mock(llm=None)), \
+                patch("agent_runtime.plan_runner.start", return_value=fixture) as start, \
+                TestClient(api.app) as client:
+            resp = _post_plan(client, "/api/plan/start", {
+                "session_id": "s", "goal": "干完",
+            }, _WORKBENCH)
+        self.assertEqual(resp.status_code, 200)
+        expected = str(api._session_lease_path(api._agent_key("s", None)))
+        self.assertEqual(start.call_args.kwargs["session_lease_path"], expected)
 
     def test_start_rejects_session_already_running_plan(self):
         flag, client = self._client()
@@ -128,7 +160,7 @@ class PlanStatusPassthroughTests(unittest.TestCase):
                    "taskbook": {"items": [{"key": "k1", "text": "第一步", "state": "todo"}],
                                 "pending": 1, "done": 0, "total": 1},
                    "log": [{"kind": "turn", "text": "做了第一步", "ts": "2026-10-31T00:00:00+00:00"}]}
-        with patch("agent_runtime.plan_runner.status", return_value=fixture), \
+        with patch("agent_runtime.plan_runner.status", return_value=fixture) as status, \
                 patch.object(api, "_request_project_id", return_value="p"), \
                 TestClient(api.app) as client:
             resp = client.get("/api/plan/status?session_id=s", headers=_WORKBENCH)
@@ -137,6 +169,42 @@ class PlanStatusPassthroughTests(unittest.TestCase):
             self.assertTrue(body["active"])
             self.assertEqual(body["taskbook"]["items"][0]["text"], "第一步")
             self.assertEqual(body["log"][0]["kind"], "turn")
+            self.assertTrue(status.call_args.kwargs["session_lease_path"])
+
+    def test_decide_returns_same_plan_state(self):
+        from starlette.testclient import TestClient
+        fixture = {"ok": True, "active": True,
+                   "state": {"id": "plan-fixed", "goal": "干完", "status": "running",
+                             "iteration": 8}}
+        with patch("agent_runtime.plan_runner.decide", return_value=fixture) as decide, \
+                patch.object(api, "get_memory_v2", return_value=True), \
+                patch.object(api, "_request_project_id", return_value="p"), \
+                patch.object(api, "_agent_for", return_value=Mock(llm=None)), \
+                TestClient(api.app) as client:
+            resp = _post_plan(client, "/api/plan/decide", {
+                "session_id": "s", "approved": False, "response": "拒绝这次修改",
+            }, _WORKBENCH)
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.json()["state"]["iteration"], 8)
+        self.assertFalse(decide.call_args.kwargs["approved"])
+        self.assertEqual(decide.call_args.kwargs["response"], "拒绝这次修改")
+        self.assertTrue(decide.call_args.kwargs["session_lease_path"])
+
+    def test_resume_returns_same_plan_state(self):
+        from starlette.testclient import TestClient
+        fixture = {"ok": True, "active": True,
+                   "state": {"id": "plan-fixed", "goal": "干完", "status": "running",
+                             "iteration": 7}}
+        with patch("agent_runtime.plan_runner.resume", return_value=fixture) as resume, \
+                patch.object(api, "get_memory_v2", return_value=True), \
+                patch.object(api, "_request_project_id", return_value="p"), \
+                patch.object(api, "_agent_for", return_value=Mock(llm=None)), \
+                TestClient(api.app) as client:
+            resp = _post_plan(client, "/api/plan/resume", {"session_id": "s"}, _WORKBENCH)
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.json()["state"]["id"], "plan-fixed")
+        self.assertEqual(resp.json()["state"]["iteration"], 7)
+        self.assertTrue(resume.call_args.kwargs["session_lease_path"])
 
 
 if __name__ == "__main__":

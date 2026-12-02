@@ -46,7 +46,31 @@ import pytest  # noqa: E402
 
 import agent as agent_mod  # noqa: E402
 from config import set_runtime  # noqa: E402
-from test_write_intent_three_valued import _FINAL, _ScriptedLLM, _act  # noqa: E402
+_FINAL = "Final Answer: done"
+
+
+def _act(tool: str, argument: str) -> str:
+    return f"Action: {tool}\nAction Input: {argument}"
+
+
+class _ScriptedLLM:
+    provider = "fake"
+    model = "fake"
+
+    def __init__(self, scripts):
+        self.scripts = scripts
+        self.i = 0
+        self.last_usage = {}
+
+    def chat(self, messages, stream=True, **kwargs):
+        script = self.scripts[min(self.i, len(self.scripts) - 1)]
+        self.i += 1
+        self.last_usage = {"prompt_tokens": 7, "completion_tokens": 3}
+        return iter(script) if stream else script
+
+    def count_tokens(self, text):
+        return max(1, len(str(text)) // 3)
+
 
 ROLE = "designer"          # 提示词含「创建」，改前会被误放行；改后无租约即拦
 ACTION = "create_file"
@@ -65,7 +89,11 @@ def _child_run(role=ROLE, action=ACTION, lease=False, question=None):
             tool_registry=dict(tools), depth=1,
             tool_allowlist=list(agent_mod._SUBAGENT_ROLES[role]["tools"]))
         if lease:
-            a.capability_lease = a._mint_write_lease()
+            a.capability_lease = {
+                "id": "lease-test",
+                "capabilities": ["write_local", "read_local", "read_external"],
+                "status": "active", "expires_at_epoch": 9e9, "source": "test",
+            }
         events = list(a.run(question or agent_mod._SUBAGENT_ROLES[role]["hint"],
                             stream=True))
         return a, called, events
@@ -90,6 +118,25 @@ def test_a_blocked_child_emits_a_needs_confirmation_event():
     ev = next(e for e in events if e.get("type") == "needs_confirmation")
     assert ev.get("action") == ACTION
     assert "需要用户确认" in ev.get("text", "")
+
+
+def test_parent_surfaces_child_confirmation_as_event(monkeypatch):
+    parent = agent_mod.Agent(llm=_ScriptedLLM([
+        _act("delegate", "role: coder\ntask: 修改 a.py"),
+        _FINAL,
+    ]))
+    monkeypatch.setattr(
+        parent, "_run_child",
+        lambda *args, **kwargs: {
+            "status": "failed", "conclusion": "", "steps": 1, "error": "",
+            "needs_confirmation": {"action": "apply_edit", "reason": "缺少父级授权"},
+        },
+    )
+    events = list(parent.run("修改 a.py", stream=True))
+    approvals = [event for event in events if event.get("type") == "needs_confirmation"]
+    assert len(approvals) == 1, events
+    assert approvals[0]["action"] == "apply_edit"
+    assert approvals[0]["ask"]["kind"] == "permission"
 
 
 def test_a_child_with_a_lease_writes_and_emits_nothing():

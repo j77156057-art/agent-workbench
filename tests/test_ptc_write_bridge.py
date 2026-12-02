@@ -16,6 +16,7 @@ import sys
 import json
 import io
 import tempfile
+import threading
 import unittest
 from unittest.mock import patch
 
@@ -25,6 +26,7 @@ if ROOT not in sys.path:
 
 import tools as tools_mod  # noqa: E402
 import agent as agent_mod  # noqa: E402
+from agent_runtime.run_store import RunStore  # noqa: E402
 from config import set_runtime  # noqa: E402
 
 
@@ -366,6 +368,53 @@ class PendingQueueTests(unittest.TestCase):
         self.assertEqual(items[0]["id"], pid)
         self.assertEqual(items[0]["tool"], "apply_edit")
         self.assertGreaterEqual(items[0]["need"], 1)     # bridged 写至少需 1 次确认
+
+    def test_inflight_write_prevents_premature_settlement(self):
+        pid, _ = tools_mod.stage_bridge_write(
+            "apply_edit", "path: inflight\nnew_text: x", 1, "t",
+            session_id="s", project_id="p", run_id="r1", turn_id="t1")
+        entered = threading.Event()
+        release = threading.Event()
+        results = []
+
+        def executor(_name, _arg):
+            entered.set()
+            release.wait(timeout=5)
+            return True, "done"
+
+        thread = threading.Thread(target=lambda: results.append(
+            tools_mod.confirm_bridge_write(pid, "s", "p", executor=executor,
+                                           use_global_executor=False)))
+        thread.start()
+        self.assertTrue(entered.wait(timeout=5))
+        self.assertEqual(tools_mod.pending_bridge_write_count("r1", "s", "p"), 1)
+        release.set()
+        thread.join(timeout=5)
+        self.assertFalse(thread.is_alive())
+        self.assertTrue(results[0][0])
+        self.assertEqual(tools_mod.pending_bridge_write_count("r1", "s", "p"), 0)
+
+    def test_same_args_different_run_do_not_reuse_pending(self):
+        arg = "path: per-run\nnew_text: hi"
+        first, _ = tools_mod.stage_bridge_write(
+            "apply_edit", arg, 1, "t", session_id="s", project_id="p", run_id="r1", turn_id="t1")
+        second, replayed = tools_mod.stage_bridge_write(
+            "apply_edit", arg, 1, "t", session_id="s", project_id="p", run_id="r2", turn_id="t2")
+        self.assertFalse(replayed)
+        self.assertNotEqual(first, second)
+
+    def test_project_scope_isolates_pending_and_confirmation(self):
+        arg = "path: scoped\nnew_text: hi"
+        first, _ = tools_mod.stage_bridge_write(
+            "apply_edit", arg, 1, "t", session_id="s", project_id="p-a")
+        second, replayed = tools_mod.stage_bridge_write(
+            "apply_edit", arg, 1, "t", session_id="s", project_id="p-b")
+        self.assertFalse(replayed)
+        self.assertNotEqual(first, second)
+        self.assertEqual([row["id"] for row in tools_mod.list_bridge_writes("s", "p-a")], [first])
+        self.assertFalse(tools_mod.confirm_bridge_write(first, session_id="s", project_id="p-b")[0])
+        self.assertFalse(tools_mod.reject_bridge_write(first, session_id="s", project_id="p-b"))
+        self.assertTrue(any(row["id"] == first for row in tools_mod.list_bridge_writes("s", "p-a")))
 
     def test_same_arg_dedup_returns_same_pid_replayed(self):
         p1, r1 = tools_mod.stage_bridge_write("apply_edit", "path: y\nnew_text: hi", 2, "t")
@@ -1016,6 +1065,7 @@ class AgentConfirmWiringTests(unittest.TestCase):
         self.tmp = tempfile.mkdtemp()
         set_runtime("code_root", self.tmp)
         tools_mod.clear_bridge_writes()
+        self.store = RunStore(os.path.join(self.tmp, "runs.sqlite3"))
 
     def tearDown(self):
         tools_mod.clear_bridge_writes()
@@ -1023,13 +1073,36 @@ class AgentConfirmWiringTests(unittest.TestCase):
         shutil.rmtree(self.tmp, ignore_errors=True)
 
     def _agent(self):
-        return agent_mod.Agent(llm=None, tool_registry={})
+        return agent_mod.Agent(llm=None, tool_registry={}, project_id="p", session_id="s")
+
+    def _write_auth(self, agent):
+        funcs = {}
+        for name, entry in agent.tools.items():
+            fn = entry.get("func") if isinstance(entry, dict) else getattr(entry, "func", None)
+            if callable(fn):
+                funcs[name] = fn
+        return {
+            "auth_depth": agent.depth,
+            "auth_lease": dict(agent.capability_lease or {}),
+            "auth_allowlist": (None if agent.tool_allowlist is None
+                               else list(agent.tool_allowlist)),
+            "auth_tools": funcs,
+            "auth_specs": {
+                name: agent_mod.coerce_tool_spec(name, entry)
+                for name, entry in agent.tools.items()
+            },
+            "dispatch_generation": 0,
+        }
 
     def test_confirm_injects_executor_once_and_restores_global(self):
         a = self._agent()
         a.tools = {"apply_edit": {"func": lambda arg: "done"}}   # 裸 dict 注册表，供执行器取 func
+        self.store.create_run(run_id="run-x", request_id="turn-x", project_id="p", session_id="sX")
         arg = "path: ob\nnew_text: hi"
-        pid, _ = tools_mod.stage_bridge_write("apply_edit", arg, 2, "t", None, "sX")
+        pid, _ = tools_mod.stage_bridge_write(
+            "apply_edit", arg, 2, "t", None, "sX", run_id="run-x", turn_id="turn-x", project_id="p",
+            code_root=self.tmp, memory_scope="scope", memory_agent="main",
+            read_store=a._read_store, memory_user_text="test", **self._write_auth(a))
         need = next(e["need"] for e in tools_mod.list_bridge_writes() if e["id"] == pid)
         sentinel = object()
         ran = []
@@ -1042,6 +1115,7 @@ class AgentConfirmWiringTests(unittest.TestCase):
                 patch.object(tools_mod, "_PTC_BRIDGE_WRITE_EXECUTOR", sentinel), \
                 patch.object(tools_mod, "_PTC_BRIDGE_SESSION_ID", "PRE"), \
                 patch.object(tools_mod, "_ptc_bridge_write_tier", lambda name, arg_: (2, "t", None)), \
+                patch.object(agent_mod, "RunStore", lambda: self.store), \
                 patch.object(agent_mod, "execute_tool", fake_execute):
             for _ in range(need - 1):
                 ok, _ = a.ptc_bridge_write_confirm(pid, "sX")
@@ -1050,7 +1124,7 @@ class AgentConfirmWiringTests(unittest.TestCase):
             # 退出务必恢复：方法调用后执行件/session 回到进入时捕获的 prev（不残留注入件）。
             self.assertIs(tools_mod._PTC_BRIDGE_WRITE_EXECUTOR, sentinel)
             self.assertEqual(tools_mod._PTC_BRIDGE_SESSION_ID, "PRE")
-        self.assertTrue(ok)
+        self.assertTrue(ok, msg)
         self.assertEqual(ran, ["apply_edit"])                  # 经完整 execute_tool 恰一次
         self.assertFalse(any(e["id"] == pid for e in tools_mod.list_bridge_writes()))  # 已 pop
 
@@ -1058,11 +1132,16 @@ class AgentConfirmWiringTests(unittest.TestCase):
         # 写 bridge 关闭态（生产默认）→ ptc_bridge_write_confirm 不注入执行件，
         # tools 层 executor=None → confirm fail-closed：回退确认、保留待确认、绝不谎报。
         a = self._agent()
+        self.store.create_run(run_id="run-y", request_id="turn-y", project_id="p", session_id="sY")
         arg = "path: off\nnew_text: hi"
-        pid, _ = tools_mod.stage_bridge_write("apply_edit", arg, 2, "t", None, "sY")
+        pid, _ = tools_mod.stage_bridge_write(
+            "apply_edit", arg, 2, "t", None, "sY", run_id="run-y", turn_id="turn-y", project_id="p",
+            code_root=self.tmp, memory_scope="scope", memory_agent="main",
+            read_store=a._read_store, memory_user_text="test", **self._write_auth(a))
         need = next(e["need"] for e in tools_mod.list_bridge_writes() if e["id"] == pid)
         with patch.object(tools_mod, "_ptc_bridge_write_enabled", lambda: False), \
-                patch.object(tools_mod, "_PTC_BRIDGE_WRITE_EXECUTOR", None):
+                patch.object(tools_mod, "_PTC_BRIDGE_WRITE_EXECUTOR", None), \
+                patch.object(agent_mod, "RunStore", lambda: self.store):
             ok = None
             msg = ""
             for _ in range(need):

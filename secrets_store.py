@@ -124,6 +124,45 @@ def load(root, provider):
             continue
     return ''
 
+def load_strict(root, provider):
+    """Load a key but surface corrupted/unreadable stores instead of treating them as absent."""
+    candidates = []
+    if root:
+        try:
+            candidates.append(_secrets_path(root))
+        except Exception:
+            pass
+        legacy = Path(os.path.abspath(root)) / '.docmind_secrets.json'
+        if legacy not in candidates:
+            candidates.append(legacy)
+    else:
+        candidates.append(_secrets_path(None))
+    errors = []
+    for path in candidates:
+        if not path.exists():
+            continue
+        try:
+            data = json.loads(path.read_text(encoding='utf-8'))
+            item = data.get(str(provider), {})
+            token = item.get('ciphertext', '')
+            if not token:
+                continue
+            if item.get('scheme') == 'dpapi':
+                value = _dpapi_decrypt(token)
+                if not value:
+                    raise ValueError('DPAPI 密钥解密失败')
+            else:
+                box = _box(root)
+                value = box.decrypt(token.encode()).decode() if box else base64.b64decode(token).decode()
+            if value:
+                return value
+        except Exception as exc:
+            errors.append(exc)
+    if errors:
+        raise errors[0]
+    return ''
+
+
 def providers(root):
     try: return sorted(json.loads(_secrets_path(root).read_text(encoding='utf-8')).keys())
     except Exception: return []

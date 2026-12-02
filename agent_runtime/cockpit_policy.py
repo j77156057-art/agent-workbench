@@ -15,6 +15,8 @@ from typing import Any, Iterable, Mapping
 
 import project_state
 
+from config import APPROVAL_TTL_SECONDS
+
 
 _LOCK = threading.RLock()
 _REPEAT_WINDOW_SECONDS = 30
@@ -84,7 +86,8 @@ def pending_gate_requests(root: str, decisions: Iterable[Mapping[str, Any]]) -> 
     pending = []
     for key, row in latest.items():
         timestamp = float(row.get("created_at_epoch") or 0)
-        if now - timestamp > 1800 or decided.get(key, 0) >= timestamp - 1:
+        expired = APPROVAL_TTL_SECONDS > 0 and now - timestamp > APPROVAL_TTL_SECONDS
+        if expired or decided.get(key, 0) >= timestamp - 1:
             continue
         pending.append({k: row[k] for k in ("id", "action", "target", "risk", "created_at")})
     return sorted(pending, key=lambda row: (row["risk"] != "L3", row["created_at"]),

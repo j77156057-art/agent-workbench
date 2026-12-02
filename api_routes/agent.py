@@ -16,7 +16,9 @@ import os
 import queue
 import threading
 import time
+from collections.abc import Mapping
 from dataclasses import replace
+from typing import Any
 from pathlib import Path
 
 from fastapi import APIRouter, BackgroundTasks, Request
@@ -27,18 +29,21 @@ from agent_runtime.game_workflow import (WORKFLOWS, WorkflowError,
                                           WorkflowPolicy, review_output)
 from agent_runtime.workflow_profiles import get_profile, normalize_kind
 
-# 能力租约临期续期窗口：工作流按小时计，任务启动时若剩余不足该值就续期。
-_CAPABILITY_LEASE_RENEW_MARGIN_S = 300.0
 from agent_runtime.retrieval import retrieve_context, status as retrieval_status
 from agent_runtime.retrieval_eval import compare_reports, evaluate_modes
 from agent_runtime.workflow_eval import DEFAULT_DATASET_NAME, dataset_cases
+from agent_runtime.eval_protocol import (
+    EvalRequest, evaluate_workflow_report, tool_registry_hash,
+)
+from agent_runtime.policy_gateway import policy_pack_hash
 from agent_runtime.project_profile import load_profile
 from agent_runtime.adapter_catalog import (approve_generated as approve_generated_adapter,
                                             catalog as adapter_catalog,
                                             configure as configure_adapters)
 from agent_runtime.local_runtime import effective_subagent_limit, resource_profile
-from config import (COLLECTION_NAME, LLM_MODEL, LLM_PROVIDER, PROVIDERS, get_runtime,
-                    set_context_code_root, reset_context_code_root)
+from config import (CAPABILITY_LEASE_RENEW_MARGIN_S, COLLECTION_NAME, LLM_MODEL,
+                    LLM_PROVIDER, PROVIDERS, get_runtime, set_context_code_root,
+                    reset_context_code_root)
 from game_workbench import approval as record_user_approval
 from game_workbench import list_approval_records
 from agent_runtime.cockpit_policy import QUEUE_APPROVABLE, pending_gate_requests
@@ -306,37 +311,28 @@ def workflow_evidence(prompt: str, project_id: str = "", project_root: str = "")
         return ""
 
 
+def workflow_belongs_to_project(state: Mapping[str, Any], current_root: str,
+                                current_id: str) -> bool:
+    current_root = _canonicalize_root(current_root or "")
+    workflow_root = _canonicalize_root(state.get("project_root") or "")
+    current_id = str(current_id or "")
+    workflow_id = str(state.get("project_id") or "")
+    root_ok = (not current_root and not workflow_root) or (
+        bool(current_root) and bool(workflow_root) and current_root == workflow_root)
+    if current_id and workflow_id:
+        id_ok = current_id == workflow_id
+    elif current_id or workflow_id:
+        id_ok = bool(current_root) and bool(workflow_root) and current_root == workflow_root
+    else:
+        id_ok = True
+    return root_ok and id_ok
+
+
 def make_require_workflow_project(ctx):
     def require_workflow_project(workflow_id: str, state) -> dict | None:
-        """校验收到的 `state` 是否真的属于当前项目；不通过时返回 404 body。
-
-        之前所有按 `workflow_id` 访问的端点（读取、approve、execute、SSE 等）
-        都直接调 `WORKFLOWS.get(workflow_id)` 然后信任返回值——知道 ID 就能
-        跨项目读到状态、订阅事件、触发执行/审批/回滚/删除。
-
-        这里用 AND 语义比较 `project_id` 与 `project_root`，二者全部命中才放行；
-        任一缺失时拒绝。同时用 `normcase(normpath(...))` 做路径规范化，
-        避免 Windows 大小写/尾斜杠/symlink 绕过。
-
-        失败返回 `{"ok": False, "error": "...", "_status": 404}`，
-        路由 handler 识别到 `_status` 后转 `JSONResponse(404)`。
-        """
-        current_root = _canonicalize_root(ctx._project_root_or_error() or "")
-        workflow_root = _canonicalize_root(state.get("project_root") or "")
-        current_id = str(ctx._request_project_id() or "")
-        workflow_id_field = str(state.get("project_id") or "")
-        root_ok = (not current_root and not workflow_root) or (
-            bool(current_root) and bool(workflow_root) and current_root == workflow_root)
-        # pid 也按「两边都有才严格比」：对话内 start_workflow 走 code_root，
-        # 可以落出没有 project_id 的 state。若这里仍要求 pid 相等，它会被
-        # workflow/active 列出（按 root 匹配）却打不开/执行不了。
-        if current_id and workflow_id_field:
-            id_ok = current_id == workflow_id_field
-        elif current_id or workflow_id_field:
-            id_ok = bool(current_root) and bool(workflow_root) and current_root == workflow_root
-        else:
-            id_ok = True
-        if root_ok and id_ok:
+        """校验收到的 `state` 是否真的属于当前项目；不通过时返回 404 body。"""
+        if workflow_belongs_to_project(
+                state, ctx._project_root_or_error() or "", ctx._request_project_id() or ""):
             return None
         return {"ok": False,
                 "error": "workflow 不属于当前项目",
@@ -472,7 +468,7 @@ def make_workflow_callbacks(ctx):
                     exp = 0.0
                 refresh_lease = getattr(WORKFLOWS, "refresh_capability_lease", None)
                 if (wid and lease and callable(refresh_lease)
-                        and exp - time.time() < _CAPABILITY_LEASE_RENEW_MARGIN_S):
+                        and exp - time.time() < CAPABILITY_LEASE_RENEW_MARGIN_S):
                     lease = refresh_lease(wid) or lease
                 agent.capability_lease = lease
             except Exception:
@@ -730,17 +726,6 @@ def _register_policy(router, ctx):
     async def route(req: AgentRouteReq):
         return ctx.route_for(req.prompt, req.files, req.requested)
 
-    @router.post("/permission")
-    async def permission(payload: dict):
-        root = ctx._project_root_or_error()
-        if not root:
-            return {"ok": False, "allowed": False, "reason": "未配置代码库"}
-        approved = bool(payload.get("approved", False))
-        if payload.get("approval_id"):
-            approved = ctx.approval_allows(root, payload.get("approval_id"), payload.get("path", ""))
-        return ctx.record_permission(payload.get("path", ""), root,
-                                     bool(payload.get("allow_external", False)), approved)
-
     @router.get("/routing")
     async def routing_status():
         return {"ok": True, **ctx.routing_status()}
@@ -930,7 +915,27 @@ def _register_eval(router, ctx):
         if denied:
             return _ownership_blocked(denied)
         try:
-            return {"ok": True, "evaluation": WORKFLOWS.evaluate(workflow_id)}
+            legacy = WORKFLOWS.evaluate(workflow_id)
+            protocol = evaluate_workflow_report(
+                legacy, EvalRequest(case_id=workflow_id,
+                                    subject_ref=f"workflow:{workflow_id}",
+                                    project_id=ctx._request_project_id() or "",
+                                    project_root=ctx._project_root_or_error() or "",
+                                    evaluator_kind="rule",
+                                    policy_pack_hash=policy_pack_hash(),
+                                    tool_registry_hash=tool_registry_hash()))
+            normalized = protocol.to_dict()
+            legacy.update({
+                "protocol_version": normalized["protocol_version"],
+                "eval_id": normalized["eval_id"],
+                "status": normalized["status"],
+                "result": normalized,
+            })
+            for check in legacy.get("checks") or []:
+                check["id"] = check.get("name")
+                check["kind"] = "rule"
+                check["status"] = "passed" if check.get("ok") else "failed"
+            return {"ok": True, "evaluation": legacy}
         except WorkflowError as exc:
             return {"ok": False, "error": str(exc)}
 
@@ -1487,12 +1492,6 @@ def _register_lifecycle(router, ctx):
 
 def _register_approvals(router, ctx):
     """审批：审批列表、审批请求、裁决、创建、决定、读取。"""
-    @router.get("/approvals")
-    async def approvals():
-        root = ctx._project_root_or_error()
-        return {"ok": bool(root),
-                "approvals": ctx.list_approvals(root) if root else []}
-
     @router.get("/approval-requests")
     async def approval_requests():
         root = ctx._project_root_or_error()
@@ -1515,35 +1514,6 @@ def _register_approvals(router, ctx):
         decision = record_user_approval(root, item["action"], "workbench-user",
                                         approved=req.approved, target=item["target"])
         return {"ok": True, "decision": decision}
-
-    @router.post("/approvals")
-    async def create_approval(payload: dict):
-        root = ctx._project_root_or_error()
-        if not root:
-            return {"ok": False, "error": "未配置代码库"}
-        approval = ctx.create_external_approval(
-            root, payload.get("paths", []), payload.get("summary", ""),
-            payload.get("diff", ""), payload.get("before", ""), payload.get("after", ""))
-        return {"ok": True, "approval": approval}
-
-    @router.post("/approvals/decide")
-    async def decide(payload: dict):
-        root = ctx._project_root_or_error()
-        status = payload.get("status", "")
-        if status not in ("approved", "rejected"):
-            return {"ok": False, "error": "status 必须是 approved 或 rejected"}
-        row = ctx.decide_approval(root, payload.get("id", ""), status) if root else None
-        return {"ok": bool(row), "approval": row}
-
-    @router.get("/approvals/{approval_id}")
-    async def get_approval(approval_id: str):
-        root = ctx._project_root_or_error()
-        if not root:
-            return {"ok": False, "error": "未配置代码库"}
-        row = next((item for item in ctx.list_approvals(root)
-                    if item.get("id") == approval_id), None)
-        return {"ok": bool(row), "approval": row}
-
 
 def _register_connectors(router, ctx):
     """连接器：目录与路由选择。"""

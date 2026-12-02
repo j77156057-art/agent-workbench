@@ -29,7 +29,9 @@ import asyncio
 import anyio
 from urllib.parse import urlsplit, urlencode
 from contextlib import asynccontextmanager, contextmanager
+from dataclasses import replace
 from datetime import datetime
+from functools import wraps
 
 # SSE 心跳仅提示前端连接仍活跃，不改变模型请求超时或单轮截止策略。
 CHAT_STREAM_HEARTBEAT_S = max(0.5, float(os.getenv("DOCMIND_CHAT_HEARTBEAT_S", "2")))
@@ -57,6 +59,9 @@ from config import (
     CODE_COLLECTION_NAME,  # noqa: F401 - re-export：test_search_code_project_scope 从 api 取
     CODE_ROOT,
     STATE_ROOT,
+    STATE_FILE,
+    APPROVAL_TTL_SECONDS,
+    CAPABILITY_LEASE_RENEW_MARGIN_S,
     set_runtime,
     get_runtime,
     save_state,
@@ -97,7 +102,8 @@ from config import (
     set_memory_check_interval,
     get_voice_config,
     effective_voice_config,
-    set_voice_config,
+    valid_voice_url,
+    set_voice_configs,
     get_voice_realtime_config,
     set_voice_realtime_config,
     API_TOKEN,
@@ -134,10 +140,17 @@ from embeddings import (
     guidance_for as embedding_guidance_for,
 )
 from embeddings import SUPPORTED_PROVIDERS as SUPPORTED_EMBEDDING_PROVIDERS
-from agent_runtime.vision import analyze_images
+from agent_runtime import audio_transcript, video_alignment, video_events
+from agent_runtime.vision import analyze_images, analyze_video_keyframes
 from agent_runtime.live_vision_alerts import parse_live_vision_result
 from agent_runtime import capacity as agent_capacity
 from agent_runtime.chat_state import _ChatState, _ChatStreamState
+from agent_runtime.policy_gateway import POLICY_PACK_VERSION, policy_pack_hash
+from agent_runtime.run_store import DEFAULT_DB_PATH, RunStore
+from agent_runtime.eval_protocol import (
+    EVAL_ROOT, EvalRequest, EvalStore, evaluate_legacy_record, evaluate_workflow_state,
+    resolve_baseline, tool_registry_hash,
+)
 from agent_runtime import local_runtime
 # 视觉点击：端点只做编排与权限，实现本体在 agent_runtime/visual_click.py
 # （HTTP 端点与 agent 工具共用同一份提案存储与复核逻辑）。
@@ -161,6 +174,10 @@ from tools import (
     confirm_exec as apply_pending_exec,
     reject_exec as drop_pending_exec,
     list_bridge_writes,
+    bridge_write_context,
+    pending_bridge_write_count,
+    bridge_write_run_passed,
+    clear_bridge_write_outcomes,
     reject_bridge_write,
     _ptc_bridge_write_enabled,
     clear_read_files,
@@ -215,13 +232,7 @@ from engine_adapters import skill_for_engine
 import gpu_coordinator as gpu
 from gpu_coordinator import status as gpu_status  # noqa: F401 - re-export：tests/test_api_routes.py 从 api 取
 from agent_policy import route_for, redact_for_cloud
-# 供 api_routes 经 ctx 模块对象取用的重导出：静态扫描看不见使用点，
-# 按仓库惯例逐行 noqa 豁免（同 ctx.engine_start 一类）。缺了它们审批路由整组 500。
-from agent_policy import approval_allows  # noqa: F401
-from agent_policy import create_external_approval  # noqa: F401
-from agent_policy import list_approvals  # noqa: F401
-from agent_policy import decide_approval  # noqa: F401
-from agent_policy import record_permission  # noqa: F401
+# 供 api_routes 经 ctx 模块对象取用的重导出：静态扫描看不见使用点。
 from agent_policy import routing_status  # noqa: F401
 import secrets_store
 # 桌面宿主表：project_id -> hwnd。键 None = 无项目 / 全局默认宿主（等价旧单一变量，生命线）。
@@ -311,6 +322,7 @@ import hooks as agent_hooks
 import skills as agent_skills
 import pricing as pricing_mod
 from config import PROJECT_WEB_DIR
+from file_locks import cross_process_lock
 from scene_runtime import scene_graph, scene_op, runtime_sessions, runtime_clear, main_scene
 # 不是本文件直接用：`api_routes/engine.py:85` 取的是 `ctx.engine_start`，而那个 ctx 就是
 # `sys.modules[__name__]`（本模块）。静态检查看不见这条取用路径 —— 本仓 2026-11-02 刚为
@@ -1608,12 +1620,31 @@ def _save_secret(root, provider, value):
         ok = bool(secrets_store.save(None, provider, value).get('ok'))
     except Exception:  # noqa: BLE001 - 项目镜像失败不应让全局保存失败
         pass
+    if not ok:
+        return False
     if root:
         try:
-            ok = bool(secrets_store.save(root, provider, value).get('ok')) or ok
-        except Exception:  # noqa: BLE001
+            secrets_store.save(root, provider, value)
+        except Exception:  # noqa: BLE001 - 全局库已保存，项目镜像失败不影响有效性
             pass
-    return ok
+    return True
+
+
+def _restore_secret(root, provider, value):
+    try:
+        if value:
+            secrets_store.save(root, provider, value)
+        else:
+            secrets_store.remove(root, provider)
+    except Exception:  # noqa: BLE001 - 回滚失败不能掩盖原始保存错误
+        pass
+
+
+def _rollback_voice_secrets(backups):
+    for root, provider, global_value, project_value in backups:
+        _restore_secret(None, provider, global_value)
+        if root:
+            _restore_secret(root, provider, project_value)
 
 
 def _preset_secret_slot(preset_id: str) -> str:
@@ -3174,7 +3205,10 @@ def _chat_guard_input(st):
     try:
         from agent_runtime import plan_runner as _plan_runner
         _plan_project = _request_project_id() or (projects.current_project_id() or "default")
-        if _plan_runner.is_active(_plan_project, st.session_id):
+        _plan_key = _agent_key(st.session_id, _ctx_project_id() or None)
+        if _plan_runner.is_active(
+                _plan_project, st.session_id,
+                session_lease_path=str(_session_lease_path(_plan_key))):
             return JSONResponse({"ok": False, "error": "Plan 长跑正在运行；请先在 Plan 面板停止它，再发消息。"},
                                 status_code=409)
     except Exception:  # noqa: BLE001 —— 状态读取失败不阻断普通问答
@@ -3572,6 +3606,11 @@ def _chat_worker_produce(st, ss):
             return
         try:
             with _session_run_scope(key, ss.worker_stop, ss.worker):
+                from agent_runtime import plan_runner as _plan_runner
+                if _plan_runner.is_active(
+                        _ctx_project_id() or (projects.current_project_id() or "default"),
+                        st.session_id):
+                    raise SessionBusyError("plan_active:%s" % key)
                 # 逐请求覆盖（含云端 llm）全部随 run(...) 传入：run 在 finally 里还原，
                 # 不污染共享单例；本地路由时 llm=None（用回会话自身的本地 client）。
                 ss.gen = st.selected_agent.run(
@@ -3831,6 +3870,68 @@ async def _chat_event_stream(st):
 
 
 
+def _run_project_owned(run: dict) -> bool:
+    project_id = _ctx_project_id() or ""
+    if not project_id or str(run.get("project_id") or "") == project_id:
+        return True
+    metadata = run.get("metadata") if isinstance(run.get("metadata"), dict) else {}
+    if metadata.get("kind") != "job":
+        return False
+    root = _project_root_or_error() or ""
+    cwd = str(metadata.get("cwd") or "")
+    if not root or not cwd:
+        return False
+    root = os.path.normcase(os.path.realpath(root))
+    cwd = os.path.normcase(os.path.realpath(cwd))
+    try:
+        return os.path.commonpath([root, cwd]) == root
+    except ValueError:
+        return False
+
+
+@app.get("/api/runs/{run_id}")
+async def get_run(run_id: str, session_id: str = "default", request: Request = None):
+    """读取外部状态机中的 Run；会话/项目不匹配时统一返回 404。"""
+    run_id = (run_id or "").strip()
+    session_id = (session_id or "default").strip() or "default"
+    if not run_id:
+        return JSONResponse({"ok": False, "error": "run_id 缺失。"}, status_code=400)
+    if not _http_origin_allowed(request):
+        return JSONResponse({"ok": False, "error": "请求来源不被允许。"}, status_code=403)
+    try:
+        run = await run_in_threadpool(RunStore().get_run, run_id)
+    except Exception:
+        return JSONResponse({"ok": False, "error": "Run 状态存储不可用。"}, status_code=503)
+    if not run or run.get("session_id") != session_id or not _run_project_owned(run):
+        return JSONResponse({"ok": False, "error": "Run 不存在。"}, status_code=404)
+    return {"ok": True, "run": run}
+
+
+@app.get("/api/runs/{run_id}/events")
+async def get_run_events(run_id: str, session_id: str = "default", after: int = 0,
+                         limit: int = 200, request: Request = None):
+    """按 seq 游标增量读取 Run 事件；旧 SSE 帧契约不受影响。"""
+    run_id = (run_id or "").strip()
+    session_id = (session_id or "default").strip() or "default"
+    if not run_id:
+        return JSONResponse({"ok": False, "error": "run_id 缺失。"}, status_code=400)
+    if not _http_origin_allowed(request):
+        return JSONResponse({"ok": False, "error": "请求来源不被允许。"}, status_code=403)
+    try:
+        store = RunStore()
+        run = await run_in_threadpool(store.get_run, run_id)
+        if not run or run.get("session_id") != session_id or not _run_project_owned(run):
+            return JSONResponse({"ok": False, "error": "Run 不存在。"}, status_code=404)
+        events = await run_in_threadpool(store.list_events, run_id, after=after, limit=limit)
+    except Exception:
+        return JSONResponse({"ok": False, "error": "Run 事件存储不可用。"}, status_code=503)
+    return {
+        "ok": True, "run_id": run_id, "after": max(0, int(after or 0)),
+        "events": events, "last_event_seq": run.get("last_event_seq", 0),
+        "status": run.get("status"),
+    }
+
+
 # P2：流中刷新恢复 — 拉起一条 turn 的已发事件，按客户端 reducer 重建消息。
 # 终态 60s 兜底期内（_IN_FLIGHT_TURN_GRACE_S）仍能拉到；过期后端点会返 404，
 # 客户端应转「无 partial」路径（保留消息可恢复的 notice 仍由会话历史兜底）。
@@ -3949,18 +4050,88 @@ async def list_active_turns(session_id: str = "default", request: Request = None
 
 
 @app.post("/api/vision/video")
-async def analyze_video_ep(file: UploadFile = File(...)):
-    """游戏运行视频的 Harness 抽帧入口。
+async def analyze_video_ep(file: UploadFile = File(...),
+                           subtitles: UploadFile | None = File(None),
+                           transcript: str = Form(""),
+                           auto_transcribe: bool = Form(False),
+                           expectations: UploadFile | None = File(None)):
+    """游戏运行视频的 Harness 场景关键帧入口。
 
-    当前统一输出时间轴式图片观察，便于任何文本模型消费；具备原生视频能力的
-    provider 可在能力画像中标记为 native，后续适配器可在此端点替换为原生调用。
+    输出覆盖全片的时间轴式图片观察，场景切换优先；动画生成仍使用精确 fps 抽帧。
+    具备原生视频能力的 provider 可在能力画像中标记为 native，后续适配器可替换该入口。
     """
-    raw = await file.read()
-    if len(raw) > CHAT_VIDEO_MAX_BYTES:
-        return JSONResponse({"ok": False, "error": f"视频超过 {CHAT_VIDEO_MAX_BYTES // 1024 // 1024}MB 上限。"}, status_code=400)
     ext = os.path.splitext(file.filename or "")[1].lower() or ".mp4"
     if ext not in {".mp4", ".mov", ".webm", ".mkv", ".avi", ".gif"}:
         return JSONResponse({"ok": False, "error": "仅支持 MP4/MOV/WEBM/MKV/AVI/GIF 视频。"}, status_code=400)
+    chunks = []
+    total = 0
+    while True:
+        chunk = await file.read(1024 * 1024)
+        if not chunk:
+            break
+        total += len(chunk)
+        if total > CHAT_VIDEO_MAX_BYTES:
+            return JSONResponse({"ok": False, "error": f"视频超过 {CHAT_VIDEO_MAX_BYTES // 1024 // 1024}MB 上限。"}, status_code=400)
+        chunks.append(chunk)
+    raw = b"".join(chunks)
+    cues = []
+    if str(transcript or "").strip():
+        try:
+            cues = video_alignment.parse_cues(str(transcript), "json")
+        except (TypeError, ValueError, json.JSONDecodeError) as exc:
+            return JSONResponse({"ok": False, "error": f"转写内容无法解析：{exc}"}, status_code=400)
+    elif subtitles is not None:
+        subtitle_ext = os.path.splitext(subtitles.filename or "")[1].lower()
+        if subtitle_ext not in {".srt", ".vtt", ".json"}:
+            return JSONResponse({"ok": False, "error": "字幕仅支持 SRT/VTT/JSON。"}, status_code=400)
+        subtitle_chunks = []
+        subtitle_total = 0
+        while True:
+            chunk = await subtitles.read(256 * 1024)
+            if not chunk:
+                break
+            subtitle_total += len(chunk)
+            if subtitle_total > 1024 * 1024:
+                return JSONResponse({"ok": False, "error": "字幕文件超过 1MB 上限。"}, status_code=400)
+            subtitle_chunks.append(chunk)
+        try:
+            subtitle_text = b"".join(subtitle_chunks).decode("utf-8-sig")
+            cues = video_alignment.parse_cues(subtitle_text, subtitle_ext)
+        except (UnicodeDecodeError, TypeError, ValueError, json.JSONDecodeError) as exc:
+            return JSONResponse({"ok": False, "error": f"字幕文件无法解析：{exc}"}, status_code=400)
+    if (str(transcript or "").strip() or subtitles is not None) and not cues:
+        return JSONResponse({"ok": False, "error": "字幕/转写没有有效时间轴条目。"}, status_code=400)
+    expectation_annotation = None
+    if expectations is not None:
+        expectation_ext = os.path.splitext(expectations.filename or "")[1].lower()
+        if expectation_ext != ".json":
+            return JSONResponse({"ok": False, "error": "事件标注仅支持 JSON。"}, status_code=400)
+        expectation_chunks = []
+        expectation_total = 0
+        while True:
+            chunk = await expectations.read(256 * 1024)
+            if not chunk:
+                break
+            expectation_total += len(chunk)
+            if expectation_total > 1024 * 1024:
+                return JSONResponse({"ok": False, "error": "事件标注超过 1MB 上限。"}, status_code=400)
+            expectation_chunks.append(chunk)
+        try:
+            expectation_annotation = video_events.load_annotation(
+                b"".join(expectation_chunks).decode("utf-8-sig"))
+        except (UnicodeDecodeError, video_events.AnnotationError) as exc:
+            return JSONResponse({"ok": False, "error": f"事件标注无法解析：{exc}"}, status_code=400)
+    stt_effective = {}
+    stt_key = ""
+    stt_unavailable_reason = ""
+    if auto_transcribe and not cues:
+        stt_effective = effective_voice_config("stt")
+        stt_provider = str(stt_effective.get("provider", "env")).strip().lower()
+        if stt_effective.get("url"):
+            stt_key, _source = _voice_key(
+                "stt", stt_provider, allow_generic_env_key=stt_provider == "env")
+            if stt_provider in {"openai", "siliconflow"} and not stt_key:
+                stt_unavailable_reason = "stt_credentials_missing"
 
     def _work():
         import asset_gen
@@ -3968,15 +4139,52 @@ async def analyze_video_ep(file: UploadFile = File(...)):
             tmp.write(raw)
             path = tmp.name
         try:
-            frames, info = asset_gen.extract_frames(path, target_fps=2, max_frames=CHAT_VIDEO_MAX_FRAMES)
+            frames, info = asset_gen.extract_keyframes(
+                path, max_frames=CHAT_VIDEO_MAX_FRAMES, probe_fps=2.0)
+            audio_audit = {"status": "disabled", "source": "stt_api",
+                           "reason": "user_transcript_provided" if cues else "not_requested"}
+            transcript_context = []
+            if auto_transcribe and not cues:
+                if stt_unavailable_reason:
+                    audio_audit = {"status": "unavailable", "source": "stt_api",
+                                   "reason": stt_unavailable_reason}
+                elif not stt_effective.get("url"):
+                    audio_audit = {"status": "unavailable", "source": "stt_api",
+                                   "reason": "stt_not_configured"}
+                else:
+                    generated, audio_audit = audio_transcript.transcribe_video(
+                        path, info.get("duration") or 0.0,
+                        lambda audio, filename, language: voice_transcribe(
+                            audio, filename, language,
+                            url=stt_effective.get("url", ""), key=stt_key,
+                            model=stt_effective.get("model", ""), timestamped=True))
+                    cues.extend(generated)
+                    if generated:
+                        transcript_context.append(audio_transcript.render_transcript(generated))
             encoded = []
             for frame in frames:
                 buf = io.BytesIO()
                 frame.save(buf, format="JPEG", quality=82, optimize=True)
                 encoded.append(base64.b64encode(buf.getvalue()).decode("ascii"))
-            # 视频逐帧交给视觉模型，禁止误把帧当作主模型原生图片能力。
-            _, context, audit = analyze_images(encoded, current_capability={"vision": "unknown"})
-            return {"ok": True, "info": info, "context": list(context), "audit": audit}
+            # 视频关键帧先尝试逐帧时间线；没有可用视觉模型时退回原有合并观察。
+            _, context, audit = analyze_video_keyframes(
+                encoded, info.get("timestamps") or [], duration=info.get("duration") or 0.0,
+                subtitles=cues)
+            timeline = audit.get("timeline") if audit.get("mode") == "harness_video_timeline" else None
+            event_evaluation = (video_events.evaluate_timeline(timeline, expectation_annotation)
+                                if expectation_annotation is not None else None)
+            subtitle_alignment = video_alignment.align_cues(
+                cues, info.get("timestamps") or [])
+            if audit.get("mode") in {"none", "unavailable", "error"}:
+                _, context, audit = analyze_images(
+                    encoded, current_capability={"vision": "unknown"})
+            return {"ok": True, "info": info, "context": transcript_context + list(context),
+                    "audit": audit, "timeline": timeline,
+                    "event_evaluation": event_evaluation,
+                    "subtitle_alignment": subtitle_alignment,
+                    "audio_transcript": {"available": audio_audit.get("status") == "transcribed",
+                                         "cues": cues if audio_audit.get("status") == "transcribed" else [],
+                                         "audit": audio_audit}}
         finally:
             try:
                 os.unlink(path)
@@ -3986,7 +4194,7 @@ async def analyze_video_ep(file: UploadFile = File(...)):
     try:
         return await run_in_threadpool(_work)
     except Exception as exc:
-        return JSONResponse({"ok": False, "error": f"视频抽帧失败：{type(exc).__name__}: {str(exc)[:300]}"}, status_code=400)
+        return JSONResponse({"ok": False, "error": f"视频分析失败：{type(exc).__name__}: {str(exc)[:300]}"}, status_code=400)
 
 
 @app.post("/api/vision/frame")
@@ -4970,11 +5178,24 @@ def _voice_secret_slot(kind: str, provider: str) -> str:
     return f"voice:{kind}:{(provider or 'custom').strip().lower() or 'custom'}"
 
 
-def _voice_key(kind: str, provider: str) -> tuple[str, str]:
+_VOICE_CONFIG_WRITE_LOCK = threading.RLock()
+
+
+def _serialized_voice_config(fn):
+    @wraps(fn)
+    def wrapped(*args, **kwargs):
+        with _VOICE_CONFIG_WRITE_LOCK, cross_process_lock(STATE_FILE, timeout=10):
+            return fn(*args, **kwargs)
+    return wrapped
+
+
+def _voice_key(kind: str, provider: str, *, allow_generic_env_key: bool = True) -> tuple[str, str]:
     """解析语音密钥来源，返回 (key, source)；绝不回显给前端。
 
     优先级：项目密钥库（同服务商）> 本次运行保存的 Key（同服务商）>
     DOCMIND_*_API_KEY > 服务商环境变量 > 同服务商的 LLM 项目密钥。
+    显式服务商地址可禁用通用环境密钥，避免把 DOCMIND_*_API_KEY 发往自定义端点；
+    供应商专属环境密钥与同服务商 LLM 密钥仍可回退。
     provider=env 时只看环境变量，保证「跟随环境变量」名副其实。
     """
     kind = "tts" if kind == "tts" else "stt"
@@ -4996,8 +5217,7 @@ def _voice_key(kind: str, provider: str) -> tuple[str, str]:
     runtime_provider = (get_runtime(f"voice_{kind}_api_key_provider") or "").strip().lower()
     if runtime_key and runtime_provider == provider:
         return runtime_key, "runtime"
-
-    if env_key:
+    if env_key and allow_generic_env_key:
         return env_key, "env"
     provider_env = _VOICE_PROVIDER_ENV.get(provider)
     if provider_env:
@@ -5017,10 +5237,12 @@ def _voice_public(kind: str) -> dict:
     """前端表单需要的语音配置：保存值 + 当前生效值 + Key 状态（不含 Key）。"""
     saved = get_voice_config(kind)
     effective = effective_voice_config(kind)
-    key, key_source = _voice_key(kind, saved.get("provider", "env"))
+    provider = str(saved.get("provider", "env")).strip().lower()
+    key, key_source = _voice_key(
+        kind, provider, allow_generic_env_key=provider == "env")
     # 云端预设没有 Key 时等同于「不可用」：此时应回退浏览器，而不是带着空
     # Authorization 去请求厂商换一个 401。env / custom 允许无 Key 的本地服务。
-    needs_key = saved.get("provider") in ("openai", "siliconflow")
+    needs_key = provider in ("openai", "siliconflow")
     return {
         # 表单回填的是用户保存值；provider=env 时为空，表示跟随环境变量
         **saved,
@@ -5100,40 +5322,76 @@ async def voice_config_ep():
 
 @app.post("/api/voice/config")
 async def save_voice_config_ep(req: VoiceConfigReq):
+    try:
+        return await run_in_threadpool(_save_voice_config_sync, req)
+    except TimeoutError:
+        return JSONResponse(
+            {"ok": False, "error": "语音配置正在由另一请求更新，请稍后重试。"},
+            status_code=503)
+
+
+@_serialized_voice_config
+def _save_voice_config_sync(req: VoiceConfigReq):
     """保存 STT / TTS / 实时 Omni 的模型选择。
 
     先校验全部端点再落盘，避免「STT 保存成功、TTS 校验失败」留下半套配置。
     """
     items = [(kind, item) for kind, item in (("stt", req.stt), ("tts", req.tts))
              if item is not None]
+    normalized = []
     for kind, item in items:
+        provider = str(item.provider or "env").strip().lower() or "env"
         url = (item.url or "").strip()
-        if url and not url.lower().startswith(("http://", "https://")):
+        if url and not valid_voice_url(url):
             return JSONResponse(
                 {"ok": False, "error": f"{kind.upper()} 接口地址必须以 http:// 或 https:// 开头。"},
                 status_code=400)
-        if (item.provider or "").strip() == "env" and url:
+        if provider == "env" and url:
             return JSONResponse(
                 {"ok": False, "error": f"{kind.upper()} 选择「跟随环境变量」时不要填写接口地址；"
                                        "需要自定义请选择具体服务商或「自定义」。"},
                 status_code=400)
+        normalized.append((kind, item, provider))
 
-    wants_key = any((item.api_key or "").strip() for _kind, item in items)
-    root = _project_root_or_error() if wants_key else ""
+    key_plans = []
+    try:
+        for kind, item, provider in normalized:
+            key = (item.api_key or "").strip()
+            if not key:
+                continue
+            root = _project_root_or_error()
+            slot = _voice_secret_slot(kind, provider)
+            backup = (root, slot, secrets_store.load_strict(None, slot),
+                      secrets_store.load_strict(root, slot) if root else "")
+            key_plans.append((kind, provider, key, root, slot, backup))
+    except Exception:  # noqa: BLE001 - 读取失败不能当成“没有旧密钥”
+        return JSONResponse(
+            {"ok": False, "error": "语音密钥读取失败，配置未更新。"}, status_code=500)
+
+    key_updates = []
+    key_backups = []
+    for kind, provider, key, root, slot, backup in key_plans:
+        key_backups.append(backup)
+        if not _save_secret(root, slot, key):
+            _rollback_voice_secrets(key_backups)
+            return JSONResponse(
+                {"ok": False, "error": f"{kind.upper()} 密钥保存失败，配置未更新。"},
+                status_code=500)
+        key_updates.append((kind, provider, key))
 
     try:
-        for kind, item in items:
-            set_voice_config(kind, provider=item.provider, url=item.url,
-                             model=item.model, voice=item.voice)
-            key = (item.api_key or "").strip()
-            if key:
-                # 没有项目时写全局库：语音 Key 同样不该依赖项目存在。
-                _save_secret(root, _voice_secret_slot(kind, item.provider), key)
-                set_runtime(f"voice_{kind}_api_key", key)
-                set_runtime(f"voice_{kind}_api_key_provider",
-                            (item.provider or "").strip().lower())
-            elif (item.provider or "").strip() == "env":
-                # 切回环境变量：清掉运行时的旧 Key，避免它继续覆盖 env
+        set_voice_configs([
+            {"kind": kind, "provider": provider, "url": item.url,
+             "model": item.model, "voice": item.voice}
+            for kind, item, provider in normalized
+        ])
+        for kind, _item, provider in normalized:
+            saved_key = next((key for key_kind, key_provider, key in key_updates
+                              if key_kind == kind and key_provider == provider), "")
+            if saved_key:
+                set_runtime(f"voice_{kind}_api_key", saved_key)
+                set_runtime(f"voice_{kind}_api_key_provider", provider)
+            elif provider == "env":
                 _RUNTIME.pop(f"voice_{kind}_api_key", None)
                 _RUNTIME.pop(f"voice_{kind}_api_key_provider", None)
         if req.realtime is not None:
@@ -5143,7 +5401,13 @@ async def save_voice_config_ep(req: VoiceConfigReq):
                 transcription_model=req.realtime.transcription_model,
             )
     except ValueError as exc:
+        _rollback_voice_secrets(key_backups)
         return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+    except OSError:
+        _rollback_voice_secrets(key_backups)
+        return JSONResponse(
+            {"ok": False, "error": "语音配置保存失败，请检查状态目录写入权限。"},
+            status_code=500)
 
     return {"ok": True, **_voice_payload()}
 
@@ -5165,11 +5429,29 @@ async def voice_status_ep():
 @app.post("/api/voice/transcribe")
 async def voice_transcribe_ep(file: UploadFile = File(...), language: str = Form("")):
     try:
-        raw = await file.read()
-        if not raw or len(raw) > 25 * 1024 * 1024:
-            return JSONResponse({"ok": False, "error": "音频为空或超过 25MB。"}, status_code=400)
+        chunks = []
+        total = 0
+        while True:
+            chunk = await file.read(1024 * 1024)
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > 25 * 1024 * 1024:
+                return JSONResponse({"ok": False, "error": "音频超过 25MB 上限。"}, status_code=400)
+            chunks.append(chunk)
+        raw = b"".join(chunks)
+        if not raw:
+            return JSONResponse({"ok": False, "error": "音频为空。"}, status_code=400)
         effective = effective_voice_config("stt")
-        key, _source = _voice_key("stt", effective.get("provider", "env"))
+        if not effective.get("url"):
+            return {"ok": False, "fallback": "browser",
+                    "error": "未配置服务端语音识别模型，可使用浏览器语音输入。"}
+        provider = str(effective.get("provider", "env")).strip().lower()
+        key, _source = _voice_key(
+            "stt", provider, allow_generic_env_key=provider == "env")
+        if provider in {"openai", "siliconflow"} and not key:
+            return {"ok": False, "fallback": "browser",
+                    "error": "云端语音识别模型未配置密钥，可使用浏览器语音输入。"}
         return await run_in_threadpool(
             lambda: voice_transcribe(raw, file.filename or "audio.webm", language,
                                      url=effective.get("url", ""), key=key,
@@ -5185,10 +5467,22 @@ async def voice_speech_ep(payload: dict):
         return JSONResponse({"ok": False, "error": "语音文本为空或过长。"}, status_code=400)
     try:
         effective = effective_voice_config("tts")
-        key, _source = _voice_key("tts", effective.get("provider", "env"))
-        requested_voice = str((payload or {}).get("voice") or "")
+        if not effective.get("url"):
+            return JSONResponse(
+                {"ok": False, "error": "未配置服务端语音合成模型。"}, status_code=400)
+        provider = str(effective.get("provider", "env")).strip().lower()
+        key, _source = _voice_key(
+            "tts", provider, allow_generic_env_key=provider == "env")
+        if provider in {"openai", "siliconflow"} and not key:
+            return JSONResponse(
+                {"ok": False, "error": "云端语音合成模型未配置密钥。"}, status_code=400)
+        requested_voice = str((payload or {}).get("voice") or "").strip()
+        selected_voice = requested_voice or str(effective.get("voice") or "").strip()
+        if not selected_voice:
+            return JSONResponse(
+                {"ok": False, "error": "语音合成音色不能为空。"}, status_code=400)
         audio, mime = await run_in_threadpool(
-            lambda: voice_speech_request(text, requested_voice or effective.get("voice", ""),
+            lambda: voice_speech_request(text, selected_voice,
                                          url=effective.get("url", ""), key=key,
                                          model=effective.get("model", "")))
         return Response(content=audio, media_type=mime, headers={"Cache-Control": "no-store"})
@@ -5326,14 +5620,24 @@ def _memory_require() -> None:
 
 
 @app.get("/api/memory/context")
-async def memory_context_ep(session_id: str = "", mode: str = "next", agent_id: str = "main"):
+async def memory_context_ep(session_id: str = "", mode: str = "next", agent_id: str = "main",
+                            task: str = "", request: Request = None):
     from agent_runtime.memory import context_panel
     if not get_memory_v2():
         return {"ok": False, "enabled": False, "error": "记忆 v2 未启用", "layers": []}
     project = _request_project_id() or "default"
     if mode == "last":
         return context_panel.last_view(session_id, agent_id)
-    return context_panel.next_view(project, session_id, agent_id=agent_id)
+    header_task = request.headers.get("X-DocMind-Task", "") if request is not None else ""
+    if header_task:
+        import base64
+        import binascii
+        try:
+            header_task = base64.b64decode(header_task, validate=True).decode("utf-8")
+        except (binascii.Error, UnicodeDecodeError):
+            header_task = ""
+    return context_panel.next_view(project, session_id, agent_id=agent_id,
+                                   task_text=str(header_task or task or "")[:2000])
 
 
 @app.get("/api/memory/pinned")
@@ -5594,6 +5898,189 @@ async def memory_reindex_ep():
     return {"ok": True, **context_panel.reindex()}
 
 
+# ---------------- 统一评估协议 ----------------
+class EvalRequestReq(BaseModel):
+    subject_type: str = "golden"
+    subject_ref: str = ""
+    dataset_id: str = ""
+    dataset_version: str = ""
+    dataset_hash: str = ""
+    case_id: str = ""
+    subject_snapshot_hash: str = ""
+    evaluator_id: str = "rules"
+    evaluator_version: str = "1"
+    evaluator_kind: str = "rule"
+    evaluator_config_hash: str = ""
+    baseline_ref: str = ""
+    thresholds: dict[str, Any] = Field(default_factory=dict)
+    repo_commit: str = ""
+    dirty_hash: str = ""
+    tool_registry_hash: str = ""
+    policy_pack_hash: str = ""
+    model: str = ""
+    sampling: dict[str, Any] = Field(default_factory=dict)
+    prompt_hash: str = ""
+    memory_scope: str = ""
+    network_mode: str = ""
+    sandbox_mode: str = ""
+    record: dict[str, Any] = Field(default_factory=dict)
+    state: dict[str, Any] = Field(default_factory=dict)
+    use_judge: bool = False
+    judge_provider: str = ""
+    judge_model: str = ""
+
+
+@app.get("/api/evals/datasets")
+async def eval_datasets(request: Request):
+    if not _http_origin_allowed(request):
+        return JSONResponse({"ok": False, "error": "请求来源不被允许。"}, status_code=403)
+    from agent_runtime.workflow_eval import dataset_cases
+    golden_count = 0
+    try:
+        with open("golden/questions_v2.json", "r", encoding="utf-8") as handle:
+            golden_count = len(json.load(handle))
+    except (OSError, ValueError):
+        golden_count = 0
+    return {"ok": True, "datasets": [
+        {"id": "golden-v2", "kind": "golden", "count": golden_count,
+         "baseline": "golden/results_baseline.jsonl"},
+        {"id": "docmind-game-workflows", "kind": "workflow",
+         "count": len(dataset_cases()), "baseline": ".github/workflow-eval-baseline.json"},
+    ]}
+
+
+@app.get("/api/evals/baselines")
+async def eval_baselines(request: Request):
+    if not _http_origin_allowed(request):
+        return JSONResponse({"ok": False, "error": "请求来源不被允许。"}, status_code=403)
+    return {"ok": True, "baselines": [
+        {"id": "golden-v2", "path": "golden/results_baseline.jsonl",
+         "exists": os.path.isfile("golden/results_baseline.jsonl")},
+        {"id": "docmind-game-workflows", "path": ".github/workflow-eval-baseline.json",
+         "exists": os.path.isfile(".github/workflow-eval-baseline.json")},
+    ]}
+
+
+@app.post("/api/evals")
+async def create_eval(req: EvalRequestReq, request: Request):
+    if not _http_origin_allowed(request):
+        return JSONResponse({"ok": False, "error": "请求来源不被允许。"}, status_code=403)
+    subject_type = str(req.subject_type or "golden").strip().lower()
+    if subject_type not in {"golden", "workflow"}:
+        return JSONResponse({"ok": False, "error": "subject_type 仅支持 golden/workflow"}, status_code=400)
+    if subject_type == "golden" and not req.record:
+        return JSONResponse({"ok": False, "error": "golden 评估缺少 record"}, status_code=400)
+    if subject_type == "workflow" and not req.state and not req.subject_ref:
+        return JSONResponse({"ok": False, "error": "workflow 评估缺少 state 或 subject_ref"}, status_code=400)
+    if req.use_judge:
+        _require_workbench_surface(request)
+    eval_request = EvalRequest(
+        subject_ref=req.subject_ref,
+        project_id=_request_project_id() or "",
+        project_root=_project_root_or_error() or "",
+        dataset_id=(req.dataset_id or (
+            req.baseline_ref if req.baseline_ref in {
+                "golden-v2", "docmind-game-workflows"} else "")),
+        dataset_version=req.dataset_version,
+        dataset_hash=req.dataset_hash,
+        case_id=(req.case_id or (
+            str((req.record or {}).get("id") or "") if subject_type == "golden"
+            else str(req.subject_ref or ""))),
+        subject_snapshot_hash=req.subject_snapshot_hash,
+        evaluator_id=req.evaluator_id,
+        evaluator_version=req.evaluator_version,
+        evaluator_kind=req.evaluator_kind,
+        evaluator_config_hash=req.evaluator_config_hash,
+        baseline_ref=req.baseline_ref,
+        thresholds=req.thresholds,
+        repo_commit=req.repo_commit,
+        dirty_hash=req.dirty_hash,
+        tool_registry_hash=tool_registry_hash(),
+        policy_pack_hash=policy_pack_hash(),
+        model=req.model,
+        sampling=req.sampling,
+        prompt_hash=req.prompt_hash,
+        memory_scope=req.memory_scope,
+        network_mode=req.network_mode,
+        sandbox_mode=req.sandbox_mode,
+    )
+    try:
+        store = EvalStore()
+        if subject_type == "workflow":
+            state = req.state or WORKFLOWS.get(req.subject_ref)
+            from api_routes.agent import workflow_belongs_to_project
+            if not workflow_belongs_to_project(
+                    state, _project_root_or_error() or "", _request_project_id() or ""):
+                return JSONResponse({"ok": False, "error": "workflow 不属于当前项目"}, status_code=404)
+            if not eval_request.case_id:
+                eval_request = replace(
+                    eval_request, case_id=str(state.get("workflow_id") or ""))
+            baseline, baseline_error = resolve_baseline(eval_request, store)
+            result = await run_in_threadpool(
+                evaluate_workflow_state, state, eval_request,
+                baseline=baseline, baseline_error=baseline_error)
+        else:
+            baseline, baseline_error = resolve_baseline(eval_request, store)
+            llm = None
+            if req.use_judge:
+                llm = await run_in_threadpool(
+                    lambda: LLMClient(provider=req.judge_provider or None, model=req.judge_model or None))
+            result = await run_in_threadpool(
+                evaluate_legacy_record, req.record, eval_request,
+                llm=llm, use_judge=req.use_judge,
+                baseline=baseline, baseline_error=baseline_error)
+        await run_in_threadpool(store.save, result)
+    except Exception as exc:
+        return JSONResponse({"ok": False, "error": f"评估失败：{type(exc).__name__}"}, status_code=500)
+    return {"ok": True, "result": result.to_dict()}
+
+
+def _eval_project_matches(result) -> bool:
+    request_data = result.request if isinstance(result.request, dict) else {}
+    environment = request_data.get("environment") if isinstance(request_data.get("environment"), dict) else {}
+    return str(environment.get("project_id") or "") == (_request_project_id() or "")
+
+
+@app.get("/api/evals")
+async def list_evals(limit: int = 50, request: Request = None):
+    if not _http_origin_allowed(request):
+        return JSONResponse({"ok": False, "error": "请求来源不被允许。"}, status_code=403)
+    try:
+        items = await run_in_threadpool(
+            EvalStore().list, limit=limit, project_id=_request_project_id() or "")
+    except Exception:
+        return JSONResponse({"ok": False, "error": "评估存储不可用。"}, status_code=503)
+    return {"ok": True, "items": items}
+
+
+@app.get("/api/evals/{eval_id}")
+async def get_eval(eval_id: str, request: Request = None):
+    if not _http_origin_allowed(request):
+        return JSONResponse({"ok": False, "error": "请求来源不被允许。"}, status_code=403)
+    try:
+        result = await run_in_threadpool(EvalStore().get, eval_id)
+    except Exception:
+        return JSONResponse({"ok": False, "error": "评估存储不可用。"}, status_code=503)
+    if result is None or not _eval_project_matches(result):
+        return JSONResponse({"ok": False, "error": "评估不存在。"}, status_code=404)
+    return {"ok": True, "result": result.to_dict()}
+
+
+@app.get("/api/evals/{eval_id}/events")
+async def get_eval_events(eval_id: str, after: int = 0, request: Request = None):
+    if not _http_origin_allowed(request):
+        return JSONResponse({"ok": False, "error": "请求来源不被允许。"}, status_code=403)
+    try:
+        result = await run_in_threadpool(EvalStore().get, eval_id)
+    except Exception:
+        return JSONResponse({"ok": False, "error": "评估存储不可用。"}, status_code=503)
+    if result is None or not _eval_project_matches(result):
+        return JSONResponse({"ok": False, "error": "评估不存在。"}, status_code=404)
+    events = [event for event in result.events if int(event.get("seq") or 0) > max(0, int(after or 0))]
+    return {"ok": True, "eval_id": eval_id, "events": events,
+            "last_event_seq": len(result.events), "status": result.status}
+
+
 # ---------------- Plan 长跑（仅开发台） ----------------
 def _require_workbench_surface(request: Request) -> None:
     if str(request.headers.get("x-docmind-surface") or "").strip().lower() != "workbench":
@@ -5612,6 +6099,16 @@ class PlanStopReq(BaseModel):
     confirm: bool = False
 
 
+class PlanResumeReq(BaseModel):
+    session_id: str = ""
+
+
+class PlanDecisionReq(BaseModel):
+    session_id: str = ""
+    approved: bool
+    response: str = ""
+
+
 @app.post("/api/plan/start")
 async def plan_start_ep(req: PlanStartReq, request: Request):
     _require_workbench_surface(request)
@@ -5621,7 +6118,7 @@ async def plan_start_ep(req: PlanStartReq, request: Request):
     if not session_id:
         raise HTTPException(status_code=400, detail="缺少 session_id")
     project = _request_project_id() or (projects.current_project_id() or "default")
-    key = _agent_key(session_id, project)
+    key = _agent_key(session_id, _ctx_project_id() or None)
     active_run = _ACTIVE_RUN.get(key)
     if active_run is not None and active_run.get("thread") is not None and active_run["thread"].is_alive():
         raise HTTPException(status_code=409, detail="该会话正在执行普通回合，不能同时启动 Plan")
@@ -5643,9 +6140,78 @@ async def plan_start_ep(req: PlanStartReq, request: Request):
     result = plan_runner.start(
         project, session_id, req.goal, llm=llm, code_root=code_root,
         review_interval_minutes=req.review_interval_minutes,
-        max_iterations=req.max_iterations)
+        max_iterations=req.max_iterations,
+        session_lease_path=str(_session_lease_path(key)))
     if not result.get("ok"):
         raise HTTPException(status_code=400, detail=result.get("error") or "启动失败")
+    return result
+
+
+@app.post("/api/plan/resume")
+async def plan_resume_ep(req: PlanResumeReq, request: Request):
+    _require_workbench_surface(request)
+    if not get_memory_v2():
+        raise HTTPException(status_code=409, detail="Plan 长跑依赖分层记忆 v2")
+    session_id = str(req.session_id or "").strip()
+    if not session_id:
+        raise HTTPException(status_code=400, detail="缺少 session_id")
+    project = _request_project_id() or (projects.current_project_id() or "default")
+    key = _agent_key(session_id, _ctx_project_id() or None)
+    active_run = _ACTIVE_RUN.get(key)
+    if active_run is not None and active_run.get("thread") is not None and active_run["thread"].is_alive():
+        raise HTTPException(status_code=409, detail="该会话正在执行普通回合，不能同时恢复 Plan")
+    from agent_runtime import plan_runner
+    if plan_runner.is_active(project, session_id):
+        raise HTTPException(status_code=409, detail="该会话已有 Plan 在运行")
+    selected = _agent_for(session_id, project)
+    llm = getattr(selected, "llm", None)
+    if callable(getattr(llm, "clone", None)):
+        try:
+            llm = llm.clone()
+        except Exception:  # noqa: BLE001
+            pass
+    try:
+        code_root = (projects.get_project(project) or {}).get("root") or ""
+    except Exception:  # noqa: BLE001
+        code_root = ""
+    result = plan_runner.resume(project, session_id, llm=llm, code_root=code_root,
+                                session_lease_path=str(_session_lease_path(key)))
+    if not result.get("ok"):
+        raise HTTPException(status_code=400, detail=result.get("error") or "恢复失败")
+    return result
+
+
+@app.post("/api/plan/decide")
+async def plan_decide_ep(req: PlanDecisionReq, request: Request):
+    _require_workbench_surface(request)
+    if not get_memory_v2():
+        raise HTTPException(status_code=409, detail="Plan 长跑依赖分层记忆 v2")
+    session_id = str(req.session_id or "").strip()
+    if not session_id:
+        raise HTTPException(status_code=400, detail="缺少 session_id")
+    project = _request_project_id() or (projects.current_project_id() or "default")
+    key = _agent_key(session_id, _ctx_project_id() or None)
+    active_run = _ACTIVE_RUN.get(key)
+    if active_run is not None and active_run.get("thread") is not None and active_run["thread"].is_alive():
+        raise HTTPException(status_code=409, detail="该会话正在执行普通回合，不能同时处理 Plan 审批")
+    from agent_runtime import plan_runner
+    selected = _agent_for(session_id, project)
+    llm = getattr(selected, "llm", None)
+    if callable(getattr(llm, "clone", None)):
+        try:
+            llm = llm.clone()
+        except Exception:
+            llm = getattr(selected, "llm", None)
+    try:
+        code_root = (projects.get_project(project) or {}).get("root") or ""
+    except Exception:  # noqa: BLE001
+        code_root = ""
+    result = plan_runner.decide(
+        project, session_id, approved=bool(req.approved),
+        response=str(req.response or ""), llm=llm, code_root=code_root,
+        session_lease_path=str(_session_lease_path(key)))
+    if not result.get("ok"):
+        raise HTTPException(status_code=400, detail=result.get("error") or "审批失败")
     return result
 
 
@@ -5670,7 +6236,9 @@ async def plan_status_ep(session_id: str = "", request: Request = None):
     _require_workbench_surface(request)
     project = _request_project_id() or (projects.current_project_id() or "default")
     from agent_runtime import plan_runner
-    return plan_runner.status(project, session_id)
+    key = _agent_key(session_id, _ctx_project_id() or None)
+    return plan_runner.status(
+        project, session_id, session_lease_path=str(_session_lease_path(key)))
 
 
 @app.get("/api/plan/log")
@@ -6599,6 +7167,14 @@ async def get_config():
         "code_sources": count(projects.code_collection(_request_project_id())),
         "project_rules_loaded": bool(get_runtime("project_rules")),
         "edit_confirm": edit_confirm_enabled(),
+        "harness": {
+            "policy_pack_version": POLICY_PACK_VERSION,
+            "policy_pack_hash": policy_pack_hash(),
+            "approval_ttl_seconds": APPROVAL_TTL_SECONDS,
+            "capability_lease_renew_margin_s": CAPABILITY_LEASE_RENEW_MARGIN_S,
+            "run_store_db": DEFAULT_DB_PATH,
+            "eval_dir": EVAL_ROOT,
+        },
         "build_time": _build_time(),
         # 持久化配置损坏/服务暂不可达时不阻断启动，但把降级原因展示给用户。
         "warnings": ([get_runtime("llm_startup_warning")] if get_runtime("llm_startup_warning") else []),
@@ -8641,15 +9217,17 @@ class BridgeWriteReq(BaseModel):
 
 @app.get("/api/bridge_writes")
 async def bridge_writes_ep(session: str = ""):
-    _sid = (session or "").strip() or None  # 空 → None = 不过滤（与 pending_execs 全队列同口径）
-    return {"pending": list_bridge_writes(_sid),
+    _sid = (session or "").strip() or "default"
+    _pid = _request_project_id() or ""
+    return {"pending": list_bridge_writes(_sid, project_id=_pid),
             "write_bridge": bool(_ptc_bridge_write_enabled())}
 
 
 @app.post("/api/confirm_bridge_write")
 async def confirm_bridge_write_ep(req: BridgeWriteReq):
     _sid = (req.session or "").strip() or "default"
-    agent = _agent_for(_sid)
+    _pid = _request_project_id() or ""
+    agent = _agent_for(_sid, _pid)
     try:
         ok, msg = agent.ptc_bridge_write_confirm(req.id, _sid)
     except Exception as e:  # noqa: BLE001
@@ -8661,7 +9239,21 @@ async def confirm_bridge_write_ep(req: BridgeWriteReq):
 @app.post("/api/reject_bridge_write")
 async def reject_bridge_write_ep(req: BridgeWriteReq):
     _sid = (req.session or "").strip() or "default"
-    removed = reject_bridge_write(req.id, session_id=_sid)
+    _pid = _request_project_id() or ""
+    owner = bridge_write_context(req.id, session_id=_sid, project_id=_pid)
+    removed = reject_bridge_write(req.id, session_id=_sid, project_id=_pid)
+    if removed and owner and owner.get("run_id"):
+        if pending_bridge_write_count(owner["run_id"], owner.get("session"), _pid) == 0:
+            try:
+                store = RunStore()
+                settled = store.settle_turn_if_inactive(
+                    owner["run_id"],
+                    outcome=("completed" if bridge_write_run_passed(
+                        owner["run_id"]) else "failed"))
+                if settled:
+                    clear_bridge_write_outcomes(owner["run_id"])
+            except Exception:
+                pass
     logger.info("ptc_bridge_write reject session=%s pid=%s removed=%s", _sid, req.id, bool(removed))
     return {"ok": removed,
             "message": "已拒绝并丢弃该待确认写。" if removed else f"未找到待确认写 #{req.id}（或不属于本会话）。"}

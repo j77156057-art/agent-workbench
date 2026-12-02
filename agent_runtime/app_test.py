@@ -37,7 +37,7 @@ import uuid
 from pathlib import Path
 from typing import Any, Callable, Mapping
 
-from agent_runtime import dev_server, loopback_http, page_action, vue_component
+from agent_runtime import dev_server, frontend_bundle, loopback_http, page_action, vue_component
 
 #: 诊断文本的长度上限。此前 `error` 排在 `failed` **之后**、整个 dict 又被 `[:1200]`
 #: 一刀切，于是失败判据一多（实测深链那条 20 条）就把唯一有信息量的 `error` 挤了出去 ——
@@ -132,7 +132,8 @@ SOURCE_DIR = os.path.join("frontend", "src")
 READY_WAIT = 60.0
 #: 只在回环上跑：这条工具不是网页浏览器，不能拿去访问别的机器
 LOOPBACK = "127.0.0.1"
-_API_PATHS = ("/api/projects",)
+_API_PATHS = ("/api/projects", "/api/memory/context", "/api/memory/health",
+              "/api/agent/memory")
 #: 流式档要点的几步：更多 → 实时对话 → 开始。
 #:
 #: ⚠ 这条链路在 v2 重构 E 阶段换过一次实现：原来的「开发舱」标签页与
@@ -460,48 +461,24 @@ def make_sandbox(base: str | Path | None = None) -> dict[str, Any]:
 
 
 def bundle_freshness(root: str | Path) -> dict[str, Any]:
-    """构建产物是否比最新源码旧——旧的话整页测的就不是现在这份代码。"""
-    base = Path(root)
-    build, source = base / BUILD_DIR, base / SOURCE_DIR
-    if not (build / "index.html").is_file():
-        return {"built": False, "fresh": False, "newest_build": 0.0, "newest_source": 0.0,
-                "stale_by": 0, "detail": "%s 里没有 index.html（前端没构建）" % build}
-    newest_build = _newest_mtime(build)
-    newest_source = _newest_mtime(source)
-    return {"built": True, "fresh": newest_source <= newest_build,
-            "newest_build": newest_build, "newest_source": newest_source,
-            "stale_by": int(max(0.0, newest_source - newest_build)),
-            "detail": "最新源码 %s / 最新产物 %s" % (
-                _stamp(newest_source), _stamp(newest_build))}
-
-
-def _newest_mtime(directory: Path) -> float:
-    newest = 0.0
-    for dirpath, dirnames, filenames in os.walk(directory):
-        dirnames[:] = [d for d in dirnames if d not in ("node_modules", ".tmp", "__pycache__")]
-        for name in filenames:
-            try:
-                newest = max(newest, os.path.getmtime(os.path.join(dirpath, name)))
-            except OSError:
-                continue
-    return newest
-
-
-def _stamp(value: float) -> str:
-    return time.strftime("%m-%d %H:%M:%S", time.localtime(value)) if value else "无"
+    """构建产物必须与当前源码哈希一致，mtime 不构成证据。"""
+    return frontend_bundle.freshness(root, build_dir=BUILD_DIR, source_dir=SOURCE_DIR)
 
 
 def http_json(url: str, payload: dict[str, Any] | None = None, *,
-              timeout: float = 20.0) -> tuple[int, Any]:
-    """只对回环地址发一个请求；解析不出 JSON 就如实报错，不猜。"""
+              timeout: float = 20.0, headers: Mapping[str, str] | None = None) -> tuple[int, Any]:
+    """只对回环地址发一个受限 API 请求；解析不出 JSON 就如实报错，不猜。"""
     parsed = urllib.parse.urlsplit(url)
     if parsed.hostname not in ("127.0.0.1", "localhost", "::1"):
         raise AppTestError("只允许访问本机回环地址，收到 %r。" % parsed.hostname)
     if parsed.path not in _API_PATHS:
         raise AppTestError("只允许 %s，收到 %r。" % ("、".join(_API_PATHS), parsed.path))
     body = json.dumps(payload).encode("utf-8") if payload is not None else None
+    request_headers = {"Content-Type": "application/json"}
+    if headers:
+        request_headers.update({str(key): str(value) for key, value in headers.items()})
     request = urllib.request.Request(url, data=body, method="POST" if body else "GET",
-                                     headers={"Content-Type": "application/json"})
+                                     headers=request_headers)
     try:
         with loopback_http.urlopen(request, timeout=timeout) as response:
             raw, status = response.read(), int(getattr(response, "status", 200) or 200)
@@ -1129,8 +1106,8 @@ def _teardown(state: dict[str, Any]) -> dict[str, Any]:
 def _why(failed: list[str], fresh: dict[str, Any], observed: dict[str, Any]) -> str:
     reasons = []
     if "bundle_built_after_latest_source" in failed:
-        reasons.append("整页跑的是【旧构建】（%s，旧了 %ss）：先 `cd frontend && npm run build`"
-                       "再说整页绿。" % (fresh["detail"], fresh["stale_by"]))
+        reasons.append("整页跑的不是当前源码构建（%s）：先 `cd frontend && npm run build`"
+                       "再说整页绿。" % fresh.get("detail", "构建新鲜度未知"))
     if "state_isolated" in failed:
         reasons.append("状态根没隔离或未只列出本次项目——可能往仓库真登记表上写了")
     if "backend_data_reaches_page" in failed:
@@ -1178,9 +1155,9 @@ def render(result: dict[str, Any]) -> str:
         lines.append("未通过项：%s" % name)
     bundle = result.get("bundle") or {}
     if bundle:
-        lines.append("构建新旧：%s（%s）" % ("产物不比源码旧" if bundle.get("fresh")
-                                          else "源码比产物新 %ss" % bundle.get("stale_by"),
-                                          bundle.get("detail")))
+        lines.append("构建新鲜度：%s（%s）" % (
+            "产物与当前源码一致" if bundle.get("fresh") else "产物与当前源码不一致",
+            bundle.get("detail")))
     observed = result.get("observed") or {}
     if observed:
         lines.append("页面事实：外壳=%s 标签=%s 文件树行=%s 本次文件在树里=%s "

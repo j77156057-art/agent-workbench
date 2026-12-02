@@ -2,9 +2,9 @@
 """P0 回归锁：python_exec 文件牢笼（PEP-578 审计钩）堵住「绕过 dev_* 审批轨直写磁盘」。
 
 钻测实据（AA）：读缓存命中桩被硬拦后，模型改用 python_exec 跑 `open(path,'w')`
-直接把文件写进磁盘——这一路径完全绕开 dev_* 那一整套护栏（写意图门 / 路径牢 /
-凭据地板 / edit-confirm 暂存）。无 Docker 的 Windows 默认把 `python -c` 降级到
-全权限宿主解释器，于是子进程能任意越出 code_root、覆盖用户真实文件、读凭据。
+直接把文件写进磁盘——这一路径完全绕开 dev_* 那一整套护栏（ToolSpec 能力/副作用 /
+能力租约 / 路径牢 / 凭据地板 / edit-confirm 暂存）。无 Docker 的 Windows 默认把
+`python -c` 降级到全权限宿主解释器，于是子进程能任意越出 code_root、覆盖用户真实文件、读凭据。
 
 修法落点（tools.py）：在交给子进程的代码前**预置一段审计钩 bootstrap**，装进子进程
 内部（钩无法被被审计代码移除），对**写操作**强制复用与 dev 工具同源的地板/根约束：
@@ -14,8 +14,8 @@
   · 只读越界：不拦（读 site-packages 是刚需，危险只在凭据）；
   · 校验自身出岔：写侧 fail-closed 拒绝，读侧放行（别把 import 跑挂）。
 
-刻意**不**动 `_is_write_tool`：`test_admin_and_exec_are_uncovered_by_design` 钉死
-「EXEC 不受写意图护栏」是设计（写动词表会误伤「提交/回滚」），EXEC 隔离按设计落在沙箱边界。
+刻意**不**动 `_is_write_tool`：EXEC/ADMIN 由能力租约治理，但租约管不到解释器内部的
+任意文件操作；这类隔离按设计落在沙箱边界。
 
 另注：这是「抬高门槛、挡住 AA 那种直接 open(...,w) 的一阶绕过」，非密不透风——
 混淆构造路径或 exec 原生 syscall 仍可绕，真·对抗性逃逸仍需容器 --read-only 兜底。

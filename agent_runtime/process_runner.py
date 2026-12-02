@@ -24,6 +24,9 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Any
 
+from .run_adapters import RunRecorder
+from .run_store import RunStore
+
 DEFAULT_TIMEOUT = 30
 MAX_TIMEOUT = 300
 MAX_BACKGROUND_TIMEOUT = 1800
@@ -419,7 +422,7 @@ _LOCK = threading.RLock()
 
 def _norm_path(path: str) -> str:
     """Absolute + case-normalized path for containment checks (Windows is case-insensitive)."""
-    return os.path.normcase(os.path.abspath(str(path or "")))
+    return os.path.normcase(os.path.realpath(os.path.abspath(str(path or ""))))
 
 
 def _is_within(path: str, root: str) -> bool:
@@ -436,6 +439,54 @@ def _is_within(path: str, root: str) -> bool:
 def _matches_root(job: _Job, root: str) -> bool:
     """Empty root = no scoping (legacy/tool callers); non-empty = project isolation."""
     return not root or _is_within(job.cwd, root)
+
+
+def _job_recorder(job: _Job) -> RunRecorder:
+    import hashlib
+    return RunRecorder(
+        job.id, project_id=os.path.abspath(job.cwd), session_id="background",
+        kind="job", strict=False,
+        metadata={"cwd": os.path.abspath(job.cwd), "timeout": job.timeout,
+                  "command_hash": hashlib.sha256(job.command.encode("utf-8")).hexdigest()},
+    )
+
+
+def _recovered_job_view(job_id: str, *, root: str = "") -> dict[str, Any] | None:
+    try:
+        store = RunStore()
+        run = store.get_run(job_id)
+    except Exception:
+        return None
+    if not run:
+        return None
+    metadata = run.get("metadata") if isinstance(run.get("metadata"), dict) else {}
+    if metadata.get("kind") != "job":
+        return None
+    cwd = str(metadata.get("cwd") or "")
+    if root and (not cwd or not _is_within(cwd, root)):
+        return None
+    status = str(run.get("status") or "unknown")
+    if status in {"created", "queued", "running", "waiting_approval", "waiting_tool",
+                  "waiting_llm", "paused", "resuming"}:
+        try:
+            store.append_event(job_id, "job.interrupted", {
+                "reason": "进程重启；后台进程未恢复",
+            }, event_id=f"{job_id}:restart-interrupted")
+        except Exception:
+            pass
+        status = "interrupted"
+    state = {
+        "succeeded": "done", "failed": "failed", "cancelled": "cancelled",
+        "interrupted": "interrupted", "unknown": "unknown",
+    }.get(status, status)
+    return {
+        "job_id": job_id, "state": state, "exit_code": None,
+        "elapsed": None, "timeout": metadata.get("timeout"),
+        "total_chars": 0, "truncated": False,
+        "command": "命令内容未持久化", "cwd": cwd,
+        "error": "服务重启后仅恢复元数据，未重新启动进程",
+        "recovered_only": True, "offset": 0, "logs": "", "next_offset": 0,
+    }
 
 
 def _reap_locked() -> None:
@@ -472,6 +523,23 @@ def _monitor(job: _Job) -> None:
         with _LOCK:
             if job.state == "starting":
                 job.state = "failed"
+        try:
+            recorder = _job_recorder(job)
+            if job.state == "cancelled":
+                recorder.event("job.cancelled", {"exit_code": job.exit_code},
+                               event_id=f"{job.id}:finished")
+            elif job.state == "done":
+                recorder.event("job.completed", {
+                    "ok": job.exit_code == 0, "status": "done",
+                    "exit_code": job.exit_code,
+                }, event_id=f"{job.id}:finished")
+            else:
+                recorder.event("job.failed", {
+                    "status": job.state, "exit_code": job.exit_code,
+                    "error": job.error[:500],
+                }, event_id=f"{job.id}:finished")
+        except Exception:
+            pass
 
 
 def start_job(argv: list[str], *, cwd: str, timeout: int = DEFAULT_TIMEOUT,
@@ -496,17 +564,27 @@ def start_job(argv: list[str], *, cwd: str, timeout: int = DEFAULT_TIMEOUT,
         job.finished_at = time.monotonic()
         with _LOCK:
             _JOBS[ident] = job
+        try:
+            _job_recorder(job).event("job.failed", {"error": job.error[:500]},
+                                     event_id=f"{ident}:finished")
+        except Exception:
+            pass
         return {"ok": False, "job_id": ident, "error": job.error}
     job.state = "running"
     reader = threading.Thread(target=_pump, args=(job.popen, job.buffer),
                               name=f"docmind-job-{ident}", daemon=True)
     reader.start()
     job.thread = reader
+    with _LOCK:
+        _JOBS[ident] = job
+    try:
+        _job_recorder(job).event("job.started", {"timeout": seconds},
+                                 event_id=f"{ident}:started")
+    except Exception:
+        pass
     watcher = threading.Thread(target=_monitor, args=(job,), name=f"docmind-job-watch-{ident}",
                                daemon=True)
     watcher.start()
-    with _LOCK:
-        _JOBS[ident] = job
     return {"ok": True, "job_id": ident, "state": job.state, "timeout": seconds,
             "command": job.command}
 
@@ -550,7 +628,12 @@ def job_logs(job_id: str = "", *, offset: int = 0, root: str = "") -> dict[str, 
                 jobs = [item for item in jobs if _matches_root(item, root)]
             return {"ok": True, "jobs": [_job_view(item, include_logs=False) for item in jobs[:10]]}
         job = _JOBS.get(ident)
-        if job is None or not _matches_root(job, root):
+        if job is None:
+            recovered = _recovered_job_view(ident, root=root)
+            if recovered is not None:
+                return {"ok": True, **recovered}
+            return {"ok": False, "error": f"后台任务不存在或已清理：{ident}"}
+        if not _matches_root(job, root):
             return {"ok": False, "error": f"后台任务不存在或已清理：{ident}"}
         return {"ok": True, **_job_view(job, offset=offset)}
 
@@ -568,6 +651,11 @@ def job_cancel(job_id: str, *, root: str = "") -> dict[str, Any]:
         with _LOCK:
             job.state = "cancelled"
             job.finished_at = time.monotonic()
+        try:
+            _job_recorder(job).event("job.cancelled", {"exit_code": job.exit_code},
+                                     event_id=f"{job.id}:finished")
+        except Exception:
+            pass
     return {"ok": True, **_job_view(job)}
 
 

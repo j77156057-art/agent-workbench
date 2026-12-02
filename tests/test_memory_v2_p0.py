@@ -1113,6 +1113,23 @@ class ContextPanelTests(_MemBase):
         l3 = next(layer for layer in view["layers"] if layer["key"] == "taskbook")
         self.assertEqual(l3["items"][0]["text"], "补测试")
 
+    def test_task_utility_is_attached_only_when_task_is_present(self):
+        _pinned_shared()
+        useful = context_panel.next_view("prj", "s1", task_text="合并前先跑完整测试")
+        shared = next(layer for layer in useful["layers"] if layer["key"] == "shared")
+        self.assertEqual(shared["items"][0]["utility"]["status"], "useful_now")
+        self.assertTrue(useful["utility"]["task_evaluated"])
+        self.assertGreaterEqual(useful["utility"]["summary"]["useful_now"], 1)
+
+        irrelevant = context_panel.next_view("prj", "s1", task_text="修复登录接口 token 刷新")
+        shared = next(layer for layer in irrelevant["layers"] if layer["key"] == "shared")
+        self.assertEqual(shared["items"][0]["utility"]["status"], "suppress")
+
+        no_task = context_panel.next_view("prj", "s1")
+        shared = next(layer for layer in no_task["layers"] if layer["key"] == "shared")
+        self.assertNotIn("utility", shared["items"][0])
+        self.assertFalse(no_task["utility"]["task_evaluated"])
+
     def test_last_view_reads_turn_snapshot(self):
         target = os.path.join(self.tmp, "traces.jsonl")
         with open(target, "w", encoding="utf-8") as handle:

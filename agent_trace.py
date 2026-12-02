@@ -184,6 +184,7 @@ class Turn:
         self.test_command = ""
         self.test_command_targets = {}
         self.experience = None       # 回合收尾经验记录结果 {recorded, outcome}
+        self._confirmation_queue = []  # 纯内存：子代理上浮的审批事件，顺序/并行路径共用
         self.finish_reason = None
         self.final_chars = 0
         self.cost_cny = 0.0     # 本轮按 provider 计价的花费（元）
@@ -258,6 +259,14 @@ class Turn:
                 "arg_preview": preview_arg(action, arg),
             }
             self.steps.append(step)
+
+    def add_needs_confirmation(self, event: dict) -> None:
+        with self._lk:
+            self._confirmation_queue.append(dict(event))
+
+    def pop_needs_confirmation(self) -> dict:
+        with self._lk:
+            return dict(self._confirmation_queue.pop(0)) if self._confirmation_queue else {}
 
     def note_reflection(self):
         self.reflections += 1

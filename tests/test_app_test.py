@@ -5,6 +5,7 @@
 守卫的红比绿有用。
 """
 
+import hashlib
 import json
 import os
 import re
@@ -103,6 +104,16 @@ class SandboxTests(Base):
         self.assertNotEqual(first["sandbox"], second["sandbox"])
 
 
+def _manifest(root: Path, sources: dict[str, bytes]) -> None:
+    payload = {
+        "version": 1,
+        "source_root": "frontend/src",
+        "sources": {rel: hashlib.sha256(body).hexdigest() for rel, body in sources.items()},
+    }
+    (root / "web" / "build-manifest.json").write_text(
+        json.dumps(payload), encoding="utf-8", newline="\n")
+
+
 class BundleFreshnessTests(Base):
     def test_a_tree_without_a_build_says_so(self):
         got = at.bundle_freshness(self.tmp)
@@ -110,35 +121,42 @@ class BundleFreshnessTests(Base):
         self.assertFalse(got["fresh"])
         self.assertIn("index.html", got["detail"])
 
-    def test_source_newer_than_the_build_is_not_fresh(self):
+    def test_matching_source_hashes_are_fresh_even_when_mtime_is_newer(self):
         now = time.time()
         _web(self.tmp, stamp=now - 3600)
         src = self.tmp / "frontend" / "src"
         src.mkdir(parents=True)
         (src / "App.vue").write_text("<template/>\n", encoding="utf-8", newline="\n")
+        _manifest(self.tmp, {"App.vue": b"<template/>\n"})
+        self.assertTrue(at.bundle_freshness(self.tmp)["fresh"])
+
+    def test_changed_source_is_not_fresh(self):
+        _web(self.tmp)
+        src = self.tmp / "frontend" / "src"
+        src.mkdir(parents=True)
+        (src / "App.vue").write_text("changed\n", encoding="utf-8", newline="\n")
+        _manifest(self.tmp, {"App.vue": b"old\n"})
+        got = at.bundle_freshness(self.tmp)
+        self.assertFalse(got["fresh"])
+        self.assertTrue(any("App.vue" in row for row in got["problems"]))
+
+    def test_new_source_is_not_fresh(self):
+        _web(self.tmp)
+        src = self.tmp / "frontend" / "src"
+        src.mkdir(parents=True)
+        (src / "App.vue").write_text("a\n", encoding="utf-8", newline="\n")
+        (src / "new.ts").write_text("b\n", encoding="utf-8", newline="\n")
+        _manifest(self.tmp, {"App.vue": b"a\n"})
+        got = at.bundle_freshness(self.tmp)
+        self.assertFalse(got["fresh"])
+        self.assertTrue(any("new.ts" in row for row in got["problems"]))
+
+    def test_missing_manifest_is_not_fresh(self):
+        _web(self.tmp)
         got = at.bundle_freshness(self.tmp)
         self.assertTrue(got["built"])
         self.assertFalse(got["fresh"])
-        self.assertGreater(got["stale_by"], 3000)
-
-    def test_build_newer_than_source_is_fresh(self):
-        now = time.time()
-        src = self.tmp / "frontend" / "src"
-        src.mkdir(parents=True)
-        (src / "App.vue").write_text("<template/>\n", encoding="utf-8", newline="\n")
-        os.utime(src / "App.vue", (now - 3600, now - 3600))
-        _web(self.tmp, stamp=now)
-        self.assertTrue(at.bundle_freshness(self.tmp)["fresh"])
-
-    def test_node_modules_never_count_as_source(self):
-        now = time.time()
-        _web(self.tmp, stamp=now - 3600)
-        junk = self.tmp / "frontend" / "src" / "node_modules" / "pkg"
-        junk.mkdir(parents=True)
-        (junk / "index.js").write_text("1\n", encoding="utf-8", newline="\n")
-        os.utime(junk / "index.js", (now, now))
-        self.assertTrue(at.bundle_freshness(self.tmp)["fresh"],
-                        "把 node_modules 算进源码会让这条永远红")
+        self.assertTrue(got["problems"])
 
 
 class ActivationTests(Base):
@@ -254,7 +272,7 @@ def observation(over=None, **extra):
     return base
 
 
-FRESH = {"built": True, "fresh": True, "stale_by": 0, "detail": "x"}
+FRESH = {"built": True, "fresh": True, "problems": [], "detail": "x"}
 CLEAN = {"removed": True, "job_stopped": True, "live_pages": 0}
 WANT = {"tab": "素材", "texts": [], "tabs": 4}
 
@@ -279,7 +297,8 @@ class EvaluateTableTests(Base):
 
     def test_a_stale_bundle_is_red_even_when_the_page_looks_fine(self):
         """这一条是整页守卫最容易骗自己的地方：页面绿、跑的却是旧构建。"""
-        got = self.evaluate(fresh={"built": True, "fresh": False, "stale_by": 900, "detail": "x"})
+        got = self.evaluate(fresh={"built": True, "fresh": False,
+                                   "problems": ["App.vue 改过但没重新构建"], "detail": "hash mismatch"})
         self.assertIn("bundle_built_after_latest_source", got["failed"])
 
     def test_an_unbuilt_tree_is_red_too(self):
@@ -359,6 +378,17 @@ class RenderTests(Base):
         self.assertIn("未通过项：backend_started", text)
         self.assertIn("ImportError", text)
         self.assertIn("为什么不可信", text)
+
+    def test_stale_hash_bundle_reports_detail_without_legacy_fields(self):
+        fresh = {"built": True, "fresh": False,
+                 "problems": ["App.vue 改过但没重新构建"], "detail": "hash mismatch"}
+        judged = at.evaluate(observation(), WANT, fresh, CLEAN)
+        why = at._why(judged["failed"], fresh, observation())
+        text = at.render({"ok": False, "checks": judged["assertions"],
+                          "failed": judged["failed"], "bundle": fresh,
+                          "url": "http://x/y", "elapsed": 1.0})
+        self.assertIn("hash mismatch", why)
+        self.assertIn("hash mismatch", text)
 
     def test_no_checks_means_it_never_started(self):
         self.assertIn("未能开始", at.render({"checks": {}, "error": "没有 web/"}))

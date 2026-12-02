@@ -1,9 +1,4 @@
-"""审批面回归：api_routes 经 ctx 模块对象取用 agent_policy 函数。
-
-2026-11-17 实测：这类重导出对静态扫描不可见，曾被 ruff F401 自动修复删掉，
-导致 /api/agent/approvals* 整组 500（AttributeError: module 'api' has no
-attribute 'list_approvals'）。这里把「端点活着 + 门审批闭环」钉成用例。
-"""
+"""工具动作审批面回归：保留真实门禁，移除无执行消费者的旧外部文件授权面。"""
 import os
 import unittest
 from unittest.mock import patch
@@ -22,9 +17,8 @@ class ApprovalsSurfaceTests(_IsoBase):
             with patch.object(api, "_request_project_id", return_value="p-approvals"), \
                     patch.object(api, "_project_root_or_error", return_value=str(self.tmp)):
                 with TestClient(api.app) as client:
-                    listed = client.get("/api/agent/approvals")
-                    self.assertEqual(listed.status_code, 200)
-                    self.assertTrue(listed.json()["ok"])
+                    self.assertEqual(client.get("/api/agent/approvals").status_code, 404)
+                    self.assertEqual(client.post("/api/agent/permission", json={}).status_code, 404)
                     routing = client.get("/api/agent/routing")
                     self.assertEqual(routing.status_code, 200)
                     gated = client.post("/api/skills/update", json={

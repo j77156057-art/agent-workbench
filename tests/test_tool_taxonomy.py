@@ -263,20 +263,16 @@ class NameHeuristicAgreesWithTaxonomyTests(unittest.TestCase):
                 suspects.append((name, spec.capability.value))
         self.assertEqual(
             suspects, [],
-            "这些工具名字像写工具、却没被登记为写/管理类，会绕过写意图护栏：%s"
+            "这些工具名字像写工具，却没被登记为写/管理类，会绕过能力与副作用治理：%s"
             % suspects)
 
 
 class StateDirToolsAreNotSourceWritesTests(unittest.TestCase):
-    """只写项目**状态目录**的工具不是"源码写"，不该被写意图护栏拦。
+    """只写项目**状态目录**的工具不是源码写，但仍需变异治理。
 
-    这条来自 dev_eval 的一次真实回归：把 dev_lanes 从 read_local 改成 write_local
-    之后，两道 lane 题全被"[安全拦截] 用户没有要求创建或修改文件"挡掉。
-
-    但它确实改共享状态（认领/心跳/释放），所以必须 mutating 且不可并发——
-    两个 lane 并发认领会互相覆盖。也就是它需要的是**并发与幂等保护**，
-    不是**用户授权**。这两件事用同一个 capability 表达不了，于是归 ADMIN：
-    既避开写意图护栏，又拿到 mutating + 不可并发。
+    它确实改共享状态（认领/心跳/释放），所以必须 mutating 且不可并发——
+    两个 lane 并发认领会互相覆盖。这里需要的是**并发与幂等保护**，
+    不是源码写分类。因此归 ADMIN，并由能力租约治理。
     """
 
     STATE_DIR_TOOLS = ("dev_lanes", "dev_propose")
@@ -292,7 +288,7 @@ class StateDirToolsAreNotSourceWritesTests(unittest.TestCase):
                 self.assertFalse(a._is_write_tool(name))
 
     def test_they_still_get_concurrency_protection(self):
-        """归 ADMIN 的代价是拿不到写意图护栏，所以并发保护必须还在。"""
+        """归 ADMIN 仍需保留变异工具的并发保护。"""
         for name in self.STATE_DIR_TOOLS:
             with self.subTest(tool=name):
                 spec = coerce_tool_spec(name, tools.TOOLS[name])
@@ -300,26 +296,20 @@ class StateDirToolsAreNotSourceWritesTests(unittest.TestCase):
                 self.assertFalse(spec.parallel_safe, name)
 
     def test_real_source_writes_are_still_guarded(self):
-        """对照组：真改源码的工具必须仍在写意图护栏下。"""
+        """对照组：真改源码的工具必须进入委派写授权分类。"""
         a = agent.Agent(llm=None)
         for name in ("dev_patch", "dev_move", "dev_apply_edits",
                      "create_external_file", "edit_external_file"):
             with self.subTest(tool=name):
                 self.assertTrue(a._is_write_tool(name),
-                                "%s 改文件，必须受写意图护栏" % name)
+                                "%s 改文件，必须进入委派写授权分类" % name)
 
 
-class WriteIntentGuardrailCoverageTests(unittest.TestCase):
-    """写意图护栏只覆盖 WRITE_LOCAL/WRITE_EXTERNAL——这是已知且**刻意**的缺口。
+class DelegatedMutationAuthorizationCoverageTests(unittest.TestCase):
+    """WRITE_LOCAL/WRITE_EXTERNAL 与 ADMIN/EXEC 都受治理，但入口不同。
 
-    `_is_write_tool` 不含 ADMIN 与 EXEC。这不是疏忽：`_RE_WRITE_INTENT` 全是文件动词
-    （修改/创建/提交代码…），直接套到管理类工具上会误伤"提交一下""回滚到上个版本"
-    这类请求——护栏宁可放过，也不能把正常操作拦死。
-
-    ADMIN/EXEC 另有控制：命令黑名单 + RUN_COMMAND_ALLOW 白名单 + git 写子命令审批门
-    （tools.py 的 `_cmd_is_blocked` / `_BLOCKED_CMDS`）。
-
-    但"放过"必须有名字，否则它会被无声地扩大或缩小。这里把它钉住。
+    写工具进入 `_is_write_tool` 的委派写授权分支；ADMIN/EXEC 由能力租约直接校验。
+    两类都必须声明 mutating，并受命令黑名单、路径牢与幂等账本约束。
     """
 
     MUTATING = (Capability.WRITE_LOCAL, Capability.WRITE_EXTERNAL,
@@ -335,14 +325,14 @@ class WriteIntentGuardrailCoverageTests(unittest.TestCase):
             if coerce_tool_spec(name, tools.TOOLS[name]).capability in (
                     Capability.WRITE_LOCAL, Capability.WRITE_EXTERNAL):
                 self.assertTrue(a._is_write_tool(name),
-                                "%s 应受写意图护栏保护" % name)
+                                "%s 应进入委派写授权分类" % name)
 
-    def test_admin_and_exec_are_uncovered_by_design(self):
+    def test_admin_and_exec_use_lease_gate_instead_of_write_classification(self):
         a = agent.Agent(llm=None)
-        uncovered = sorted(n for n in self._mutating_tools()
-                           if not a._is_write_tool(n))
-        self.assertIn("run_command", uncovered)
-        self.assertTrue(uncovered, "应有管理/执行类工具不受写意图护栏")
+        lease_gated = sorted(n for n in self._mutating_tools()
+                             if not a._is_write_tool(n))
+        self.assertIn("run_command", lease_gated)
+        self.assertTrue(lease_gated, "应有管理/执行类工具改由能力租约治理")
 
     def test_read_only_tools_are_not_blocked(self):
         a = agent.Agent(llm=None)
@@ -352,38 +342,10 @@ class WriteIntentGuardrailCoverageTests(unittest.TestCase):
                                  "%s 是只读工具，不该被写护栏拦" % name)
 
 
-class WriteIntentVocabularyTests(unittest.TestCase):
-    """写意图靠**词表**判定，所以题面/用例必须用词表里的词。
+class PatchFixtureQuestionTests(unittest.TestCase):
+    """补丁门禁题必须显式带目标问题，不再依赖已下线的写意图分类器。"""
 
-    这不是凑合：dev_eval 的三道补丁题曾统一用默认问题"按步骤执行。"，
-    `应用`/`补丁`都不在 `_RE_WRITE_INTENT` 里，于是被护栏拦掉。当时看起来像
-    "新加了护栏把门禁搞红了"，实际是**题面不真实**——真实用户要求打补丁时
-    说的是"改/应用补丁"，护栏拦的只应该是"用户没要求改却想改"的情况。
-    """
-
-    def test_the_default_eval_question_has_no_write_intent(self):
-        self.assertFalse(agent._has_write_intent("按步骤执行。"))
-
-    def test_a_realistic_patch_request_does_express_write_intent(self):
-        for question in ("请应用补丁，修改 a.txt 与 b.txt。",
-                         "请修改仓库里的文件：把下面的补丁应用上去。"):
-            with self.subTest(q=question):
-                self.assertTrue(agent._has_write_intent(question),
-                                "要求打补丁的真实说法必须被识别为写入意图，"
-                                "否则护栏会把正常请求也拦了")
-
-    def test_review_questions_stay_blocked(self):
-        """护栏存在的意义：审查类问题不许顺手改代码。"""
-        for question in ("请审查这份报告", "这个实现有什么问题", "分析一下架构"):
-            with self.subTest(q=question):
-                self.assertFalse(agent._has_write_intent(question))
-
-
-class NoShadowTaxonomyTests_Ordering(unittest.TestCase):
-    """顺序无关性：分类正确时，改动不该影响 dev_eval 的门禁。"""
-
-    def test_patch_fixture_questions_carry_write_intent(self):
-        """三道补丁题必须自带 question，且必须真的表达写入意图。"""
+    def test_patch_fixture_questions_carry_explicit_targets(self):
         from agent_runtime import dev_eval
         patch_cases = [c for c in dev_eval.DEV_DATASET
                        if c.get("fixture") == "patch"
@@ -391,13 +353,9 @@ class NoShadowTaxonomyTests_Ordering(unittest.TestCase):
         self.assertTrue(patch_cases, "应存在补丁相关门禁题")
         for case in patch_cases:
             with self.subTest(case=case.get("id")):
-                question = case.get("question")
-                self.assertTrue(question,
-                                "%s 用了会触发写意图护栏的补丁题，必须显式给 question"
+                self.assertTrue(case.get("question"),
+                                "%s 用了 dev_patch，必须显式给 question"
                                 % case.get("id"))
-                self.assertTrue(agent._has_write_intent(question),
-                                "%s 的题面「%s」不表达写入意图，会被护栏拦"
-                                % (case.get("id"), question))
 
 
 if __name__ == "__main__":

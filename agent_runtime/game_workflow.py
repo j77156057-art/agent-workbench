@@ -46,6 +46,7 @@ from .context_router import (CONTEXT_LAYERS, ContextPlan, ContextRouter,
                              layer_snapshot_digest,
                              summarize_subagent_result)
 from .workflow_profiles import DEFAULT_KIND, get_profile, normalize_kind
+from .run_adapters import RunRecorder
 
 #: 工具生命周期事件的四种 kind。放这里而不是各写一份字面量：
 #: 开发舱面板按这几个字面量过滤持久事件流，两边必须同源。
@@ -67,11 +68,6 @@ from orchestrator import apply_proposal
 #:
 #: 曾把这一现象归因为「模型不肯用指定工具」——**归因错了**。同一批运行里，
 #: 任务一旦派给 `coder`（有 `python_exec`），模型立刻就用了。
-WRITE_CAPABLE_TOOLS = frozenset({
-    "apply_edit", "create_file", "python_exec", "run_command",
-    "dev_patch", "dev_move",
-})
-
 #: 只读角色：名字本身就是「只做分析、不改文件」的承诺。与 `agent._READ_ONLY_ROLES`
 #: 同一份语义，这里按角色表交集收口，避免两份名单各自漂移。
 READ_ONLY_ROLES = frozenset(_SUBAGENT_ROLES) & frozenset({"planner", "dispatcher"})
@@ -194,7 +190,7 @@ def _tool_is_dropped_for_read_only(name: str, role: str) -> bool:
 def role_can_write(role: str) -> bool:
     """该角色的工具列表里有没有任何写类工具。"""
     tools = set((_SUBAGENT_ROLES.get(str(role or ""), {}) or {}).get("tools") or ())
-    return bool(tools & WRITE_CAPABLE_TOOLS)
+    return any(tool_mutates(_lookup_tool_spec(name)) for name in tools)
 
 
 def task_wants_write(task: str) -> bool:
@@ -1404,6 +1400,7 @@ class GameWorkflowManager:
         self.state_root = Path(state_root or STATE_ROOT) / ".docmind" / "workflows"
         self.router = router or ContextRouter()
         self._states: dict[str, WorkflowState] = {}
+        self._run_recorders: dict[str, RunRecorder] = {}
         # Callbacks are process-local by design (they may close over an Agent
         # client and must never be persisted into workflow JSON).  Keeping the
         # start-time option generator here lets a direct manager caller get
@@ -1916,6 +1913,19 @@ class GameWorkflowManager:
         except OSError as exc:
             if strict:
                 raise WorkflowError("工作流记录保存失败") from exc
+        try:
+            RunRecorder(
+                state.workflow_id, project_id=state.project_id,
+                session_id=str(state.execution_session_id or ""),
+                kind="workflow", strict=False,
+            ).checkpoint(
+                f"{state.workflow_id}:{state.updated_at}",
+                {"status": state.status, "phase": state.phase,
+                 "event_seq": self._event_seq, "project_root": state.project_root},
+                kind="workflow-json",
+            )
+        except Exception:
+            pass
         if register or state.workflow_id in self._states or is_terminal_status(state.status):
             self._states[state.workflow_id] = state
         if is_terminal_status(state.status):
@@ -2517,6 +2527,17 @@ class GameWorkflowManager:
             return
         self._event(state, kind, text=text)
 
+    def _run_recorder(self, state: WorkflowState) -> RunRecorder:
+        recorder = self._run_recorders.get(state.workflow_id)
+        if recorder is None:
+            recorder = RunRecorder(
+                state.workflow_id, project_id=state.project_id,
+                session_id=str(state.execution_session_id or ""),
+                kind="workflow", strict=False,
+            )
+            self._run_recorders[state.workflow_id] = recorder
+        return recorder
+
     def _event(self, state: WorkflowState, kind: str, **payload: Any) -> None:
         # LangGraph Send runs subagents concurrently. Serialize the bounded
         # event ledger so live UI polling and durable snapshots never observe
@@ -2591,6 +2612,23 @@ class GameWorkflowManager:
             if is_terminal_status(state.status):
                 # 终态后实时环不再需要（完整 trace 已随 subagent_complete 落台账）
                 self._step_rings.pop(state.workflow_id, None)
+        try:
+            recorder = self._run_recorder(state)
+            if state.status == "interrupted":
+                recorder.event("workflow.interrupted", {
+                    "reason": state.interrupt_reason, "event_kind": kind,
+                }, event_id=f"{state.workflow_id}:event:{event['seq']}:interrupted")
+            elif is_terminal_status(state.status):
+                recorder.event("workflow.completed", {
+                    "ok": is_successful_status(state.status), "status": state.status,
+                    "event_kind": kind,
+                }, event_id=f"{state.workflow_id}:event:{event['seq']}:terminal")
+            else:
+                recorder.event("workflow.phase.changed", {
+                    "status": state.status, "phase": state.phase, "event_kind": kind,
+                }, event_id=f"{state.workflow_id}:event:{event['seq']}")
+        except Exception:
+            pass
 
     def _workflow_hook(self, state: WorkflowState, kind: str, **payload: Any) -> None:
         """Run a lifecycle hook with the workflow's explicit failure policy."""

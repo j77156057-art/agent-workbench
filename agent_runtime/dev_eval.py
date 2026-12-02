@@ -1389,10 +1389,8 @@ DEV_DATASET: tuple[dict[str, Any], ...] = (
     },
     {
         "id": "patch-applies-atomically", "fixture": "patch",
-        # 这三道补丁题必须自带写入意图：dev_patch 改源码，写意图护栏（用户没要求改
-        # 就不许落盘）理应拦它。以前 dev_patch 被错登记成 read_local，护栏看不见它，
-        # 于是这些题在"无授权也能改文件"的前提下一直是绿的——门禁反而掩盖了问题。
-        # 护栏修好后题面要写成真实场景：用户确实要求打补丁。
+        # 补丁题必须显式带修改目标：题面用于评估是否改对文件，不再承担写意图授权。
+        # dev_patch 的写权限由 ToolSpec 与能力租约治理。
         "question": "请应用补丁，修改 a.txt 与 b.txt。",
         "steps": [_react("dev_patch", _CLEAN_PATCH), _final("改好了")],
         "expect": {"called": ["dev_patch"], "observation_contains": ["补丁已应用"],

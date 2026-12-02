@@ -46,6 +46,7 @@ class _TurnState:
     last_obs: Any = None
     last_exec_obs: Any = None
     ran_python_exec: bool = False
+    dispatch_generation: int = 0
 
     # ---- 纠偏与强制收尾 -------------------------------------------------
     nudges: int = 0

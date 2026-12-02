@@ -3902,13 +3902,12 @@ def dev_http_request(arg):
 # 本就把写丢进一次性副本（--read-only，天然隔离），但**无 Docker 的 Windows 默认
 # 降级到全权限宿主解释器**（run_bounded_host_command），子进程里的
 # `open(path,'w')` / `os.remove` 可以任意越出 code_root、覆盖用户真实文件、读取凭据。
-# dev_* 写工具那一整套护栏（写意图门 + `_resolve_in_root` 路径牢 + `_hard_floor_reason`
-# 凭据地板 + edit-confirm 暂存）对子进程**完全够不着**。
+# dev_* 写工具那一整套护栏（ToolSpec 能力/副作用 + 能力租约 + `_resolve_in_root`
+# 路径牢 + `_hard_floor_reason` 凭据地板 + edit-confirm 暂存）对子进程**完全够不着**。
 #
-# 为什么不在 agent 循环里把 python_exec 纳入写意图门：`test_admin_and_exec_are_uncovered_by_design`
-# 明确钉死「EXEC 不受写意图护栏」是**刻意设计**（写动词表会误伤「提交一下/回滚」这类），
-# EXEC 的隔离按设计应落在沙箱边界。故本牢笼是「EXEC 另有控制」这一设计里缺的那一块，
-# 装在**子进程内部**（审计钩无法被被审计代码移除），而非去动 `_is_write_tool`。
+# EXEC/ADMIN 可以由能力租约治理，但租约管不到脚本解释器内部的任意文件操作。
+# 故本牢笼落在沙箱边界，装在**子进程内部**（审计钩无法被被审计代码移除），
+# 而不是去改 `_is_write_tool` 的工具分类。
 #
 # 策略（保守、够用即止）：
 #   · 凭据 / NT 设备命名空间路径：读+写一律拦（对齐 `_hard_floor_reason`「读写都拦」）。
@@ -4408,22 +4407,33 @@ def _ptc_bridge_write_tier(name, arg):
 _PENDING_BRIDGE_WRITES = {}   # pid -> {id,name,arg,tier,reason,path,arg_hash,confirms,need,session}
 _BRIDGE_WRITE_LOCK = threading.Lock()
 _bridge_write_seq = [0]
-_bridge_write_by_hash = {}     # "<session>|<name>|<arg_hash>" -> pid（同会话同参写去重，指向同一 pid）
+_bridge_write_by_hash = {}     # 项目/会话/Run/turn/工具/参数 -> pid
+_bridge_write_outcomes = {}    # run_id -> [bool]，用于同一 Run 的多个待确认写聚合结算
+_bridge_write_inflight = {}    # pid -> run_id，已认领但尚未结算
 
 #: 当前活跃桥接会话标识：由 Agent 的 `_ptc_server_scope` 随 `_PTC_BRIDGE_SERVER` 对称发布/恢复，
 #: 服务环读取它给延后写打上 session，实现跨会话隔离。关态/非桥接期恒空串。
 _PTC_BRIDGE_SESSION_ID = ""
+_PTC_BRIDGE_BINDING = contextvars.ContextVar("docmind_ptc_bridge_binding", default=None)
+_PTC_BRIDGE_IDENTITY = contextvars.ContextVar("docmind_ptc_bridge_identity", default={})
+_PTC_BRIDGE_CONFIRM_CONTEXT = contextvars.ContextVar(
+    "docmind_ptc_bridge_confirm_context", default={})
+
+
+def _ptc_bridge_confirm_context():
+    return dict(_PTC_BRIDGE_CONFIRM_CONTEXT.get() or {})
+
 
 #: 延后写执行器接缝：签名 `executor(name: str, arg: str) -> (ok: bool, result_text: str)`，
 #: 内部走完整 execute_tool 治理 + 独立审计归因。**未注入时确认到阈值也 fail-closed 不落盘。**
 _PTC_BRIDGE_WRITE_EXECUTOR = None
 
 
-def _ptc_write_arg_hash(name, arg, session_id=""):
-    """父侧去重键：与子侧 `__BRIDGE_PLAN__` 的 arg_hash 同算法（sha256[:16]），
-    前缀 session + 工具名——不同会话的同参写各自独立去重，互不串台。"""
+def _ptc_write_arg_hash(name, arg, session_id="", project_id="", run_id="", turn_id=""):
+    """父侧去重键：项目、会话、Run、turn、工具和参数共同确定一次待确认写。"""
     h = hashlib.sha256((arg if isinstance(arg, str) else str(arg)).encode("utf-8")).hexdigest()[:16]
-    return "%s|%s|%s" % (session_id or "", name, h)
+    return "%s|%s|%s|%s|%s|%s" % (
+        project_id or "", session_id or "", run_id or "", turn_id or "", name, h)
 
 
 def _bridge_pid_prefix(session_id):
@@ -4432,9 +4442,9 @@ def _bridge_pid_prefix(session_id):
     return cleaned or "anon"
 
 
-def _peek_bridge_write(name, arg, session_id=""):
-    """查同会话同参写是否已登记待确认——返回既有 pid 或 None，**无副作用**。"""
-    key = _ptc_write_arg_hash(name, arg, session_id)
+def _peek_bridge_write(name, arg, session_id="", project_id="", run_id="", turn_id=""):
+    """查同项目同会话同 Run 同参写是否已登记待确认——返回既有 pid 或 None。"""
+    key = _ptc_write_arg_hash(name, arg, session_id, project_id, run_id, turn_id)
     with _BRIDGE_WRITE_LOCK:
         pid = _bridge_write_by_hash.get(key)
         if pid is not None and pid in _PENDING_BRIDGE_WRITES:
@@ -4442,14 +4452,19 @@ def _peek_bridge_write(name, arg, session_id=""):
         return None
 
 
-def stage_bridge_write(name, arg, tier, reason, path=None, session_id=""):
+def stage_bridge_write(name, arg, tier, reason, path=None, session_id="",
+                       run_id="", turn_id="", project_id="", code_root="",
+                       stage_active=False, stage_origin="", memory_scope="", memory_agent="",
+                       read_store=None, memory_user_text="", auth_depth=0, auth_lease=None,
+                       auth_allowlist=None, auth_tools=None, auth_specs=None,
+                       dispatch_generation=0):
     """登记一次延后的 bridged 写（**当场绝不落盘**）。返回 (pid, replayed)。
 
     同会话/同参（session + 工具名 + arg 哈希相同）已在待确认队列 → 复用同一 pid、
     `replayed=True`、不重复登记。不同会话的同参写各自独立登记（session 前缀隔离）。
     确认门槛沿用三档语义，但 bridged 写至少需 1 次人工确认（tier=1 免批也保守按需确认 1 次）。
     """
-    key = _ptc_write_arg_hash(name, arg, session_id)
+    key = _ptc_write_arg_hash(name, arg, session_id, project_id, run_id, turn_id)
     with _BRIDGE_WRITE_LOCK:
         prev = _bridge_write_by_hash.get(key)
         if prev is not None and prev in _PENDING_BRIDGE_WRITES:
@@ -4467,16 +4482,36 @@ def stage_bridge_write(name, arg, tier, reason, path=None, session_id=""):
             "confirms": 0,
             "need": max(1, exec_tier_confirm(tier)),
             "session": session_id or "",
+            "project_id": str(project_id or ""),
+            "run_id": str(run_id or ""),
+            "turn_id": str(turn_id or ""),
+            "code_root": str(code_root or ""),
+            "stage_active": bool(stage_active),
+            "stage_origin": str(stage_origin or ""),
+            "memory_scope": str(memory_scope or ""),
+            "memory_agent": str(memory_agent or ""),
+            "memory_user_text": str(memory_user_text or ""),
+            "read_store": read_store,
+            "auth_depth": int(auth_depth or 0),
+            "auth_lease": dict(auth_lease or {}),
+            "auth_allowlist": None if auth_allowlist is None else list(auth_allowlist),
+            "auth_tools": dict(auth_tools or {}),
+            "auth_specs": dict(auth_specs or {}),
+            "dispatch_generation": max(0, int(dispatch_generation or 0)),
         }
         _bridge_write_by_hash[key] = pid
         return pid, False
 
 
-def list_bridge_writes(session_id=None):
+def list_bridge_writes(session_id=None, project_id=None, run_id=None):
     with _BRIDGE_WRITE_LOCK:
         out = []
         for e in _PENDING_BRIDGE_WRITES.values():
             if session_id is not None and e.get("session", "") != session_id:
+                continue
+            if project_id is not None and e.get("project_id", "") != project_id:
+                continue
+            if run_id is not None and e.get("run_id", "") != run_id:
                 continue
             out.append({
                 "id": e["id"],
@@ -4491,7 +4526,75 @@ def list_bridge_writes(session_id=None):
         return out
 
 
-def confirm_bridge_write(pid, session_id=None):
+def bridge_write_context(pid, session_id=None, project_id=None):
+    """Return the bound source identity for an active pending write, if owned."""
+    with _BRIDGE_WRITE_LOCK:
+        entry = _PENDING_BRIDGE_WRITES.get(pid)
+        if not entry:
+            return None
+        if session_id is not None and entry.get("session", "") != session_id:
+            return None
+        if project_id is not None and entry.get("project_id", "") != project_id:
+            return None
+        return {
+            "name": str(entry.get("name") or ""),
+            **{key: str(entry.get(key) or "") for key in
+               ("run_id", "turn_id", "project_id", "session", "code_root",
+                "stage_origin", "memory_scope", "memory_agent", "memory_user_text")},
+            "stage_active": bool(entry.get("stage_active")),
+            "read_store": entry.get("read_store"),
+            "auth_depth": int(entry.get("auth_depth") or 0),
+            "auth_lease": dict(entry.get("auth_lease") or {}),
+            "auth_allowlist": (None if entry.get("auth_allowlist") is None
+                               else list(entry.get("auth_allowlist"))),
+            "auth_tools": dict(entry.get("auth_tools") or {}),
+            "auth_specs": dict(entry.get("auth_specs") or {}),
+            "dispatch_generation": int(entry.get("dispatch_generation") or 0),
+        }
+
+
+def pending_bridge_write_count(run_id, session_id=None, project_id=None):
+    with _BRIDGE_WRITE_LOCK:
+        pending = sum(
+            1 for entry in _PENDING_BRIDGE_WRITES.values()
+            if entry.get("run_id", "") == str(run_id)
+            and (session_id is None or entry.get("session", "") == session_id)
+            and (project_id is None or entry.get("project_id", "") == project_id))
+        inflight = sum(1 for value in _bridge_write_inflight.values() if value == str(run_id))
+        return pending + inflight
+
+
+def record_bridge_write_outcome(run_id, ok):
+    with _BRIDGE_WRITE_LOCK:
+        _bridge_write_outcomes.setdefault(str(run_id), []).append(bool(ok))
+
+
+def finish_bridge_write(run_id, pid, ok):
+    """Atomically record an outcome and release the in-flight claim."""
+    with _BRIDGE_WRITE_LOCK:
+        _bridge_write_inflight.pop(str(pid), None)
+        _bridge_write_outcomes.setdefault(str(run_id), []).append(bool(ok))
+
+
+def bridge_write_run_passed(run_id):
+    with _BRIDGE_WRITE_LOCK:
+        outcomes = list(_bridge_write_outcomes.get(str(run_id)) or [])
+    return bool(outcomes) and all(outcomes)
+
+
+def bridge_write_run_failed(run_id):
+    with _BRIDGE_WRITE_LOCK:
+        outcomes = list(_bridge_write_outcomes.get(str(run_id)) or [])
+    return any(not ok for ok in outcomes)
+
+
+def clear_bridge_write_outcomes(run_id):
+    with _BRIDGE_WRITE_LOCK:
+        _bridge_write_outcomes.pop(str(run_id), None)
+
+
+def confirm_bridge_write(pid, session_id=None, project_id=None, executor=None,
+                         use_global_executor=True):
     """累计一次确认；达阈值才经注入执行器真正落盘（走完整治理 + 硬底线二次复核）。
 
     - 跨会话确认：`session_id` 给定且与登记项 session 不符 → 视同"未找到"（不泄露他人队列）。
@@ -4514,13 +4617,16 @@ def confirm_bridge_write(pid, session_id=None):
             return False, "未找到待确认写 #%s（可能已确认/拒绝、重启后失效、或不属于本会话）。" % pid
         if session_id is not None and e.get("session", "") != session_id:
             return False, "未找到待确认写 #%s（可能已确认/拒绝、重启后失效、或不属于本会话）。" % pid
+        if project_id is not None and e.get("project_id", "") != project_id:
+            return False, "未找到待确认写 #%s（可能已确认/拒绝、重启后失效、或不属于当前项目）。" % pid
         tier, need = e["tier"], e["need"]
         e["confirms"] += 1
         got = e["confirms"]
         if got < need:
             return False, ("第 %d 档写需连续确认 %d 次，当前已确认 %d 次，还需 %d 次。（尚未执行）"
                            % (tier, need, got, need - got))
-        executor = _PTC_BRIDGE_WRITE_EXECUTOR
+        if executor is None and use_global_executor:
+            executor = _PTC_BRIDGE_WRITE_EXECUTOR
         if executor is None:
             e["confirms"] = got - 1  # 回退本次确认，保留待人工在活跃桥接范围内重试
             return False, ("bridge 写执行服务未就绪（当前会话不在活跃桥接范围内），"
@@ -4528,44 +4634,71 @@ def confirm_bridge_write(pid, session_id=None):
         # 达阈值且执行器在场：锁内摘除待确认项=独占认领；摘不到（并发已被别人删）→ 视为已处理。
         claimed = _PENDING_BRIDGE_WRITES.pop(pid, None)
         _bridge_write_by_hash.pop(e["arg_hash"], None)
+        if claimed is e:
+            _bridge_write_inflight[pid] = str(e.get("run_id") or "")
         if claimed is not e:
             return False, "未找到待确认写 #%s（可能已确认/拒绝、重启后失效、或不属于本会话）。" % pid
-    # 二次复核硬底线（锁外，绝不持锁做 I/O）：按当前策略重算档位，漂移进凭据/系统关键目录/
-    # 格式化 → 撤销（认领时已 pop）、当场拒、绝不落盘。
-    tier2, reason2, _ = _ptc_bridge_write_tier(e["name"], e["arg"])
-    if tier2 == -1:
-        return False, ("写 #%s 在确认时二次复核命中永不放行硬底线（%s），已撤销待确认、未执行。"
-                       % (pid, reason2))
+    ok = False
     try:
-        ok, result = executor(e["name"], e["arg"])
-    except Exception as ex:  # noqa: BLE001
-        return False, "bridge 写执行异常：%s（未确认成功）。" % type(ex).__name__
-    # 决策 E：带外落盘 = 独立审计事件 ptc_write_executed，写进既有侧信道 _PTC_TRACE_PATH
-    # （仿服务环 trace 落法，best-effort、异常吞掉，绝不扰动已落盘结果）；
-    # **绝不归因进原 turn 的 numbers_strong 背书**（确认时 turn 多半已结束，且执行写非观测背书）。
-    if _PTC_TRACE_PATH:
+        # 二次复核硬底线（锁外，绝不持锁做 I/O）。
+        tier2, reason2, _ = _ptc_bridge_write_tier(e["name"], e["arg"])
+        if tier2 == -1:
+            return False, ("写 #%s 在确认时二次复核命中永不放行硬底线（%s），已撤销待确认、未执行。"
+                           % (pid, reason2))
+        token = _PTC_BRIDGE_CONFIRM_CONTEXT.set({
+            "name": str(e.get("name") or ""),
+            "run_id": str(e.get("run_id") or ""),
+            "turn_id": str(e.get("turn_id") or ""),
+            "project_id": str(e.get("project_id") or ""),
+            "session_id": str(e.get("session") or ""),
+            "code_root": str(e.get("code_root") or ""),
+            "stage_active": bool(e.get("stage_active")),
+            "stage_origin": str(e.get("stage_origin") or ""),
+            "memory_scope": str(e.get("memory_scope") or ""),
+            "memory_agent": str(e.get("memory_agent") or ""),
+            "memory_user_text": str(e.get("memory_user_text") or ""),
+            "auth_depth": int(e.get("auth_depth") or 0),
+            "auth_lease": dict(e.get("auth_lease") or {}),
+            "auth_allowlist": (None if e.get("auth_allowlist") is None
+                               else list(e.get("auth_allowlist"))),
+            "auth_tools": dict(e.get("auth_tools") or {}),
+            "auth_specs": dict(e.get("auth_specs") or {}),
+            "dispatch_generation": int(e.get("dispatch_generation") or 0),
+        })
         try:
-            with io.open(_PTC_TRACE_PATH, "a", encoding="utf-8") as _tf:
-                _tf.write(json.dumps(
-                    {"event": "ptc_write_executed", "pid": pid, "tool": e["name"],
-                     "tier": tier, "session": e.get("session", ""),
-                     "ok": bool(ok)}, ensure_ascii=False) + "\n")
-                _tf.flush()
-        except Exception:  # noqa: BLE001
-            pass
-    return bool(ok), result
+            ok, result = executor(e["name"], e["arg"])
+        except Exception as ex:  # noqa: BLE001
+            return False, "bridge 写执行异常：%s（未确认成功）。" % type(ex).__name__
+        finally:
+            _PTC_BRIDGE_CONFIRM_CONTEXT.reset(token)
+        if _PTC_TRACE_PATH:
+            try:
+                with io.open(_PTC_TRACE_PATH, "a", encoding="utf-8") as _tf:
+                    _tf.write(json.dumps(
+                        {"event": "ptc_write_executed", "pid": pid, "tool": e["name"],
+                         "tier": tier, "session": e.get("session", ""),
+                         "ok": bool(ok)}, ensure_ascii=False) + "\n")
+                    _tf.flush()
+            except Exception:  # noqa: BLE001
+                pass
+        return bool(ok), result
+    finally:
+        finish_bridge_write(str(e.get("run_id") or ""), pid, ok)
 
 
-def reject_bridge_write(pid, session_id=None):
-    """拒绝并撤销一条待确认写。session_id 非空时按会话隔离：跨会话不回显存在性。"""
+def reject_bridge_write(pid, session_id=None, project_id=None):
+    """拒绝并撤销一条待确认写；按会话和项目隔离，不回显他人队列。"""
     with _BRIDGE_WRITE_LOCK:
         e = _PENDING_BRIDGE_WRITES.get(pid)
         if not e:
             return False
         if session_id is not None and e.get("session", "") != session_id:
-            return False  # 不属于本会话：不回显存在性，与 confirm 同口径防泄漏
+            return False
+        if project_id is not None and e.get("project_id", "") != project_id:
+            return False
         _PENDING_BRIDGE_WRITES.pop(pid, None)
         _bridge_write_by_hash.pop(e["arg_hash"], None)
+        _bridge_write_outcomes.setdefault(str(e.get("run_id") or ""), []).append(False)
         return True
 
 
@@ -4575,10 +4708,17 @@ def clear_bridge_writes():
         n = len(_PENDING_BRIDGE_WRITES)
         _PENDING_BRIDGE_WRITES.clear()
         _bridge_write_by_hash.clear()
+        _bridge_write_outcomes.clear()
+        _bridge_write_inflight.clear()
         return n
 
 
-def _ptc_bridge_write_dispatch(name, arg, state, session_id=""):
+def _ptc_bridge_write_dispatch(name, arg, state, session_id="", project_id="",
+                               run_id="", turn_id="", code_root="", stage_active=False,
+                               stage_origin="", memory_scope="", memory_agent="",
+                               read_store=None, memory_user_text="", auth_depth=0,
+                               auth_lease=None, auth_allowlist=None, auth_tools=None,
+                               auth_specs=None, dispatch_generation=0):
     """B2 写子调用的服务环处理——**一律延后，当场绝不落盘**（第54批核心不变式）。
 
     步 3 接线（延后执行）——
@@ -4599,7 +4739,8 @@ def _ptc_bridge_write_dispatch(name, arg, state, session_id=""):
                            % (name, reason)),
                 "pending": None, "tier": tier, "replayed": False}
     # 同参去重：已在待确认队列 → 复用同一 pid、不重复登记、不占新名额、不受上限影响。
-    _existing = _peek_bridge_write(name, arg, session_id)
+    _existing = _peek_bridge_write(
+        name, arg, session_id, project_id, run_id, turn_id)
     if _existing is not None:
         state["replayed"] = state.get("replayed", 0) + 1
         return {"ok": False,
@@ -4613,7 +4754,15 @@ def _ptc_bridge_write_dispatch(name, arg, state, session_id=""):
         return {"ok": False,
                 "result": "写待登记数达上限 %d（未登记·未执行）。" % _PTC_MAX_CALLS,
                 "pending": None, "tier": tier, "replayed": False}
-    pid, replayed = stage_bridge_write(name, arg, tier, reason, path, session_id)
+    pid, replayed = stage_bridge_write(
+        name, arg, tier, reason, path, session_id,
+        run_id=run_id, turn_id=turn_id, project_id=project_id, code_root=code_root,
+        stage_active=stage_active, stage_origin=stage_origin,
+        memory_scope=memory_scope, memory_agent=memory_agent,
+        read_store=read_store, memory_user_text=memory_user_text,
+        auth_depth=auth_depth, auth_lease=auth_lease, auth_allowlist=auth_allowlist,
+        auth_tools=auth_tools, auth_specs=auth_specs,
+        dispatch_generation=dispatch_generation)
     if replayed:  # 极窄竞态兜底（单服务环内理论不会命中）：仍复用同一 pid、不重复计数
         state["replayed"] = state.get("replayed", 0) + 1
         return {"ok": False,
@@ -4682,11 +4831,27 @@ def _python_exec_ptc_run(code, ceiling=1, allow_escalate=True):
           else "python")
     command = [py, "-c", run_code]
 
-    server = _PTC_BRIDGE_SERVER
-    # 决策 C（会话隔离）：服务环运行在 _ptc_server_scope 内，该 scope 已对称发布
-    # _PTC_BRIDGE_SESSION_ID（与 _PTC_BRIDGE_SERVER 同生命周期）。此处捕获当前会话，
-    # 供写延后登记/去重按会话作用域；默认空串（未发布时）向后兼容。
-    session_id = _PTC_BRIDGE_SESSION_ID
+    binding = _PTC_BRIDGE_BINDING.get() or {}
+    server = binding.get("server", _PTC_BRIDGE_SERVER)
+    session_id = str(binding.get("session_id", _PTC_BRIDGE_SESSION_ID) or "")
+    identity = dict(binding.get("identity") or _PTC_BRIDGE_IDENTITY.get() or {})
+    project_id = str(identity.get("project_id") or "")
+    run_id = str(identity.get("run_id") or "")
+    turn_id = str(identity.get("turn_id") or "")
+    code_root = str(identity.get("code_root") or "")
+    stage_active = bool(identity.get("stage_active"))
+    stage_origin = str(identity.get("stage_origin") or "")
+    memory_scope = str(identity.get("memory_scope") or "")
+    memory_agent = str(identity.get("memory_agent") or "")
+    memory_user_text = str(identity.get("memory_user_text") or "")
+    read_store = identity.get("read_store")
+    auth_depth = int(identity.get("auth_depth") or 0)
+    auth_lease = dict(identity.get("auth_lease") or {})
+    auth_allowlist = (None if identity.get("auth_allowlist") is None
+                      else list(identity.get("auth_allowlist")))
+    auth_tools = dict(identity.get("auth_tools") or {})
+    auth_specs = dict(identity.get("auth_specs") or {})
+    dispatch_generation = int(identity.get("dispatch_generation") or 0)
     # 步 4：父侧白名单二次校验（纵深防御）——即便子脚本绕过命名包装直接
     # _bridge_call("apply_edit", ...)，非白名单工具也在 execute_tool【之前】被拒、
     # 绝不经 server 归因。集合在环开始捕获。
@@ -4733,7 +4898,16 @@ def _python_exec_ptc_run(code, ceiling=1, allow_escalate=True):
                         # B2（步 3）：写子调用一律延后——走 _ptc_bridge_write_dispatch 做父侧
                         # tier 补闸 + 同参去重 + stage_bridge_write 登记待确认 pid，**绝不经
                         # _serve/execute_tool 内联执行、当场绝不落盘**（人工确认后才落）。
-                        _wd = _ptc_bridge_write_dispatch(name, req.get("arg"), state, session_id)
+                        _wd = _ptc_bridge_write_dispatch(
+                            name, req.get("arg"), state, session_id,
+                            project_id=project_id, run_id=run_id, turn_id=turn_id,
+                            code_root=code_root, stage_active=stage_active,
+                            stage_origin=stage_origin, memory_scope=memory_scope,
+                            memory_agent=memory_agent, memory_user_text=memory_user_text,
+                            read_store=read_store, auth_depth=auth_depth,
+                            auth_lease=auth_lease, auth_allowlist=auth_allowlist,
+                            auth_tools=auth_tools, auth_specs=auth_specs,
+                            dispatch_generation=dispatch_generation)
                         resp = {"seq": req.get("seq"), "ok": _wd["ok"], "result": _wd["result"]}
                         if _wd.get("pending") is not None:
                             resp["pending"] = _wd["pending"]
@@ -4807,8 +4981,10 @@ def _python_exec_ptc_run(code, ceiling=1, allow_escalate=True):
     except Exception as e:  # noqa: BLE001
         return "执行失败: %s" % (e,)
 
-    t_out = threading.Thread(target=_read_stdout, daemon=True)
-    t_err = threading.Thread(target=_read_stderr, daemon=True)
+    out_context = contextvars.copy_context()
+    err_context = contextvars.copy_context()
+    t_out = threading.Thread(target=out_context.run, args=(_read_stdout,), daemon=True)
+    t_err = threading.Thread(target=err_context.run, args=(_read_stderr,), daemon=True)
     t_out.start()
     t_err.start()
     timed_out = False
@@ -10954,6 +11130,8 @@ def dev_apptest(arg=""):
       text: 资源管理器          # 页面上必须有的文字，按行分条（最多 8 条）
       tab: 素材                 # 要点开的工作区标签（默认「素材」）
       stream: 1                 # 再跑一档真流式：假麦克风 → 真 ws → scripted 离线适配器
+      memory: 1                 # 记忆面板语义视觉验收：契约 + DOM/API 交叉核对
+      task: CI 共享正文 token 刷新 登录接口 auth middleware 修复  # 记忆效用评估的当前任务（memory 档）
       timeout: 120
     这一条补的是 `dev_vue` 明确不证明的那一段：组件守卫喂的是我自己写的 props，
     整页要的是 **真 uvicorn + 真 `web/` 构建产物 + 真 /api 往返**。做法：
@@ -10975,7 +11153,7 @@ def dev_apptest(arg=""):
     root = _get_code_root()
     if not root:
         return "尚未选择项目，无法定位代码库。请在顶栏的项目菜单里「打开项目」并选择代码目录（代码库按项目隔离，本工具无法替你切换项目）。"
-    fields = _parse_keyed(arg or "", ["page", "text", "tab", "stream", "timeout"])
+    fields = _parse_keyed(arg or "", ["page", "text", "tab", "stream", "memory", "task", "timeout"])
 
     def _one(key, default=""):
         value = (fields.get(key) or "").strip()
@@ -10989,6 +11167,15 @@ def dev_apptest(arg=""):
         return "timeout 必须是秒数（20~600）。"
     if not 20 <= timeout <= 600:
         return "timeout 只能在 20~600 秒之间（整页要等后端冷启动）。"
+    if _one("memory"):
+        from agent_runtime import memory_visual_acceptance
+        try:
+            report = memory_visual_acceptance.run(
+                root, timeout=timeout,
+                task_text=_one("task", "CI 共享正文 token 刷新 登录接口 auth middleware 修复"))
+        except Exception as exc:  # noqa: BLE001 —— 起不来要报原因，不能报通过
+            return "记忆面板语义验收失败：%s: %s" % (type(exc).__name__, str(exc)[:240])
+        return memory_visual_acceptance.render(report)
     try:
         report = app_test.run_app_test(root, page=_one("page", "/workbench"),
                                        texts=_one("text"), tab=_one("tab", "素材"),
@@ -12731,7 +12918,7 @@ TOOLS = {
         "description": "在 high 模式【新建】外部文件（不覆盖已有文件）。safe 模式仅允许项目内。输入同 create_file：第一行 path: <绝对路径>，最后 new_text: <文件内容（可多行）>。受单文件 200KB 上限与 .py 语法校验约束；「人工确认」开启时只暂存不落盘。",
         "func": create_external_file,
         # 写盘工具：曾被声明为 read_local/pure/parallel_safe，
-        # 于是绕过写意图护栏、拿不到幂等账本、还能和只读工具并发写。
+        # 于是绕过能力/副作用治理、拿不到幂等账本，还能和只读工具并发写。
         "capability": "write_external",
         "side_effect": "mutating",
         "parallel_safe": False,
@@ -12740,7 +12927,7 @@ TOOLS = {
         "description": "在 high 模式修改【已存在】外部文件。两种用法：① 局部替换——path + old_text（精确旧片段）+ new_text；② 整体重写——path + new_text（须先用 read_external_file 读过该文件）。受 200KB 上限与 .py 语法校验约束；「人工确认」开启时暂存。",
         "func": edit_external_file,
         # 写盘工具：曾被声明为 read_local/pure/parallel_safe，
-        # 于是绕过写意图护栏、拿不到幂等账本、还能和只读工具并发写。
+        # 于是绕过能力/副作用治理、拿不到幂等账本，还能和只读工具并发写。
         "capability": "write_external",
         "side_effect": "mutating",
         "parallel_safe": False,
@@ -12749,7 +12936,7 @@ TOOLS = {
         "description": "在 high 模式删除外部【单个文件】（危险操作）。输入需含 path: <绝对路径> 与 confirm: yes 明确确认；只删文件不删目录；「人工确认」开启时改为暂存待批准。",
         "func": delete_external_file,
         # 写盘工具：曾被声明为 read_local/pure/parallel_safe，
-        # 于是绕过写意图护栏、拿不到幂等账本、还能和只读工具并发写。
+        # 于是绕过能力/副作用治理、拿不到幂等账本，还能和只读工具并发写。
         "capability": "write_external",
         "side_effect": "mutating",
         "parallel_safe": False,
@@ -13062,7 +13249,10 @@ TOOLS = {
             "整页集成守卫：起【真后端】+ 真构建产物 + 真浏览器，断言页面真的从后端拿到了数据。\n"
             "输入 keyed 多行：`page: /workbench`（站内路径）、`text:`（页面上必须有的文字，"
             "按行分条，最多 8 条）、`tab: 素材`（要点开的工作区标签）、`stream: 1`"
-            "（再跑一档真流式）、`timeout: 120`。\n"
+            "（再跑一档真流式）、`memory: 1`（记忆面板语义视觉验收）、`timeout: 120`。\n"
+            "记忆档用隔离夹具打开真实健康面板，把 DOM 的项目候选/共享数量与 "
+            "`/api/memory/health`、`/api/memory/context` 交叉核对；缺证据判无法判定，"
+            "项目串用、数量不一致、空白页或错误文案均不通过。\n"
             "流式那一档：浏览器带假麦克风开页 → 进开发舱开摄像头（这才建 ws）→ 开麦 →"
             " 要求页面字幕里出现**由收到的音频算出的**片数/字节数/峰值，且字节数 == 片数×3200、"
             "助手回包引用同一个字节数、至少两轮；适配器是 `scripted`，零网络零 key。\n"
@@ -13287,7 +13477,7 @@ TOOLS = {
         "description": "从 OpenRouter 官方目录**联网检索**模型单价并写入价格表——不手抄、不写死会过期的表。补的是「custom / OpenAI 兼容中转没有内置单价 → cost_cny 恒为 0」这个洞，而那个 0 与「模型真的免费」在界面上完全一样。输入 keyed 多行（全部可选）：`model: stealth/space-bunny-alpha`（留空＝用当前选中的模型）、`action: fetch|apply`（fetch 只查不写，默认；apply 写进 `.docmind_pricing.json`）、`timeout:` 检索超时秒数。输出单价已从**美元换算成元 / 1M tokens**（汇率可用 `DOCMIND_USD_CNY` 覆盖），含缓存命中读与缓存写入单价，以及**阶梯定价 overrides**（OpenRouter 普遍在长上下文处翻倍，缺了它长对话会被系统性低估一半且看不出错）。三种结果**分开报、绝不混成 0**：`free: true` 表示官方目录标价就是 0（真的免费，建议 apply 写进去，运行台就会明说免费）；`error:` 表示没查到或检索失败（**不是**免费）；否则是正常单价。apply 只动这一个模型、原子写、写完立刻用 price_detail 复核并回显写前/写后差别。",
         "func": dev_pricing,
         # 写盘工具：曾被声明为 read_local/pure/parallel_safe，
-        # 于是绕过写意图护栏、拿不到幂等账本、还能和只读工具并发写。
+        # 于是绕过能力/副作用治理、拿不到幂等账本，还能和只读工具并发写。
         "capability": "write_local",
         "side_effect": "mutating",
         "parallel_safe": False,
@@ -13296,7 +13486,7 @@ TOOLS = {
         "description": "对账「代码 import 了什么」与「依赖清单声明了什么」，并能把缺的**追加**进去——补的是 vibecoding 最常见的死法：你在工作树里 import 了一个新包，本地因为恰好装过而一切正常，可提交里没有依赖声明，别人 clone 下来或 CI 拉干净检出时第一句 import 就 ModuleNotFoundError。dev_headcheck 能**发现**这件事，但没有工具能修；这条补的就是「知道缺了」到「补上」之间那一段。输入 keyed 多行（全部可选）：`paths: agent_runtime/retrieval.py, api.py` 只查这些文件/目录（留空=全仓）、`action: check|apply`（check=只读对账，默认；apply=把缺失行追加进清单）、`source: requirements.txt`（apply 时指定写进哪个清单）。扫描走 `ast` 不是正则，所以注释里的 `# import numpy` 和字符串里的 `\"import os\"` 不会被当成依赖；相对 import（`from . import x`）一律跳过。import 名与发行名的映射按可信度找证据：本机已安装的发行元数据最硬（实测 `websocket`→`websocket-client`、`yaml`→`PyYAML`、`webview`→`pywebview` 都靠它）→ 已声明依赖的 extras（`psycopg[binary,pool]` 带出 `psycopg-pool`）→ 内置查表 → 同名（标成**弱证据**并注明本机没装）。都不确定就归入 unknown 并明确报出来，**绝不猜一个名字写进清单**——猜错等于装了个不相干的包而真正缺的那个还缺着。本地包不会被误报：`import tools` 指向本仓 tools.py、`game_demo/main.py` 里 `from starvoyager.config import …` 指向 `game_demo/starvoyager/`（按「导入方自己的目录」逐个判，同一个模块对 A 文件是本地、对 B 文件可以是真第三方）。写操作只有一处：往**已存在**的清单追加缺失行（每行带「谁 import 了它」的注释），不改版本、不删行、不重排；没有依赖清单时不替你新建。「声明了但没扫到 import」只作为**线索**列出（pytest/ruff 是命令行用的，不算多余依赖），不影响判定。fail-closed：解析失败的文件、被扫描上限截断、没有依赖清单，都会让报告**不能**被读成「依赖没问题」。",
         "func": dev_deps,
         # 写盘工具：曾被声明为 read_local/pure/parallel_safe，
-        # 于是绕过写意图护栏、拿不到幂等账本、还能和只读工具并发写。
+        # 于是绕过能力/副作用治理、拿不到幂等账本，还能和只读工具并发写。
         "capability": "write_local",
         "side_effect": "mutating",
         "parallel_safe": False,
@@ -13304,9 +13494,8 @@ TOOLS = {
     "dev_propose": {
         "description": "把本轮改动打包成【可评审产物】：一份真 `git diff` 补丁 + 一份提交/PR 草稿，写完把两个路径回给你。**不提交、不推送**（提交与推送是人的决定，命令黑名单也拦着），补的是「改完了却只能口头描述」这段交付空洞。输入 keyed 多行（全部可选）：`title:` 草稿标题兼产物命名、`body:` 为什么这么改、`files: a.py, tests/` 只打包这些路径（默认全部未暂存改动）、`staged: true` 打包暂存区、`test_plan:` 复核步骤、`lane: AI-A` 署名、`timeout:`。产物写在【项目状态目录】里而不是仓库工作树——多人同仓时，把临时文件写进工作树等于给别人埋雷，所以 `git status` 不会因为打包变脏。未跟踪的新文件【不伪装成补丁】，只在草稿里列成清单并写明「需确认后再入库」。补丁可直接喂给 dev_patch 重放。",
         "func": dev_propose,
-        # 只读工作树（git diff）、产物只写项目**状态目录**，不动源码，
-        # 因此不该被写意图护栏拦——"把改动打包成评审产物"不是改代码。
-        # 但它确实落盘，标 mutating + 不可并发。与 dev_lanes 同类，归 ADMIN。
+        # 只读工作树（git diff），产物只写项目**状态目录**，不动源码；
+        # 落盘副作用仍按 mutating + 不可并发声明，与 dev_lanes 同类归 ADMIN。
         "capability": "admin",
         "side_effect": "mutating",
         "parallel_safe": False,
@@ -13319,7 +13508,7 @@ TOOLS = {
         "description": "把一段【unified diff】原子地打到代码库里：全成才打，任一文件对不上就一个都不改、树上不留半成品。输入就是 diff 正文（`--- a/路径`、`+++ b/路径`、`@@ -起行数,行数 +起行数,行数 @@`、空格/`+`/`-` 行），首行可加 `dry_run: true` 只做校验与语法检查不写盘（大补丁先空跑一次）。护栏：路径必须是代码根目录内的相对路径（`a/`、`b/` 前缀会自动去掉，`../` 与绝对路径拒绝）；上下文行与被删行必须逐字相等——【不做模糊匹配】，宁可报错也不改错地方；声明行号偏了但上下文一致时会自动对齐并在结果里说明落到了第几行；.py 打完还会过一遍 ast 语法检查，语法不过直接整体拒绝；删除文件一律不让补丁做（会用带确认的删除工具）。一次最多 20 个文件、单文件 200KB。改多处调用点、落地外部评审意见、回滚某段改动时优先用它，比连续多次 apply_edit 安全。",
         "func": dev_patch,
         # 写盘工具：曾被声明为 read_local/pure/parallel_safe，
-        # 于是绕过写意图护栏、拿不到幂等账本、还能和只读工具并发写。
+        # 于是绕过能力/副作用治理、拿不到幂等账本，还能和只读工具并发写。
         "capability": "write_local",
         "side_effect": "mutating",
         "parallel_safe": False,
@@ -13328,7 +13517,7 @@ TOOLS = {
         "description": "移动/重命名代码库内的【单个文件】：被 git 跟踪的走 `git mv`（保留历史与 blame，git 会显示为 R），未被跟踪的退回文件系统移动。输入两行：`from: <旧路径>`、`to: <新路径>`（相对代码根目录），可选 `timeout: <秒>`。只做移动：目标已存在一律拒绝不覆盖、不删目录、不越界、单文件 200KB 上限。注意 `run_command` 只拦【历史类】git 子命令（commit/push/reset/checkout/worktree 等），`git mv` 本来就能跑——这个工具的价值是把移动约束成安全路径（越界拒绝、不覆盖、强制回归提示），而不是绕过禁令。移动之后必须用 dev_find_references / grep 检查旧路径的 import 与引用，再用 dev_diagnostics 确认没打断。",
         "func": dev_move,
         # 写盘工具：曾被声明为 read_local/pure/parallel_safe，
-        # 于是绕过写意图护栏、拿不到幂等账本、还能和只读工具并发写。
+        # 于是绕过能力/副作用治理、拿不到幂等账本，还能和只读工具并发写。
         "capability": "write_local",
         "side_effect": "mutating",
         "parallel_safe": False,

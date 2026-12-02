@@ -533,9 +533,12 @@ def run_plan(tasks, runner, synth_runner=None, max_parallel=4, on_event=None,
                              "blocked": [_t["id"] for _t in runnable]})
             break
 
-        _emit("wave", {"wave": len(rounds), "tasks": [t["id"] for t in runnable]})
+        serial_wave = max_parallel <= 1 or any(not t.get("parallel_safe", True) for t in runnable)
+        _emit("wave", {"wave": len(rounds), "tasks": [t["id"] for t in runnable],
+                       "serial": serial_wave})
 
         def _run_one(t):
+            _emit("task_started", {"id": t["id"]})
             ctx = {d: (results.get(d) or {}).get("conclusion", "") for d in t["depends_on"]}
             ctx = {k: v for k, v in ctx.items() if v}
             start = time.monotonic()
@@ -550,16 +553,24 @@ def run_plan(tasks, runner, synth_runner=None, max_parallel=4, on_event=None,
             out["elapsed_ms"] = int((time.monotonic() - start) * 1000)
             return t["id"], out
 
-        with ThreadPoolExecutor(max_workers=min(max_parallel, max(1, len(runnable)))) as ex:
-            # A separate Context is required for each concurrent task; sharing
-            # one Context across running threads raises and loses project scope.
-            futures = [ex.submit(contextvars.copy_context().run, _run_one, t)
-                       for t in runnable]
-            for f in futures:
-                tid, out = f.result()
+        if serial_wave:
+            # 一个不安全任务会让整波失去并行资格；串行也需隔离上下文修改。
+            for t in runnable:
+                tid, out = contextvars.copy_context().run(_run_one, t)
                 results[tid] = out
                 steps_used += int(out.get("steps") or 0)
                 _emit("task", {"id": tid, "status": out.get("status"), "result": out})
+        else:
+            with ThreadPoolExecutor(max_workers=min(max_parallel, max(1, len(runnable)))) as ex:
+                # A separate Context is required for each concurrent task; sharing
+                # one Context across running threads raises and loses project scope.
+                futures = [ex.submit(contextvars.copy_context().run, _run_one, t)
+                           for t in runnable]
+                for f in futures:
+                    tid, out = f.result()
+                    results[tid] = out
+                    steps_used += int(out.get("steps") or 0)
+                    _emit("task", {"id": tid, "status": out.get("status"), "result": out})
         rounds.append([t["id"] for t in runnable])
 
         # A planner/dispatcher is allowed to return a structured task list.

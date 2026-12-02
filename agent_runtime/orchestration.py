@@ -14,6 +14,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from file_locks import cross_process_lock
+from .run_adapters import RunRecorder
 
 _ROOT = Path(".docmind") / "orchestrations"
 _LOCK = threading.RLock()
@@ -142,22 +143,41 @@ def _callbacks(record, agent, turn=None):
     return runner, kwargs
 
 
-def _event(plan_id, kind, payload):
+def _event(plan_id, kind, payload, recorder=None):
     def mutate(record):
-        if kind == "wave":
-            for tid in payload.get("tasks") or []:
-                current = (record["results"].get(tid) or {}).get("status")
-                if current not in {"ok", "failed", "rejected", "skipped", "blocked"}:
-                    record["results"][tid] = {"status": "running", "conclusion": "", "steps": 0, "error": ""}
+        if kind == "task_started":
+            tid = payload["id"]
+            current = (record["results"].get(tid) or {}).get("status")
+            if current not in {"ok", "failed", "rejected", "skipped", "blocked"}:
+                record["results"][tid] = {"status": "running", "conclusion": "", "steps": 0, "error": ""}
         elif kind == "task":
             record["results"][payload["id"]] = payload["result"]
-    return _update(plan_id, mutate)
+    saved = _update(plan_id, mutate)
+    recorder = recorder or RunRecorder(plan_id, project_id=saved.get("project_id", ""),
+                                       session_id=saved.get("session_id", ""), kind="dag", strict=True)
+    if kind == "task_started":
+        tid = payload["id"]
+        recorder.event("dag.node.started", {"node_id": tid},
+                       event_id=f"{plan_id}:node:{tid}:started")
+    elif kind == "task":
+        result = payload.get("result") or {}
+        status = str(result.get("status") or "")
+        event_type = "dag.node.completed" if status in {
+            "ok", "failed", "rejected", "skipped", "blocked", "unknown"
+        } else "dag.node.started"
+        recorder.event(event_type, {
+            "node_id": payload.get("id"), "status": status,
+            "ok": status == "ok", "error": str(result.get("error") or "")[:500],
+        }, event_id=f"{plan_id}:node:{payload.get('id')}:{status or 'running'}")
+    return saved
 
 
-def _execute(record, agent, turn=None):
+def _execute(record, agent, turn=None, recorder=None):
     import orchestrator as _orchestrator
 
     plan_id = record["plan_id"]
+    recorder = recorder or RunRecorder(plan_id, project_id=record.get("project_id", ""),
+                                       session_id=record.get("session_id", ""), kind="dag", strict=True)
     runner, kwargs = _callbacks(record, agent, turn=turn)
     resume = {
         "results": copy.deepcopy(record.get("results") or {}),
@@ -169,7 +189,7 @@ def _execute(record, agent, turn=None):
     }
     report = _orchestrator.run_plan(
         record["tasks"], runner,
-        checkpoint=lambda kind, payload: _event(plan_id, kind, payload),
+        checkpoint=lambda kind, payload: _event(plan_id, kind, payload, recorder=recorder),
         resume=resume, **kwargs)
     report["plan_id"] = plan_id
     if record["kind"] == "task_assist":
@@ -202,6 +222,19 @@ def _execute(record, agent, turn=None):
         saved["final"] = bool(report.get("final"))
         saved["report"] = report
     saved = _update(plan_id, mutate)
+    if status in {"completed", "failed"}:
+        recorder.event("dag.completed", {
+            "ok": status == "completed", "status": status,
+            "final": bool(report.get("final")),
+        })
+    elif status == "waiting_approval":
+        recorder.event("approval.requested", {
+            "status": status, "final": bool(report.get("final")),
+        })
+    elif status == "interrupted":
+        recorder.event("run.interrupted", {
+            "status": status, "final": bool(report.get("final")),
+        })
     return saved
 
 
@@ -219,11 +252,14 @@ def run(agent, kind, tasks, options, turn=None):
         "report": None, "created_at": now, "updated_at": now,
     }
     _write(record)
+    recorder = RunRecorder(plan_id, project_id=record["project_id"],
+                           session_id=record["session_id"], kind="dag", strict=True)
+    recorder.event("run.started", {"kind": kind})
     with _LOCK:
         _AGENTS[plan_id] = agent
         _RUNNING.add(plan_id)
     try:
-        return _execute(record, agent, turn=turn)
+        return _execute(record, agent, turn=turn, recorder=recorder)
     finally:
         with _LOCK:
             _RUNNING.discard(plan_id)
@@ -254,7 +290,11 @@ def resume(plan_id, node, agent=None):
                     result["status"] = "unknown"
                     result["error"] = "进程在节点运行期间退出；结果未知，未自动重跑"
         record = _update(plan_id, prepare)
-        saved = _execute(record, agent)
+        recorder = RunRecorder(plan_id, project_id=record.get("project_id", ""),
+                               session_id=record.get("session_id", ""), kind="dag", strict=True)
+        recorder.event("run.resume_requested", {"node_id": task_id})
+        recorder.event("run.started", {"resumed": True, "node_id": task_id})
+        saved = _execute(record, agent, recorder=recorder)
         return {"ok": True, "plan": saved, "report": saved["report"],
                 "final": bool(saved.get("final"))}
     finally:

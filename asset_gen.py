@@ -533,6 +533,169 @@ def extract_frames(video_path: str, target_fps: int = DEFAULT_FPS,
     return frames, info
 
 
+def _frame_signature(arr):
+    from PIL import Image
+    return Image.fromarray(arr).convert("L").resize((32, 32))
+
+
+def _signature_delta(previous, current):
+    from PIL import ImageChops
+    histogram = ImageChops.difference(previous, current).histogram()
+    return sum(value * count for value, count in enumerate(histogram)) / (255.0 * 1024.0)
+
+
+def _read_keyframe_indices(reader, indices):
+    from PIL import Image
+    frames = []
+    taken = []
+    for index in indices:
+        reader.set_image_index(int(index))
+        frames.append(Image.fromarray(reader.get_next_data()).convert("RGB"))
+        taken.append(int(index))
+    return frames, taken
+
+
+def _read_keyframe_signatures(reader, indices):
+    taken = []
+    signatures = []
+    for index in indices:
+        reader.set_image_index(int(index))
+        signatures.append(_frame_signature(reader.get_next_data()))
+        taken.append(int(index))
+    return taken, signatures
+
+
+def _scan_keyframe_indices(reader, indices):
+    from PIL import Image
+    wanted = {int(index) for index in indices}
+    frames = []
+    taken = []
+    for index, arr in enumerate(reader):
+        if index in wanted:
+            frames.append(Image.fromarray(arr).convert("RGB"))
+            taken.append(index)
+            if len(taken) == len(wanted):
+                break
+    return frames, taken
+
+
+def _scan_keyframe_signatures(reader, indices):
+    wanted = {int(index) for index in indices}
+    taken = []
+    signatures = []
+    for index, arr in enumerate(reader):
+        if index in wanted:
+            signatures.append(_frame_signature(arr))
+            taken.append(index)
+            if len(taken) == len(wanted):
+                break
+    return taken, signatures
+
+
+def extract_keyframes(video_path: str, max_frames: int = 8,
+                      probe_fps: float = 2.0) -> tuple[list, dict]:
+    """覆盖全片的场景自适应关键帧，供视频语义观察而非动画时序重建。"""
+    _ensure_ffmpeg()
+    try:
+        import imageio
+    except Exception as e:
+        raise GenError(f"视频解码组件不可用（imageio 加载失败）：{e}") from e
+    limit = max(1, min(64, int(max_frames or 8)))
+    reader = None
+    try:
+        reader = imageio.get_reader(video_path)
+        md = reader.get_meta_data() or {}
+        src_fps = float(md.get("fps") or 24)
+        if not src_fps or src_fps <= 0:
+            src_fps = 24.0
+        duration = md.get("duration")
+        try:
+            duration = float(duration) if duration is not None else 0.0
+        except (TypeError, ValueError):
+            duration = 0.0
+        if duration <= 0:
+            try:
+                duration = float(reader.count_frames()) / src_fps
+            except Exception:  # noqa: BLE001 —— 读不到帧数时fail-closed
+                duration = 0.0
+        try:
+            total_frames = int(reader.count_frames())
+        except Exception:  # noqa: BLE001 —— 少数封装不提供帧数时退回估算
+            total_frames = int(round(duration * src_fps)) if duration > 0 else 0
+        total_frames = max(0, total_frames)
+        if total_frames <= 0:
+            raise GenError("无法确定视频时长或帧数")
+        if total_frames <= limit:
+            selected = list(range(total_frames))
+            if callable(getattr(reader, "set_image_index", None)):
+                frames, taken = _read_keyframe_indices(reader, selected)
+            else:
+                frames, taken = _scan_keyframe_indices(reader, selected)
+        else:
+            probe_count = min(48, max(8, int(math.ceil(
+                duration * max(0.25, float(probe_fps))))))
+            probe_indices = sorted({
+                round(i * (total_frames - 1) / max(1, probe_count - 1))
+                for i in range(probe_count)
+            })
+            random_access = callable(getattr(reader, "set_image_index", None))
+            if random_access:
+                probe_taken, signatures = _read_keyframe_signatures(reader, probe_indices)
+            else:
+                probe_taken, signatures = _scan_keyframe_signatures(reader, probe_indices)
+            if not signatures:
+                raise GenError("未能从视频中读取探测帧")
+            scores = [0.0]
+            scores.extend(_signature_delta(signatures[i - 1], signatures[i])
+                          for i in range(1, len(signatures)))
+            candidates = {probe_taken[0], probe_taken[-1]}
+            for i in range(1, len(scores) - 1):
+                if scores[i] >= 0.08 and scores[i] >= scores[i - 1] * 1.35 \
+                        and scores[i] >= scores[i + 1] * 1.35:
+                    candidates.add(probe_taken[i])
+            ranked = sorted(candidates - {probe_taken[0], probe_taken[-1]},
+                            key=lambda index: scores[probe_taken.index(index)], reverse=True)
+            selected = {probe_taken[0], probe_taken[-1]}
+            selected.update(ranked[:max(0, limit - 2)])
+            fill = 0
+            while len(selected) < limit:
+                index = round(fill * (total_frames - 1) / max(1, limit - 1))
+                fill += 1
+                selected.add(index)
+                if fill > limit * 4:
+                    break
+            selected = sorted(selected)[:limit]
+            if random_access:
+                frames, taken = _read_keyframe_indices(reader, selected)
+            else:
+                reader.close()
+                reader = imageio.get_reader(video_path)
+                frames, taken = _scan_keyframe_indices(reader, selected)
+        if not frames:
+            raise GenError("未能从视频中抽取到任何关键帧。")
+        timestamp_basis = ("frame_index" if duration <= 0 or
+                           abs(total_frames / src_fps - duration) <= 0.1
+                           else "estimated_average_fps")
+        info = {
+            "src_fps": round(src_fps, 3),
+            "out_fps": round(float(probe_fps), 3),
+            "sampling": "adaptive_scene",
+            "timestamp_basis": timestamp_basis,
+            "duration": round(duration, 3),
+            "src_indices": taken,
+            "timestamps": [round(index / src_fps, 3) for index in taken],
+            "frame_count": len(frames),
+        }
+        return frames, info
+    except GenError:
+        raise
+    except Exception as e:
+        raise GenError(f"无法读取视频关键帧：{e}") from e
+    finally:
+        if reader is not None:
+            reader.close()
+
+
 def build_spritesheet(frames: list) -> tuple[object, int, int, int, int]:
     from PIL import Image
     fw, fh = frames[0].size

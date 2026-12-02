@@ -157,60 +157,19 @@ def test_searching_cannot_widen_a_subagent_allowlist():
 # 保留的边界：检索不是授权
 # --------------------------------------------------------------------------
 
-def test_the_sample_for_this_file_is_actually_denied():
-    """**反向守卫**：样本本身要钉住。
-
-    我第一版拿「改一下 README 里的端口」当未授权样本，而它实测判 **granted** ——
-    断言因此恒真。**恒真守卫说明不了任何事。**
-    """
-    from agent import _WRITE_INTENT_DENIED
-
-    for sample in ("这条能提交吗", "跑一下测试"):
-        assert agent_mod._write_intent(sample) == _WRITE_INTENT_DENIED, (
-            "%r 现在判成 %s —— 本文件用它们当「未授权」样本，"
-            "判据变了会让相关断言恒真" % (sample, agent_mod._write_intent(sample)))
-
-
-def test_the_top_turn_gate_is_removed_and_always_granted():
-    """「留地板、拆其余」：顶层聊天回合的写意图护栏已拆，恒放行。
-
-    纯函数 `_write_intent` 仍把「这条能提交吗」判 denied（分类器没动），但
-    `_intent_for_top_turn` 不再据此拦写——灾难地板改由 tools.py 的路径/凭据/
-    系统目录硬拦兜底，不在这条链上。
-    """
-    a = agent_mod.Agent(llm=_Stub(), tool_registry=dict(tools_mod.TOOLS))
-    from agent import _WRITE_INTENT_DENIED, _WRITE_INTENT_GRANTED
-
-    sample = "这条能提交吗"
-    assert agent_mod._write_intent(sample) == _WRITE_INTENT_DENIED, (
-        "纯函数分类器仍应判 denied（它没被改动）")
+def test_tool_search_does_not_grant_delegated_write_authority():
+    a = agent_mod.Agent(llm=_Stub(), tool_registry=dict(tools_mod.TOOLS), depth=1,
+                        tool_allowlist=["tool_search", "read_file"])
     agent_mod._tool_search("dev_commit")
-    assert a._intent_for_top_turn(sample, "dev_commit") == _WRITE_INTENT_GRANTED, (
-        "护栏已拆：顶层回合恒放行")
-    assert a._intent_for_top_turn("请修改 a.txt", "dev_commit") == _WRITE_INTENT_GRANTED
+    assert a._intent_for_delegated("dev_commit") == agent_mod._WRITE_INTENT_DENIED
+    assert a.capability_lease == {}
 
 
-def test_a_granted_turn_after_searching_still_works():
-    """反向守卫：检索没有把授权**堵死** —— 该放行的仍放行。
-
-    防的是另一个方向：若实现时误把写意图判定也一并拦住，
-    那就是「安全但不可用」，同样是缺陷。
-
-    ⚠ **样本必须是实测 granted 的。** 我第一版用「改吧，把端口改掉」，
-    它实测判 **denied** —— 而那**不是检索造成的**，是已记录的
-    **谓语动词缺口**（裸「改」不在词表，`6069386` 定的限制，
-    见 `docs/write-intent-corpus.md` B 节）。换了实测 granted 的句子。
-    """
+def test_top_level_policy_remains_allowed_after_search_without_minting_a_lease():
     a = agent_mod.Agent(llm=_Stub(), tool_registry=dict(tools_mod.TOOLS))
-    from agent import _WRITE_INTENT_GRANTED
-
-    sample = "改一下端口"
-    assert agent_mod._write_intent(sample) == _WRITE_INTENT_GRANTED, (
-        "样本变了：%r 现在判 %s —— 请换一条实测 granted 的句子"
-        % (sample, agent_mod._write_intent(sample)))
-    agent_mod._tool_search("apply_edit")
-    assert a._intent_for_top_turn(sample, "apply_edit") == _WRITE_INTENT_GRANTED, (
-        "检索之后连明确授权的一轮都拦住了 —— 检索把授权路径堵死了")
+    agent_mod._tool_search("dev_commit")
+    assert a._policy_decide("dev_commit", "message: x").allowed
+    assert a.capability_lease == {}
 
 
 # --------------------------------------------------------------------------

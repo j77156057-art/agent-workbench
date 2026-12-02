@@ -62,7 +62,8 @@ class SessionRestoreTests(unittest.TestCase):
     def test_get_returns_saved_turns(self):
         """造一段历史后 GET 能取回，长度与内容对得上。"""
         turns = [
-            {"user": "玩家受伤数值在哪？", "assistant": "在 player_stats.gd 的 max_health。"},
+            {"user": "玩家受伤数值在哪？", "assistant": "在 player_stats.gd 的 max_health。",
+             "run_id": "run-player-stats"},
             {"user": "那受击逻辑呢？", "assistant": "见 damage_calc.gd::take_damage。"},
         ]
         self.assertTrue(sessions.save(self.sid, turns, "早期摘要"))
@@ -76,6 +77,7 @@ class SessionRestoreTests(unittest.TestCase):
         self.assertEqual(len(got), 2)
         self.assertEqual(got[0]["user"], turns[0]["user"])
         self.assertEqual(got[0]["assistant"], turns[0]["assistant"])
+        self.assertEqual(got[0]["run_id"], "run-player-stats")
         self.assertEqual(got[1]["assistant"], turns[1]["assistant"])
         # ts 由 sessions.save 补全，GET 原样带回
         self.assertTrue(got[0].get("ts"))
