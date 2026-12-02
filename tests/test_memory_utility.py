@@ -53,7 +53,7 @@ class MemoryUtilityRuleTests(unittest.TestCase):
         self.assertIsNone(got["score"])
 
     def test_secret_content_is_suppressed(self):
-        got = assess_rules({"id": "m1", "body": "API_KEY=sk-1234567890abcdef1234567890abcdef"},
+        got = assess_rules({"id": "m1", "body": "API_KEY=sk-1234567890abcdef"},
                            "检查登录接口", project_id="p1")
         self.assertEqual(got["status"], "suppress")
         self.assertEqual(got["reasons"][0]["code"], "sensitive_content")
