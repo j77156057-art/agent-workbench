@@ -671,7 +671,7 @@ POST   /api/memory/reindex
 
 **被自己的量具抓到的两次误判（都是自己造的）**
 
-- 第一版引用扫描在全仓搜目录名，`dist/` 那 4.06 GB **全部**被判「仍被引用 → 保留」，可回收从 4.01 GB 掉到 0.64 GB。唯一命中是 `golden/results_baseline.jsonl` 里的历史评测输出文本 —— 那是**记录不是依赖**，按它判等于给这批副本发永久豁免。于是把引用面收紧到代码/构建定义后缀，并排除数据目录前缀；`tests/fixtures/recorder.py` 这条用例专门钉它（早先用 `.txt` 样本会被后缀规则先判掉，前缀规则等于没测）。
+- 第一版引用扫描在全仓搜目录名，`dist/` 那 4.06 GB **全部**被判「仍被引用 → 保留」，可回收从 4.01 GB 掉到 0.64 GB。唯一命中是 `golden/results_baseline.jsonl` 里的历史评测输出文本 —— 那是**记录不是依赖**，按它判等于给这批副本发永久豁免。于是把引用面收紧到代码/构建定义后缀，并排除数据目录前缀；早期夹具文件（已删除）里的这条用例专门钉它（早先用 `.txt` 样本会被后缀规则先判掉，前缀规则等于没测）。
 - 收紧之后重测，数字又掉了一次（4.01 → 2.69 GB）：`git grep` 显示 `DocMind_p0_000000` 的引用来源是**我自己的测试文件和模块注释**。也就是说，把真实副本名写进代码注释和测试样本，就等于当场给它造了一个依赖。两处都改成占位符名，并把 `tests/` 排除出依赖来源。同一条守卫由 `test_name_appearing_only_in_tests_is_not_a_dependency` 钉住（去掉 `tests/` 前缀后该用例真的会红）。
 
 **最终实测（默认规则 14/14/30 天）**：可回收 **4.01 GB / 44 项**（试做区 0.64 + `dist` 3.37 + 检查点 0.0 —— 检查点最新一批只有 9.2 天，还没到保留期）；`--days 7 --include-orphans` 可到 **6.17 GB / 54 项**。这几个数是快照，`.docmind` 由正在跑的实例继续写入，别当常数引用。
@@ -1125,7 +1125,7 @@ CI 跑 `run_all.py --no-live`，live 变异只记「本环境未验证」，既�
 **电池自己的一个坑**（记下来防止误读结论）：多变异循环里必须以**进入前的干净文本**为底本，不能 `path.read_text()` —— 我这版写了后者，第一个变异把 `--omit` 摘掉后，后面两个变异的锚点就不存在了，输出里显示成「未施加」。它没造成假绿（未施加会被单列），但会把「4 条变异」悄悄报成「2/4 杀死」，读起来像是守卫没牙。
 
 **同一段日志又挖出第四件，加上我自己造的两处误读**（复跑 run 41406783090 之后）：
-- **测试把自己编的假红句子打进了 CI 的测试日志**。`Run full test suite` 步骤里出现过 `"改动行覆盖率 0.0% 低于门槛 90.0%"` —— 那不是门判红，是 `EndToEndRepoTests` 三条用例直接 `cov.main([...])` 而**没接 stdout**，合成夹具（`agent_runtime/mod.py` 改了 5 行全未执行）的报告被原样打印。修法：加 `_main_json()` 收成载荷，既收音又顺手断言 `ok / changed_total / failures / percent`（断言反而变强了）。当前环境对拍：改前泄漏 2 份合成 JSON，改后 0 份。
+- **测试把自己编的假红句子打进了 CI 的测试日志**。`Run full test suite` 步骤里出现过 `"改动行覆盖率 0.0% 低于门槛 90.0%"` —— 那不是门判红，是 `EndToEndRepoTests` 三条用例直接 `cov.main([...])` 而**没接 stdout**，合成夹具（假模块文件改了 5 行全未执行）的报告被原样打印。修法：加 `_main_json()` 收成载荷，既收音又顺手断言 `ok / changed_total / failures / percent`（断言反而变强了）。当前环境对拍：改前泄漏 2 份合成 JSON，改后 0 份。
 - **第三次栽在「用字符串审 shell 步骤」上**：我验证 `--omit` 生效时 `grep -c "Couldn't parse"` 得到 **1**，差点报成「告警没消掉」。那 1 次命中的是**我自己写在那一步里的注释**（GitHub 会把整段 `run:` 脚本连注释一起回显）。换成不可能出现在注释里的签名 `No source for code` 才是 **0** —— 同一条教训在 §16.48 已经记过两次，这轮轮到 grep 命令自己犯。
 - **当前环境全量的 7 条红是我自己配错环境**：那条 lane 我按「少写盘」的想法设了 `DOCMIND_TRACE=0`，而 CI 明写着 `DOCMIND_TRACE: "1"`。7 条全是 `agent_trace.recent(1)[0]` 越界。A/B 当场做完：同一批 7 条 `TRACE=0` → 7 failed、`TRACE=1` → 7 passed。**跑别人的口径之前先抄别人的 env**，否则报出来的红名单要人替你归因。
 - 按 CI 口径的当前环境全量结论：**`Ran 5439 tests in 1313.769s`，除上面那 7 条配置性错误外 0 红**（skipped 17）。本轮新加的启动器用例在 Windows 上真跑通过 —— 那条路径 CI 上 `skipUnless(os.name == 'nt')` 跳过，只有当前环境验得到。
@@ -1191,5 +1191,15 @@ run 41411405586 的 sqlite lane 红了，红在 `Install dependencies`，报的�
 - 整份 sqlite job 日志里 `nvidia_` 出现 **0 次**；第二步的 `Installing collected packages` 清单变成 `sqlite-vec, pypika, proxy_tools, flatbuffers, durationpy, bottle, zstandard, …` —— CUDA 那批**根本没进解析**，也没有任何 `Uninstalling torch` 之类的回换，说明「先 torch 后 requirements」这个顺序按设计生效。
 - `Install dependencies` 步骤的 MB 级下载合计 **3.27 GB → 0.48 GB**（28 条）。改完最大的单件是 `transformers-5.22.1`（13.1 MB），也就是说没有同量级的死重留在树里了。
 - 诚实交代边界：`errno 28` 这次没复现，而**同头提交重跑本来就绿**（run 41411405586 重跑后两条 lane success），所以这条改动消掉的是「每条 lane 拿磁盘余量赌运气」这个风险，不能报成「我把它从红修成绿」。
+
+### 16.53 Plan 审批等待态：无人值守不等于跳过用户审批（2026-11-28）
+
+子代理的写授权/工具审批以前只有 Observation 文本，Plan runner 只收 action/final/error，会把 `needs_confirmation` 当普通完成继续迭代，用户既看不到也答不了。现在 `Turn` 使用线程安全的审批队列：`delegate` 与 `orchestrate` 把子代理的非派发类审批上浮，顺序路径在 observation 后 yield 并立即停止后续工具，并行批次统一排空审批队列后同样停止；Plan `_run_turn` 收到首个事件即关闭生成器，不再消费后续动作。
+
+Plan runner 收到首个 `needs_confirmation` 后持久化 `status/phase=waiting_approval` 与 `pending_confirmation`，停止迭代且线程退出不覆盖该状态；`is_active/status` 仍把等待审批视为占用会话，普通聊天继续 409。`POST /api/plan/decide` 只接受开发台显式 `approved`，批准或拒绝都清空 pending、把用户答复一次性注入下一轮 prompt 后恢复 running。Plan 面板显示审批问题、操作名与批准/拒绝入口；停止 Plan 仍走二次确认。
+
+并发收口使用 `runner_id` 代际、状态文件锁内的 CAS 写回、与聊天共用的跨进程会话租约，以及大小写/长短 ID 无碰撞的组件编码。`status` 在远端仍持租约时不会把 running 误标为 interrupted；旧 runner 的 except/finally 不能覆盖 stopped，也不能摘除新 runner。
+
+验证：`tests/test_plan_runner.py` 覆盖等待期间 iteration 不增长、批准/拒绝答复进入下一轮；`tests/test_plan_api.py` 覆盖 surface、显式决策与透传；`tests/test_subagent_needs_confirmation.py` 覆盖子代理事件上浮。`node verify_plan_ui.mjs` 14 项通过，包含等待态批准与拒绝两条真实点击路径。
 
 

@@ -100,7 +100,7 @@ ECM 的判定步骤完全集成到现有 `agent_eval.py` 打分流程中，只�
 def evidence_checkability(rec, *, root, rev="", judge=None):
     """回答里每条 (文件, 行号) 是否真存在、行号不越界、且含被引符号。返回 checks 列表。"""
     final = _final(rec)                       # 复用 agent_eval.py:39
-    refs = _extract_refs(final)               # 示例：需支持 a.py:12-15 区间，且把 \ 归一为 /
+    refs = _extract_refs(final)               # 示例：需支持 12–15 行区间，且把 \ 归一为 /
     if not refs:
         return [], False                      # scored=False -> 进 unscored
     checks = []
@@ -140,7 +140,7 @@ def test_real_coordinate_with_symbol_passes(root_dir, rev):
     assert scored and len(checks) == 1 and checks[0]["ok"]
 
 def test_line_out_of_range_fails(root_dir, rev):
-    rec = {"id": "X2", "final": "见 agent_eval.py:99999"}   # 示例坐标，故意越界
+    rec = {"id": "X2", "final": "见 agent_eval.py:<故意越界行号>"}   # 示例坐标，故意越界
     checks, _ = evidence_checkability(rec, root=root_dir, rev=rev)
     assert checks and not checks[0]["ok"] and "越界" in checks[0]["detail"]
 

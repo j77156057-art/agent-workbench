@@ -65,9 +65,17 @@ Agent 接进真实工程时，栽的是同两个跟头：
 | **E 执行循环** | ReAct + 反思重试、原生 function-calling、plan 模式、风险分档的子代理委派、并行只读批次、DAG 多代理编排与失败重规划 | `agent.py` · `agent_runtime/delegation.py` · `orchestrator.py` |
 | **T 工具注册** | 声明式工具注册表；参数校验、域名白名单、**受控写**（先读后写 + 体积上限 + 语法校验 + 人工确认） | `tools.py` · `agent_runtime/tool_domains.py` |
 | **C 上下文管理** | prompt token 预算、观察截断、轨迹裁剪（保 system 与当前问题）、历史滚动摘要 | `agent.py::_fit_budget` |
-| **S 状态存储** | 逐轮 trace 账本（**只记元数据不记正文**）、会话隔离与持久化、跨重启恢复 | `agent_trace.py` · `sessions.py` |
-| **L 生命周期钩子** | 钩子 / 技能热插拔、人工审批门、按 provider 计价的成本熔断 | `hooks.py` · `skills.py` · `pricing.py` |
-| **V 评估接口** | 黄金题规则打分 + 可选 LLM-judge + **baseline 回归门**（回归即退出码 1） | `agent_eval.py` · `run_golden.py` · `golden/` |
+| **S 状态存储** | 逐轮 trace 账本（**只记元数据不记正文**）、会话隔离与持久化；SQLite WAL 外部 Run 状态机记录事件游标、检查点、工具副作用认领与 outbox，支持多实例并发和续跑代际 | `agent_trace.py` · `sessions.py` · `agent_runtime/run_store.py` |
+| **L 生命周期钩子** | 钩子 / 技能热插拔、人工审批门、按 provider 计价的成本熔断；工具策略经统一网关决策，工具内路径 / DNS / 重定向 / 幂等硬检查继续作为纵深防御 | `hooks.py` · `skills.py` · `pricing.py` · `agent_runtime/policy_gateway.py` |
+| **V 评估接口** | 黄金题规则打分 + 可选 LLM-judge + **baseline 回归门**；统一 `eval-v1` 协议分离规则与模型评审，评审故障为“无法判定”，规则失败不可被翻案 | `agent_eval.py` · `run_golden.py` · `agent_runtime/eval_protocol.py` · `golden/` |
+
+### Harness 控制面与执行体
+
+- **一个策略判定权威**：`PolicyContext` / `ToolCall` / `PolicyDecision` 覆盖顺序、并行、程序化调用（PTC）与写确认；参数哈希和策略包哈希统一计算。白名单、联网、租约、阶段、预算和截止时间都在网关判定，真实路径越界、DNS 解析、重定向、命令黑名单和工具幂等账本不被删除。顶层聊天不再用正则猜写意图；委派层的任何变异工具都只认 `ToolSpec` 白名单与父级能力租约，EXEC/ADMIN 也不例外。顶层父 Agent 只按子代理实际白名单派生租约，子代理不能自行扩权。
+- **一个外部 Run 账本**：`turn_id` 复用为 `run_id`，SSE 帧契约不变。事件按单调 `seq` 追加，写事务使用 `BEGIN IMMEDIATE`；检查点内容寻址去重，dispatch claim 防止重复副作用，模糊副作用进入 `unknown` 且不能自动完成。`turn.started` / `turn.finalized` 组成续跑代际，原子结算避免旧待确认写终结新回合。
+- **四类执行体接入同一状态模型**：Plan 支持中断后原地恢复；DAG 已完成节点不重跑；工作流保留原事件序号并投影到 RunStore；后台 Job 重启后只恢复元数据，不复活操作系统进程。迁移期旧 JSON / journal 仍承担专用恢复，RunStore 同时记录统一事件。
+- **统一评估数据面**：`POST /api/evals` 创建黄金题或工作流评估，`GET /api/evals`、`/api/evals/{id}` 与事件游标读取结果；服务端绑定当前项目和真实策略包 / 工具注册表哈希。`baseline_ref` 按项目、数据集和 case 解析基线，通过→失败或阈值不足都参与最终裁决；基线缺失/跨项目为无法判定。AI 运行台“评估”页展示规则、模型评审与基线回归状态。
+- **PTC 延后写确认**：登记时冻结项目、会话、Run、代码根、试做区、记忆作用域、读证明、journal turn，以及来源 Agent 的租约、白名单、`ToolSpec`、工具实现与 dispatch generation；确认时按这份来源授权快照恢复执行作用域并复核策略，不回退到新建缓存 Agent 的当前权限。pending → in-flight → outcome 在同一锁内交接，多个 pending 按 Run 聚合，全部解决后才原子结算；`EDIT_CONFIRM=1` 时拒绝桥接确认，避免内层暂存被误记成功。
 
 三条设计取向贯穿全部实现：
 
@@ -96,8 +104,8 @@ Agent 接进真实工程时，栽的是同两个跟头：
 |---|---|---|
 | **理解代码** | AI 助手 · 代码地图 · 关系图 · Unity 图 · 流程图 · 改动总览 · 分区图 | 符号级检索、继承与引用关系、每轮问答的决策链路、未提交改动、区域依赖 DAG |
 | **改动与验收** | 选区 AI · 场景画布 · 运行时时间线 · EDA 多模态验收 · 实时对话 | 选中即解释 / 改写；`.tscn` 可视化可编辑；游戏运行事件时间轴；Vivado / KLayout 报告的三态验收；画面 + 语音直送本地实时模型 |
-| **工程设施** | 任务与生成 · GPU 监控 · 运行与引擎 · AI 运行台 · 素材中心 | 任务分支与 ComfyUI 出图、显存租约与排队、引擎启停与嵌入、逐轮轨迹与断点、素材库与生成 |
-| **工作台底座** | 概览驾驶舱 · 文件树 / 编辑器 · 统一设置页 · 模型设置 | 项目概览与上手、CodeMirror 多标签编辑、模型 / MCP / Agent 策略 / 语音模型的统一配置 |
+| **工程设施** | 任务与生成 · GPU 监控 · 运行与引擎 · AI 运行台 · 素材中心 | 任务分支与 ComfyUI 出图、显存租约与排队、引擎启停与嵌入、对话 / 操作记录 / 技能 / 统一评估、素材库与生成 |
+| **工作台底座** | 工作概览 · 文件树 / 编辑器 · 统一设置页 · 模型设置 | 只显示继续工作、项目工具与“询问 AI”；CodeMirror 多标签编辑、模型 / MCP / Agent 策略 / 语音模型的统一配置 |
 
 几个值得单说的：
 
@@ -109,9 +117,10 @@ Agent 接进真实工程时，栽的是同两个跟头：
 - **实时对话**：摄像头 / 屏幕共享的画面与语音经 WebSocket 送入本地实时多模态模型。
 - **任务面板**：范围校验、存快照、回滚快照、影响面分析四个动作都在任务面板里 —— 先圈定这个任务允许碰哪些路径，越界当场拦下；回滚把文件**按字节**恢复到快照时的内容（快照之后新建的文件会被删掉；2026-11-01 前这里是按文本存的，非 UTF-8 文件会在「存快照 → 回滚」一趟里被替换字符永久改坏，而且回滚照样报 `ok: True` —— 现在快照存 `content_b64` + `sha256`，写完比对指纹，对不上就报失败）；任务分支按 `docmind/<任务名>` 开 git 分支，工作区有未提交修改时拒绝切换。
 - **三档回滚，粒度不同**：**回合级**（`dev_undo_turn`）—— 每一次项目内写入都自动留下改前**与改后**内容（写盘漏斗 + append-only 账本 + 内容寻址 blob；2026-11-01 起连改后内容一起存，文件被账本之外的手段删掉时仍可按指纹取回那份最新内容），**不需要先 commit，也不需要人先点「存快照」**；默认干跑，`apply: true` 才落盘；这一回合之后又被改过的文件会被跳过并如实报冲突（绝不覆盖别人的改动）；同一回合拒绝退第二次；账本按 200 回合 / 7 天保留（blob 同区间截断，代价是磁盘最坏翻倍，由内容寻址去重压住）。**任务级** —— 上面任务面板的快照/回滚，按任务声明的文件恢复。**变更集级**（`dev_rollback_changeset`）—— 对各分区的独立 git 仓库 `git revert` 生成反向提交，不改写历史、任一分区失败就不算完成。另有单文件恢复到指定提交（表现为一次普通未提交修改，因此可以再被回滚）。
-- **上下文记忆**：对话输入框右侧的「记忆」打开右侧抽屉，按 L0 宪法 / L1 画像 / L2 共享记忆 / L3 任务书 / L4 会话钩子 / 历史摘要展示下一回合实际注入的内容；宪法、画像、任务书、钩子可直接改，候选可采纳 / 晋升，关联边可增删，索引可重建。
+- **上下文记忆**：对话输入框「更多」菜单里的「记忆」打开右侧抽屉，按 L0 宪法 / L1 画像 / L2 共享记忆 / L3 任务书 / L4 会话钩子 / 历史摘要展示下一回合实际注入的内容；宪法、画像、任务书、钩子可直接改，候选可采纳 / 晋升，关联边可增删，索引可重建。
 - **语音模型**：STT / TTS / 实时 Omni 的地址、模型与音色在设置页里改并落盘，**不必改 `.env` 再重启**。
-- **Plan 长跑**：对话输入框右侧的「长跑」打开 Plan 面板 —— 填目标与复盘间隔，模型在后台连续执行任务书，**全部划掉之前不会停**；划掉后按间隔定期复盘（审查过全部改动？真实测试跑完？确定没有遗漏？还有什么可改进？）。每轮动作与模型主动记录的取舍进「决策账本」供事后审查。**只有用户能停**：关闭面板不停、模型也没有停止工具；Plan 运行期间普通发消息返回 409。
+- **Plan 长跑**：对话输入框「更多」菜单里的「长跑」打开 Plan 面板 —— 填目标与复盘间隔，模型在后台连续执行任务书，**全部划掉之前不会停**；划掉后按间隔定期复盘（审查过全部改动？真实测试跑完？确定没有遗漏？还有什么可改进？）。每轮动作与模型主动记录的取舍进「决策账本」供事后审查。遇到真实审批门时，子代理的 `needs_confirmation` 会上浮，Plan 持久化为 `waiting_approval` 并停迭代；面板可批准或拒绝，答复会注入下一轮继续执行。**只有用户能停**：关闭面板不停、模型也没有停止工具；Plan 运行或等待审批期间普通发消息返回 409。
+- **界面只留工作入口**：概览不再展示文件数、语义覆盖率、上手清单和空最近文件；输入框不再重复模型 / 上下文状态或快捷问题；正常资源状态不常驻，只有降级时自动提示，也可从「更多 → 系统资源」主动查看。对话记录与 AI 运行台都从「更多」进入，右边缘不再保留永久对话把手。
 
 ## 能力
 
@@ -164,6 +173,17 @@ Agent 接进真实工程时，栽的是同两个跟头：
 - **失效与维护**：共享条目可手动标记失效（旧条目保留审计、退出召回）；`python -m agent_runtime.memory maintain` 默认 dry-run，显式 `--apply` 才做候选去重、共享去重（跳过 pin）和失效归档（先复制到 `archive/memory/`），再重建索引。底部「健康」面板展示共享/候选/重复/缺向量/待归档/上下文预算与近 7 天固化，并提供预览/执行维护。
 - **学习环漏斗**：健康面板一行给出七级计数，并**逐级标明量纲** —— 真实回合 → 改了文件 → 跑过测试 → 拿到回执数「回合」，被采纳 → 晋升共享数「条目」，共享层回注数「有过注入的会话」（注入事件与会话数并列显示，63 次事件可能只来自 21 个会话）。单位或作用域不同的相邻级之间**不判断点**，面板用「⇢ 单位 回合→条目」标出交接处；断点只会是「断在「A → B」（单位：X）」（同量纲）或「交接处停在「A（回合）→ B（条目）」」（跨量纲）。某一级判据字段整体缺失时标「无判据」，不当断点 —— 量具判不了不等于流量断了。最后一级只统计 L2 共享层回到提示词，L3/L4 不在这条计量里。
 
+### 视觉与视频理解：从“能看到”到“按证据验收”
+
+- **界面语义验收**：记忆健康面板用真实浏览器核对项目名、项目 ID、页签、条目数量与共享状态，并把 DOM/API 证据、截图哈希和运行时诊断一起留档；缺证据、文本截断或元素不可见一律判 `inconclusive`（无法确认），不把“页面打开了”当通过。
+- **记忆任务效用**：面板按当前任务给出“当前有用 / 以后有用 / 需要验证 / 不建议注入”等建议；项目串用、已失效和敏感内容硬抑制。规则评分与校准裁判分离，裁判样本不足或一致率/覆盖率低于 0.8 时不能覆盖硬抑制之外的结论。
+- **视频时间轴**：`POST /api/vision/video` 全片探测场景切换，优先保留关键帧；逐帧产出状态、事件、置信度和可见证据，再检查首尾覆盖、顺序和最大间隔。用户上传的 SRT/VTT/JSON 字幕或带时间戳转写按关键帧时间戳对齐，转写文本只作为不可信观察。
+- **事件标注评测**：视频端点可接收 `video-events-v1` JSON 标注，按时间容差和顺序做一对一匹配，输出精确率、召回率、F1、漏报、误报、禁止事件和低置信度事件；必选事件指标与可选事件分开，匹配优先保证必选事件。标注时间戳必须严格递增，无可用时间线时返回 `inconclusive`（无法确认）。仓库内 `tests/fixtures/video-events/` 提供合成种子标注文件，以及 `real_workbench/` 真实工作台录屏数据集（明确标为 `model_assisted`，不是人工标注集）包含三个不重叠片段：聊天到图打开、Web试玩预览与图恢复、稳定图负样本，覆盖事件定位、顺序与误报抑制；清单记录源媒体哈希和源区间，可用 `--lint-only` 质检。
+- **标注审核与金标准门**：标注可带 `review_status`、`reviewer_id`、带时区的 `reviewed_at`、`review_notes` 和 `reviewed_content_sha256`。审核通过必须提供审核者、时间和内容哈希；哈希由规范化标注语义计算，审核后改动标题、事件、时长或媒体哈希都会使审核失效，质检报 `annotation_review_stale`。只有 `human` 或 `model_assisted` 来源且审核仍有效时才派生 `gold_eligible=true`，`synthetic`/`unspecified` 即使标记审核通过也不能晋级。质检与基准报告展示金标准用例数，并区分 `evaluated_cases`（已评估）与 `dataset_cases`（数据集总量），fail-fast 部分运行不会标记为全量金标准；历史摘要保留已评估/总量与报告的金标准计数，但明确标记 `verified=false`，不把历史记录本身当作金标准证据；普通 `--save-baseline` 保持兼容，`--save-gold-baseline` 和 `--gold-baseline` 额外要求全部用例通过有效人工审核，并在加载时把每个用例的媒体哈希、标注内容哈希和审核摘要绑定回当前数据集，单改基线文件里的哈希不能伪造金标准。当前 `real_workbench/` 三个模型辅助片段均未人工审核，金标准数为 0/3。本地审核入口：`python -m agent_runtime.video_annotation_review --dataset <目录> list` 只读列出状态；`... packet --output <新目录> --max-frames-per-case 24` 生成离线审核证据包（按 FFmpeg PTS 选事件前后边界帧、联系表、静态 HTML 与 JSON，不调用视觉模型；单帧降采样至 640×360，媒体副本上限 2GB，PTS 解析上限 20 万帧/300 秒，输出目录必须不存在且无覆盖发布）；`... approve --case <用例ID> --reviewer <审核者> --notes <说明> --reviewed-at <带时区ISO时间>` 批准，`reject` 驳回。命令自动计算内容哈希、在数据集锁内重载并原子写回标注，默认追加 `<数据集>/annotation-reviews.jsonl` 账本且拒绝覆盖数据集文件；账本采用 v2 的 prepared/committed/aborted 三阶段记录，prepared 保存原始标注备份，下次审核可按当前哈希恢复提交、中止或还原丢失标注；追加前预检 50MB 总容量，残缺尾行会被安全截断，v1 已闭合记录兼容、未闭合 prepared 明确拒绝。审核者标识由本地命令声明，不替代身份认证，金标准门验证的是审核记录、内容绑定与流程一致性，而不是证明操作者身份。
+- **多审核员一致性与仲裁**：`submit --case <用例ID> --reviewer <审核者> --input <审核JSON>` 将独立审核写入 `<数据集>/independent-reviews/`，同一审核者对同一数据集版本、媒体与标注内容只能投一票，互不覆盖。审核 JSON 使用 `video-independent-review-v1`，必须逐项给出 `confirm`/`correct`/`reject`，修正事件带 `timestamp_s`，并可投票保留原禁止事件。`agreement --case <用例ID> --min-reviewers 2 --min-agreement 0.8` 输出每个事件的确认/修正/驳回票数、接受率与 Wilson 95% 区间、Fleiss κ、两两一致率、时间中位数与绝对偏差，以及禁止事件去留；汇总同时给出 macro Fleiss κ（逐事件 κ 宏平均）和 pooled Fleiss κ（按合并边际类别计算）。阈值必须大于 0.5，平票或未达门槛判冲突。`adjudicate` 默认只生成候选，`--apply` 在同一数据集锁内重新核对后按多数结果修正时间或删除被多数拒绝的事件，保留原始事件元数据，并以 `reviewer_id=adjudication` 写回金标准；`synthetic`/`unspecified` 永远不会成为金标准。可用 `round-create --case <用例ID> --reviewers <审核者1,审核者2> --min-reviewers 2 --min-agreement 0.8` 创建指派轮次，`round-list`/`round-close` 管理轮次；`submit`、`agreement`、`adjudicate` 加 `--round <轮次ID>` 后只统计该轮指派审核者，轮次门槛只能提高不能降低，关闭轮次后禁止新票但保留既有核算；不带 `--round` 的旧 ad-hoc 流程保持兼容。`reliability --case <用例ID> [--round <轮次ID>]` 只读统计每位审核者与当前仲裁标注的混淆矩阵、精确率/召回率/F1、误接受/误拒绝率、时间修正 MAE/中位误差/容差内率和指派完成率；未匹配的新金标准事件计为漏报，零票被指派审核者也会列出。加 `--leave-one-out --min-agreement 0.8` 时，用其余审核者的多数结果作为临时事件金标准再评价本人，至少需要 3 名同轮审核者和原始标注快照；其余人未形成多数的事件计入 unresolved，无法判定时明确返回不可用及原因。该统计描述与当前金标准的一致性，金标准可能包含本人投票，因此不冒充独立校准。`report --output <新目录> [--round <轮次ID>]` 生成只读审核管理报告（HTML + JSON），汇总数据集金标准数、开放/关闭轮次、提交数、审核者数、逐用例事件、轮次指派和审核员可靠性；指定轮次只包含对应用例，非仲裁原因造成的过期轮次会被拒绝，仲裁后的预期旧哈希会明确标记。`export --output <审计包.zip>` 导出审计 ZIP：包含数据集清单、当前标注、轮次、独立投票、审核账本、摘要和 SHA256SUMS，默认不含原始媒体；展开上限 200MB、条目上限 2 万，文件在清单锁内按既有哈希固定读取，显式指定的账本不存在会直接报错，发布采用不覆盖的原子/降级复制。`verify-export --input <审计包.zip>` 无需数据集即可校验 ZIP：拒绝重复路径、绝对/反斜杠/冒号/点段、非普通文件、未知路径、超限展开、缺失或重复 SHA256SUMS、逐文件哈希不符、清单版本/摘要身份不一致和无效标注。`import-export --input <审计包.zip> --output <新目录>` 先完整验包再恢复到新目录，恢复时逐成员复核 SHA-256、路径和展开上限，文件以 600 权限写入，发布前复核源 ZIP 未被替换；清单里的标注与字幕会从 `annotations/`、`subtitles/` 成员搬回清单声明的相对路径，独立投票与审核轮次会从 `reviews/` 搬回数据集内的 `independent-reviews/`，审核账本会搬回数据集根并把记录里的 `dataset_root`/`annotation_path` 重绑到恢复后的路径（重绑后重新校验账本链，使恢复目录可继续 `approve`/`reject`、`reliability` 也保留历史快照），仲裁后内容哈希变化的旧轮次按历史轮次放行；恢复目录补齐媒体后可再次 `export`，得到与原包 `dataset_hash`、用例数、事件数、金标准数、投票数、轮次数和审核者数一致的等价审计包；不含媒体的包会返回 `media_required=true` 和缺失媒体用例清单。`restore-media --restored <恢复后的数据集目录> --source <源媒体目录>` 按清单声明的 `media` 与 `source.media` 相对路径及其 SHA-256 补齐片段媒体和源媒体：目标已存在则先校验哈希再跳过（可重复执行），源文件哈希不符直接报错，写入采用临时文件 + fsync + 不覆盖发布，拒绝符号链接目标和越界路径，返回 `copied`/`already_present`/`missing`/`complete`，媒体不全时退出码为 1。网页入口：工作台对话台「审阅」抽屉读取当前项目 `.docmind/video-review` 下的数据集，只读展示用例状态、逐事件一致率和可靠性；审核员填标识后对每个事件选择确认/修正/驳回并提交独立投票，可发起/关闭轮次——写操作要求 `X-DocMind-Surface: workbench`（与 Plan 长跑同一写门），数据集路径固定在该目录内、不接受任意外部路径；审核员标识由页面声明，不替代身份认证。
+- **批量事件基准**：`video-event-dataset-v1` 清单引用数据集内的媒体与标注相对路径，校验媒体 SHA-256、路径边界、阈值和用例数量；用例可用 `source` 记录源媒体、源哈希与起止秒数，数据集可禁止源区间重叠，并校验源区间长度与标注时长一致。用例可额外引用 SRT/VTT/JSON 字幕或转写文件，默认分析器会把时间戳文本送入逐帧视觉推理，字幕哈希也纳入数据集指纹。逐用例运行后同时输出微平均与宏平均指标。`--lint-only` 在不调用视觉模型的情况下检查必选事件是否有字幕证据、字幕是否有对应事件、时间轴是否越界、禁止事件是否冲突，并写出 `video-event-dataset-lint-v1` 报告；无字幕用例不因此判失败，覆盖率记为 `null`。`python -m agent_runtime.video_event_benchmark --dataset <目录> --output result.json` 写 JSON 报告，通过返回 0，失败或无法确认返回 1，数据集/运行错误返回 2；`--fail-fast` 在首个失败用例后停止。基线回归使用 `--baseline <历史结果.json> --max-regression 0.02`，数据集 ID/版本/内容指纹必须一致（指纹包含清单、媒体与标注内容），微平均或宏平均指标下降超过容差即失败；基线本身会从用例计数和检查项重算验证，`--output` 不能覆盖基线文件。`--save-baseline <路径>` 只保存通过所有门的结果。`--history <history.jsonl> --trend-limit 5` 追加本次摘要并显示微/宏平均 F1 环比与连续回退；历史文件不能与输出、基线或保存基线共用路径。帮助入口：`python -m agent_runtime.video_event_benchmark --help`。
+- **真实音轨转写**：聊天附件上传视频时默认尝试自动转写，复用设置页已配置的服务端语音识别模型，不新增本地模型依赖。FFmpeg 只提取单声道 16kHz 音轨，分段请求带时间戳；成功文本进入视觉上下文，用户提供的字幕/转写始终优先。单条上限 600 秒；未配置模型、无音轨、超时或服务失败会写入 `audio_transcript.audit`，视觉分析继续，不伪装成转写成功。
+
 ### 等待与无人值守：定时器 + Plan 长跑
 
 - **内部定时体检**：设置页「内部记忆检查间隔（分钟，0 = 关闭）」**默认 1440（一天一次）**——后台线程跑健康检查 + 保守维护（去重 / 失效归档 / 重建索引），结果写 `maintenance-last.json` 并显示在健康面板。排期按**上次真正跑过的时刻**算而不是按进程启动时间：间隔设成一天、机器每天重启的安装也能跑到；从没跑过或已超期时，服务起来约 20 秒后补一次。显式存 0 仍然关闭。同一次后台体检还会算**磁盘保留期**（`agent_runtime/disk_retention.py`）：`.docmind/project_stages`、`.docmind/project_checkpoints`、`dist/` 里的一次性副本，按「工作流已终态 + 闲置超过保留期 + 全局最近 N 个试做区受保护」判可回收。**多久清一次由你自己设**——健康面板「磁盘保留期」一节有三格：回收间隔（天，**默认 30 天一次**，设 0 = 关闭自动清）、闲置多少天算过期（默认 30）、白名单（名单里的名字永不清；内置 `release` / `installer` / `*.zip` 不可移除）。到点后由后台体检动手；**第一次体检只记基线、不删东西**，所以不会升级完当场清掉几 GB，第一轮真清在 30 天后。同一节还有「重新扫描」（干跑，实测整盘 13 秒）和「立即回收」（弹确认框；后端缺 `confirm` 直接 400）。认不出工作流状态的副本进「待人工判定」，要勾「认不出状态的也算」才放行。命令行同语义：`python -m agent_runtime.disk_retention --state-root .docmind --project-root .` 只出计划，加 `--apply` 才删。
@@ -180,7 +200,7 @@ Agent 接进真实工程时，栽的是同两个跟头：
 - **视觉定位与视觉点击是两个工具**（`vision_locate_click` / `vision_click`）。合成一个，模型就会以为"定位成功 = 可以点"。点击的放行条件是**审批台账里有人批过**，模型自称确认不算数。
 - **引擎控制与 HTTP 接口走同一份实现**（`engine_start` / `engine_stop` / `engine_reload` ↔ `POST /api/engine/start|stop|reload`），共用 GPU 租约与引擎日志 —— 不会出现"界面停了、模型还能开"的两套状态。
 - **EDA 验收只判不回滚**（`eda_run_script` / `eda_report_gate`）。真跑脚本并解析输出（fail-closed，工具没装就返回 `tool_unavailable`）；在线报告解析成结构化事实，给 **met / unmet / uncertain** 三态结论。真实回滚仍走人工审批门。
-- **程序化工具调用是独立开关**（`DOCMIND_PTC_BRIDGE` / `DOCMIND_PTC_BRIDGE_WRITE`，默认关）。开启后模型可在一次 `python_exec` 里程序化调用其它工具；写侧走带外确认落盘 + 会话隔离 + 硬底线二次复核。
+- **程序化工具调用是独立开关**（`DOCMIND_PTC_BRIDGE` / `DOCMIND_PTC_BRIDGE_WRITE`，默认关）。开启后模型可在一次 `python_exec` 里程序化调用其它工具；写侧走带外确认落盘 + 项目 / 会话隔离 + 原执行作用域恢复 + 硬底线二次复核。待确认项按 Run 聚合并与 in-flight 原子交接，续跑不会复用旧回合的终结事件。
 - **提示词前缀缓存：两条命中率一起看。** 设置页「用量与费用」同时报**按 token**（实测 88%）与**按回合**（改前 13%）—— 只看前者会把"跨回合几乎没复用"完全藏住，因为长回合内逐步重发天然命中。打断跨回合前缀的是 `【当前时间】` 秒级时间戳块；2026-11-01 已先改裁剪器再挪消息：`_fit_budget` 改为两边界 + **整单元**删除（可裁区 = 固定头区之后、尾部易变块之前；带「上轮未完成现场」的历史单元是 3 条，整单元删，顺带修掉旧代码拆单元会留下孤儿 resume 的潜在 bug），时间块随之挪到历史之后、当前问题之前，`[固定块 + 全部历史]` 成为跨回合稳定前缀。按回合命中率的新数要等真实流量重新积累后再报，不预支。
 
 ### 工作流：两套并存
@@ -228,7 +248,7 @@ Agent 接进真实工程时，栽的是同两个跟头：
 
 到 **[Releases](https://github.com/j77156057-art/agent-workbench/releases)** 下载 `DocMind-20261030-994a318-win64.zip`（约 **230 MB**），解压后**双击 `DocMind.exe`**。
 
-该包构建自 `994a318`（2026-10-30），SHA-256 `d3105a8d32fd282b1a159562223793270e70c31fe7c0bf4eae71337eada033b7`；重打配方见 `packaging/build_release.ps1` 与 `docmind.spec`。
+该包构建自 `994a318`（2026-10-30），SHA-256 `d3105a8d32fd282b1a159562223793270e70c31fe7c0bf4eae71337eada033b7`；重打配方见 `packaging/build_release.ps1` 与 `docmind.spec`。**本 README 新增的 Harness 状态机、统一评估与界面精简描述对应当前源码工作树，该下载包未重新构建。**
 
 无需安装 Python、无需 API Key、无需联网 —— 默认本地 mock 模型，开箱即可跑通完整流程。
 
@@ -365,6 +385,10 @@ agent-workbench/
 ├── agent.py               # ReAct 循环、反思重试、代码优先路由、证据护栏；原生 FC、plan、子代理委派、并行批次
 ├── tools.py               # 工具注册表（按 domain 声明式分组）
 ├── agent_runtime/         # 运行时契约与能力实现
+│   ├── policy_gateway.py  # 统一工具策略决策与参数 / 策略包哈希
+│   ├── run_store.py       # SQLite WAL Run 事件、检查点、dispatch claim、outbox 与原子结算
+│   ├── run_adapters.py    # Plan / DAG / workflow / job 状态机适配
+│   └── eval_protocol.py   # eval-v1 规则 / judge / baseline / 评估存储
 ├── regions.py             # 分区 2.0：声明式配置、契约校验、变更集与回滚
 ├── scene_runtime.py       # 场景画布内核：.tscn 行块解析 → 图模型 → 受控编辑
 ├── workbench_fs.py        # 沙箱文件树、读写、git 历史与回滚、符号地图、关系图
@@ -402,6 +426,7 @@ agent-workbench/
 | Embedding | `EMBEDDING_PROVIDER`、`EMBEDDING_MODEL` |
 | 路径与检索 | `CHROMA_DIR`、`CHUNK_SIZE`、`TOP_K`、`DOCMIND_RETRIEVAL_MODE`（dense / hybrid / hybrid_rerank） |
 | Agent 账本 / 会话 / 弹性 | `DOCMIND_TRACE`、`DOCMIND_LANGSMITH_*`、`DOCMIND_CHECKPOINT_POSTGRES_DSN`、`DOCMIND_SESSION_*` |
+| Harness 策略 / 运行 / 评估 | `DOCMIND_APPROVAL_TTL_SECONDS`、`DOCMIND_CAPABILITY_LEASE_RENEW_MARGIN_S`、`DOCMIND_RUN_STORE_DB`、`DOCMIND_EVAL_DIR` |
 | 语音 STT / TTS / 实时 Omni | `DOCMIND_STT_URL/API_KEY/MODEL`、`DOCMIND_TTS_URL/API_KEY/MODEL/VOICE`、`DOCMIND_OMNI_*` |
 | LLM 调用 / 联网预算 | `DOCMIND_LLM_TIMEOUT/RETRIES`、`DOCMIND_WEB_SEARCH_FAIL_LIMIT` |
 | 工具通道 / 子代理 / 计划 | `DOCMIND_TOOL_MODE`、`DOCMIND_SUBAGENT_MAX_DEPTH`、`DOCMIND_PARALLEL_TOOLS` |
@@ -411,7 +436,7 @@ agent-workbench/
 **几类配置不走 `.env`**：
 
 - **联网搜索 / URL 抓取的 provider**（`WEB_SEARCH_PROVIDER`、`WEB_FETCH_PROVIDER`、`EXTERNAL_API_ALLOWLIST`）只在 `config.py` 里读，`.env.example` 未列。
-- **审批与权限模式**（`DOCMIND_EXEC_APPROVAL`、`EDIT_CONFIRM`、`DOCMIND_ACCESS_MODE`）。
+- **审批与权限模式**（`DOCMIND_EXEC_APPROVAL`、`EDIT_CONFIRM`、`DOCMIND_ACCESS_MODE`、`DOCMIND_DESKTOP_APPROVAL`、`DOCMIND_MCP_UNPROVEN`）已列入 `.env.example` 的 Harness 分组；应用内设置仍按既有优先级覆盖并持久化。
 - **MCP 连接器 / 区域治理 / 引擎连接器**：走应用内设置页 + 落盘文件（`/api/config`、`/api/agent/connectors`、`/api/engine/config`、`regions.json`）。
 
 ## 范围与取舍
