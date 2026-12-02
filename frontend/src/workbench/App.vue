@@ -46,6 +46,7 @@ const RegionMapDialog = defineAsyncComponent(() => import('./components/RegionMa
 const SettingsView = defineAsyncComponent(() => import('./components/SettingsView.vue'))
 const AssetCenterView = defineAsyncComponent(() => import('./components/AssetCenterView.vue'))
 const BackgroundJobsPanel = defineAsyncComponent(() => import('./components/BackgroundJobsPanel.vue'))
+const VideoReviewPanel = defineAsyncComponent(() => import('./components/VideoReviewPanel.vue'))
 // 自主开发舱已删除（v2 重构 §1.1 范围「只保留 ①实时对话视频流 ②窗口嵌入」；
 // 原 AutonomousCockpit 组件于 commit E 阶段移除；实时流与 SceneRuntimePanel 嵌入仍由 ChatDock + SceneRuntimePanel 承担）
 
@@ -67,6 +68,7 @@ const {
   openChanges,
   openRegionMap,
   relationGraphOpen, unityGraphOpen, flowOpen, regionMapOpen, changesOpen, jobsOpen,
+  videoReviewOpen,
   aiPanelOpen, symbolMapOpen, history, rewriteDiff,
   workspace, setWorkspace, seedDemoRegionCards,
   closeAllTabs, closeRuntime,
@@ -354,12 +356,13 @@ const openHP = async () => {
   for (let i = 0; i < 40 && !hpRef.value; i++) await new Promise((r) => setTimeout(r, 50))
   hpRef.value?.show()
 }
-const everMounted = reactive({ relation: false, unity: false, flow: false, region: false, changes: false, jobs: false, settings: false, te: false, gp: false, ev: false, hp: false, ls: false, symbol: false, githistory: false, rewrite: false, selai: false })
+const everMounted = reactive({ relation: false, unity: false, flow: false, region: false, changes: false, jobs: false, settings: false, te: false, gp: false, ev: false, hp: false, ls: false, symbol: false, githistory: false, rewrite: false, selai: false, videoReview: false })
 watch(relationGraphOpen, (v) => { if (v) everMounted.relation = true })
 watch(unityGraphOpen, (v) => { if (v) everMounted.unity = true })
 watch(flowOpen, (v) => { if (v) everMounted.flow = true })
 watch(changesOpen, (v) => { if (v) everMounted.changes = true })
 watch(jobsOpen, (v) => { if (v) everMounted.jobs = true })
+watch(videoReviewOpen, (v) => { if (v) everMounted.videoReview = true })
 watch(regionMapOpen, (v) => { if (v) everMounted.region = true })
 watch(symbolMapOpen, (v) => { if (v) everMounted.symbol = true })
 watch(history, (v) => { if (v) everMounted.githistory = true })
@@ -1234,6 +1237,7 @@ onBeforeUnmount(() => {
     <FlowCanvas v-if="everMounted.flow" />
     <GitChangesPanel v-if="everMounted.changes" />
     <BackgroundJobsPanel v-if="everMounted.jobs" />
+    <VideoReviewPanel v-if="everMounted.videoReview" />
     <SelectionToolbar />
     <SettingsView v-if="everMounted.settings" :visible="settingsVisible" :initial-tab="settingsSection" @close="settingsVisible = false" />
   </div>

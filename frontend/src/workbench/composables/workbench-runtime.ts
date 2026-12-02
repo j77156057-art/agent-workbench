@@ -79,6 +79,11 @@ const jobsOpen = ref(false)
 function openJobs() { jobsOpen.value = true }
 function closeJobs() { jobsOpen.value = false }
 
+// 视频审核抽屉：看板（用例状态/一致率/可靠性/轮次）+ 逐事件审核投票。
+const videoReviewOpen = ref(false)
+function openVideoReview() { videoReviewOpen.value = true }
+function closeVideoReview() { videoReviewOpen.value = false }
+
 // ---------------------------------------------------------------- 右侧预览栏（第三栏）
 // 只读预览：文件源码 / 本轮改动 diff / 网页（iframe 或只读镜像）。
 // 打开状态与内容放这里：App 负责渲染栏壳与宽度，ChatDock 负责从对话里把内容送进来。
@@ -127,6 +132,7 @@ export function useRuntime() {
     flowOpen, openFlow, closeFlow,
     changesOpen, openChanges, closeChanges,
     jobsOpen, openJobs, closeJobs,
+    videoReviewOpen, openVideoReview, closeVideoReview,
     rightRailOpen, rightRailTab, rightRailBrowser, rightRailFile, rightRailDiff,
     openRightRailBrowser, openRightRailFile, openRightRailDiff,
     toggleRightRail, closeRightRail,

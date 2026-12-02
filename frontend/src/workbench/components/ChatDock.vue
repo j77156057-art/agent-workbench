@@ -75,6 +75,7 @@ const emit = defineEmits<{ (e: 'session', id: string): void }>()
 // 开发舱里侧栏文件树是隐藏的，「在问哪个库」只剩顶栏那颗项目名，而对话就在这块下方。
 // 所以把代码库根目录搬到输入框同一行；普通对话台不显示（旁边就是资源管理器，重复了）。
 const { tree, jumpToLine, revealPath, jobsOpen, openJobs,
+  videoReviewOpen, openVideoReview,
   openRightRailDiff, openRightRailFile, openRightRailBrowser } = useWorkbench()
 // 后台任务角标与面板共用一份列表（composables/backgroundJobs.ts），不会重复轮询。
 const { running: jobsRunning, refresh: refreshJobs } = useJobsFeed()
@@ -1998,6 +1999,20 @@ const webTitle = computed(() => webOn.value
         </svg>
         <span>后台</span>
         <i v-if="jobsRunning" class="cd-job-badge">{{ jobsRunning }}</i>
+      </button>
+      <button v-if="props.scope === 'default'"
+        class="cd-btn"
+        :class="{ 'cd-btn-on': videoReviewOpen }"
+        :aria-pressed="videoReviewOpen"
+        aria-label="视频审核"
+        title="视频审核：多审核员一致率、可靠性，并对事件投票"
+        @click.stop="openVideoReview()"
+      >
+        <svg width="13" height="13" viewBox="0 0 13 13" aria-hidden="true">
+          <rect x="1.6" y="2.6" width="9.8" height="7.8" rx="1.2" fill="none" stroke="currentColor" stroke-width="1.05"/>
+          <path d="M5.2 4.9v3.2l2.6-1.6z" fill="currentColor"/>
+        </svg>
+        <span>审阅</span>
       </button>
       <button
         v-if="!isReplay"

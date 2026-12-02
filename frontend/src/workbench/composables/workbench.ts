@@ -81,6 +81,7 @@ const {
   flowOpen, openFlow, closeFlow,
   changesOpen, openChanges, closeChanges,
   jobsOpen, openJobs, closeJobs,
+  videoReviewOpen, openVideoReview, closeVideoReview,
   rightRailOpen, rightRailTab, rightRailBrowser, rightRailFile, rightRailDiff,
   openRightRailBrowser, openRightRailFile, openRightRailDiff,
   toggleRightRail, closeRightRail,
@@ -672,6 +673,8 @@ export function useWorkbench() {
     changesOpen, openChanges, closeChanges,
     // 后台任务进度/日志抽屉
     jobsOpen, openJobs, closeJobs,
+    // 视频审核抽屉：看板 + 审核投票
+    videoReviewOpen, openVideoReview, closeVideoReview,
     // 右侧预览栏（第三栏）：文件 / 改动 / 网页
     rightRailOpen, rightRailTab, rightRailBrowser, rightRailFile, rightRailDiff,
     openRightRailBrowser, openRightRailFile, openRightRailDiff,
