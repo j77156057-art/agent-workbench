@@ -137,6 +137,37 @@ class AudioTranscriptTests(unittest.TestCase):
         self.assertIn("0:a:0", command)
         self.assertIsInstance(command, list)
 
+    def test_local_transcribe_unavailable_without_model(self):
+        with patch.object(audio_transcript, "local_model_available", return_value=False):
+            result = audio_transcript.local_transcribe(b"x", "a.m4a")
+        self.assertFalse(result["ok"])
+        self.assertEqual(result.get("fallback"), "browser")
+
+    def test_local_transcribe_maps_pipeline_chunks_to_segments(self):
+        pipe = unittest.mock.Mock(return_value={
+            "text": " Open the chat.",
+            "chunks": [{"timestamp": (0.0, 2.6), "text": " Open the chat."}],
+        })
+        with patch.object(audio_transcript, "local_model_available", return_value=True), \
+                patch.object(audio_transcript, "_decode_to_float32", return_value=[0.0] * 1600), \
+                patch.object(audio_transcript, "_load_local_pipeline", return_value=pipe):
+            result = audio_transcript.local_transcribe(b"x", "a.m4a", timestamped=True)
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["text"], "Open the chat.")
+        self.assertEqual(result["segments"],
+                         [{"start": 0.0, "end": 2.6, "text": "Open the chat."}])
+
+    def test_local_transcribe_skips_chunk_with_open_timestamp(self):
+        pipe = unittest.mock.Mock(return_value={
+            "text": "hi", "chunks": [{"timestamp": (0.0, None), "text": "hi"}],
+        })
+        with patch.object(audio_transcript, "local_model_available", return_value=True), \
+                patch.object(audio_transcript, "_decode_to_float32", return_value=[0.0] * 1600), \
+                patch.object(audio_transcript, "_load_local_pipeline", return_value=pipe):
+            result = audio_transcript.local_transcribe(b"x", "a.m4a", timestamped=True)
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["text"], "hi")
+
 
 if __name__ == "__main__":
     unittest.main()

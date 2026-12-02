@@ -261,6 +261,7 @@ def test_video_endpoint_reports_unconfigured_auto_transcription_without_blocking
     with patch.object(api.asset_gen, "extract_keyframes", return_value=(frames, info)), \
             patch.object(api, "effective_voice_config", return_value={
                 "url": "", "model": "", "provider": "custom"}), \
+            patch.object(api.audio_transcript, "local_model_available", return_value=False), \
             patch.object(api.audio_transcript, "transcribe_video") as transcribe, \
             patch.object(api, "analyze_video_keyframes",
                          return_value=(None, (), {"mode": "unavailable"})), \
@@ -272,6 +273,29 @@ def test_video_endpoint_reports_unconfigured_auto_transcription_without_blocking
     assert response.json()["context"] == ["画面"]
     assert response.json()["audio_transcript"]["audit"]["reason"] == "stt_not_configured"
     transcribe.assert_not_called()
+
+
+def test_video_endpoint_uses_local_whisper_when_no_remote_stt():
+    from PIL import Image
+    frames = [Image.new("RGB", (8, 8), "red")]
+    info = {"timestamps": [0.0], "duration": 1.0}
+    with patch.object(api.asset_gen, "extract_keyframes", return_value=(frames, info)), \
+            patch.object(api, "effective_voice_config", return_value={
+                "url": "", "model": "", "provider": "custom"}), \
+            patch.object(api.audio_transcript, "local_model_available", return_value=True), \
+            patch.object(api.audio_transcript, "transcribe_video", return_value=(
+                [{"start": 0.0, "end": 2.6, "text": "Open the chat."}],
+                {"status": "transcribed", "cue_count": 1})) as transcribe, \
+            patch.object(api, "analyze_video_keyframes",
+                         return_value=(None, (), {"mode": "unavailable"})), \
+            patch.object(api, "analyze_images", return_value=(None, ("画面",), {"mode": "harness"})):
+        response = TestClient(api.app).post(
+            "/api/vision/video", files={"file": ("clip.mp4", b"video", "video/mp4")},
+            data={"auto_transcribe": "true"})
+    assert response.status_code == 200
+    audit = response.json()["audio_transcript"]["audit"]
+    assert audit["source"] == "stt_local"
+    transcribe.assert_called_once()
 
 
 def test_video_endpoint_cloud_stt_without_key_is_not_called():

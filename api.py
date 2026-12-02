@@ -4148,19 +4148,30 @@ async def analyze_video_ep(file: UploadFile = File(...),
                 if stt_unavailable_reason:
                     audio_audit = {"status": "unavailable", "source": "stt_api",
                                    "reason": stt_unavailable_reason}
-                elif not stt_effective.get("url"):
-                    audio_audit = {"status": "unavailable", "source": "stt_api",
-                                   "reason": "stt_not_configured"}
-                else:
+                elif stt_effective.get("url"):
                     generated, audio_audit = audio_transcript.transcribe_video(
                         path, info.get("duration") or 0.0,
                         lambda audio, filename, language: voice_transcribe(
                             audio, filename, language,
                             url=stt_effective.get("url", ""), key=stt_key,
                             model=stt_effective.get("model", ""), timestamped=True))
+                    audio_audit["source"] = "stt_api"
                     cues.extend(generated)
                     if generated:
                         transcript_context.append(audio_transcript.render_transcript(generated))
+                elif audio_transcript.local_model_available():
+                    # 未配置远程 STT，但本机已下载 Whisper 权重 → 本地转写兜底。
+                    generated, audio_audit = audio_transcript.transcribe_video(
+                        path, info.get("duration") or 0.0,
+                        lambda audio, filename, language: audio_transcript.local_transcribe(
+                            audio, filename, language, timestamped=True))
+                    audio_audit["source"] = "stt_local"
+                    cues.extend(generated)
+                    if generated:
+                        transcript_context.append(audio_transcript.render_transcript(generated))
+                else:
+                    audio_audit = {"status": "unavailable", "source": "stt_api",
+                                   "reason": "stt_not_configured"}
             encoded = []
             for frame in frames:
                 buf = io.BytesIO()

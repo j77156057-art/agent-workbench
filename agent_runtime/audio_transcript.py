@@ -196,4 +196,125 @@ def transcribe_video(video_path: str, duration: float,
 
 
 __all__ = ["MAX_TRANSCRIBE_DURATION_S", "extract_audio", "normalize_segments",
-           "render_transcript", "transcribe_video"]
+           "render_transcript", "transcribe_video", "local_transcribe",
+           "local_model_available", "_LOCAL_STT_MODEL_DIR"]
+
+
+# ---- 本地 Whisper 兜底（零外部凭据）----
+# 当未配置 STT 服务（DOCMIND_STT_URL）时，若本机已下载 transformers 版 Whisper
+# 权重，就用它做时间戳转写，避免音轨只能报「未配置」。模型目录优先级：
+# DOCMIND_STT_MODEL（若指向已有模型的目录）> 约定的本地缓存目录。
+_LOCAL_STT_MODEL_DIR = os.path.join(
+    os.path.expanduser("~"), ".cache", "docmind-stt", "whisper-tiny"
+)
+_LOCAL_MODEL_LOCK = threading.Lock()
+_LOCAL_PIPELINE: Any = None
+
+
+def _resolve_local_model_dir() -> str:
+    explicit = (os.getenv("DOCMIND_STT_MODEL") or "").strip()
+    if explicit and os.path.isdir(explicit) and os.path.isfile(
+        os.path.join(explicit, "config.json")
+    ):
+        return explicit
+    return _LOCAL_STT_MODEL_DIR
+
+
+def local_model_available() -> bool:
+    root = _resolve_local_model_dir()
+    return os.path.isfile(os.path.join(root, "config.json")) and any(
+        os.path.isfile(os.path.join(root, name))
+        for name in ("model.safetensors", "pytorch_model.bin")
+    )
+
+
+def _load_local_pipeline() -> Any:
+    global _LOCAL_PIPELINE
+    with _LOCAL_MODEL_LOCK:
+        if _LOCAL_PIPELINE is not None:
+            return _LOCAL_PIPELINE
+        from transformers import pipeline  # 延迟导入：没装/没模型时不拖慢启动
+
+        _LOCAL_PIPELINE = pipeline(
+            "automatic-speech-recognition",
+            model=_resolve_local_model_dir(),
+            device=-1,
+        )
+        return _LOCAL_PIPELINE
+
+
+def _decode_to_float32(audio_bytes: bytes, suffix: str = ".m4a") -> list[float]:
+    """用 ffmpeg 把任意音频字节解码为 16kHz 单声道 float32 PCM。"""
+    import array
+
+    with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as src:
+        src.write(audio_bytes)
+        src_path = src.name
+    dst_path = src_path + ".f32"
+    try:
+        command = [
+            imageio_ffmpeg.get_ffmpeg_exe(), "-nostdin", "-hide_banner",
+            "-loglevel", "error", "-y", "-i", src_path, "-vn",
+            "-ac", "1", "-ar", "16000", "-f", "f32le", dst_path,
+        ]
+        proc = subprocess.run(command, capture_output=True, text=True,
+                              encoding="utf-8", errors="replace", timeout=120.0)
+        if proc.returncode != 0 or not os.path.isfile(dst_path):
+            raise AudioExtractionError("local_decode_failed", "本地音频解码失败。")
+        with open(dst_path, "rb") as handle:
+            raw = handle.read()
+        floats = array.array("f")
+        floats.frombytes(raw[: len(raw) - (len(raw) % 4)])
+        return floats.tolist()
+    finally:
+        for path in (src_path, dst_path):
+            try:
+                os.unlink(path)
+            except OSError:
+                pass
+
+
+def local_transcribe(audio: bytes, filename: str = "audio.m4a",
+                     language: str = "", *, timestamped: bool = False) -> dict:
+    """本地 Whisper 转写，返回与远程 STT 同形的 ``{ok, text, segments}``。"""
+    if not local_model_available():
+        return {"ok": False, "fallback": "browser",
+                "error": "本机未配置语音识别模型（远程 STT 与本机 Whisper 均不可用）。"}
+    try:
+        samples = _decode_to_float32(audio, os.path.splitext(filename)[1] or ".m4a")
+        if not samples:
+            return {"ok": False, "error": "本地音频解码为空。"}
+        import numpy as np
+
+        asr = _load_local_pipeline()
+        inputs: dict[str, Any] = {
+            "raw": np.asarray(samples, dtype="float32"), "sampling_rate": 16000,
+        }
+        gen_kwargs: dict[str, Any] = {}
+        if language:
+            gen_kwargs["language"] = language
+        if timestamped:
+            gen_kwargs["return_timestamps"] = True
+        with _LOCAL_MODEL_LOCK:
+            out = asr(inputs, **gen_kwargs)
+        if not isinstance(out, dict):
+            return {"ok": False, "error": "本地语音识别返回格式异常。"}
+        text = str(out.get("text") or "").strip()
+        result: dict[str, Any] = {"ok": True, "text": text}
+        if timestamped:
+            segments = []
+            for chunk in out.get("chunks") or []:
+                stamp = chunk.get("timestamp") if isinstance(chunk, dict) else None
+                piece = str(chunk.get("text") or "").strip() if isinstance(chunk, dict) else ""
+                if not stamp or len(stamp) < 2 or stamp[0] is None or stamp[1] is None or not piece:
+                    continue
+                segments.append({"start": float(stamp[0]), "end": float(stamp[1]),
+                                 "text": piece})
+            result["segments"] = segments
+            if not segments:
+                return {"ok": False, "text": text,
+                        "error": "本地语音识别未产出带时间戳的分段。"}
+        return result
+    except Exception as exc:  # noqa: BLE001 - 本地转写失败降级，不阻断视觉
+        return {"ok": False, "error": f"{type(exc).__name__}: {str(exc)[:180]}"}
+
