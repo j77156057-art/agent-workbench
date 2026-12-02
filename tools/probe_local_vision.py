@@ -48,14 +48,16 @@ def _ollama_models(base: str) -> list[str] | None:
 
 
 def main() -> int:
-    provider = (os.getenv("DOCMIND_VISION_PROVIDER") or "ollama").strip()
-    model = (os.getenv("DOCMIND_VISION_MODEL") or "").strip()
-    print("VISION_PROVIDER:", provider)
-    print("VISION_MODEL:", repr(model), "(set)" if model else "(empty)")
+    from agent_runtime import vision
+
+    provider, model, source = vision._vision_source()
+    print("显式 DOCMIND_VISION_MODEL:", repr(os.getenv("DOCMIND_VISION_MODEL")))
     print("VISION_API_KEY present:", bool(os.getenv("DOCMIND_VISION_API_KEY")))
+    print("解析出的视觉来源:", source or "(none)", "->", provider, "/", model or "(空)")
     if not model:
         print(
-            "SKIP: 未配置 DOCMIND_VISION_MODEL；请在 .env 指定一个原生视觉模型后重试。"
+            "SKIP: 未配置 DOCMIND_VISION_MODEL，且主模型非 vision=native；"
+            "请把主模型换成原生视觉模型，或在 .env 指定 DOCMIND_VISION_MODEL。"
         )
         return 0
     mode = model_vision_mode(provider, model)

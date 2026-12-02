@@ -84,11 +84,27 @@ class VideoTimelineVisionTests(unittest.TestCase):
         client.assert_not_called()
 
     def test_missing_model_is_explicit_unavailable(self):
-        with patch.dict(os.environ, {"DOCMIND_VISION_MODEL": ""}, clear=False):
+        # 显式未配视觉模型、且解析不到可用视觉来源 → 明确不可用（不伪造）。
+        with patch.dict(os.environ, {"DOCMIND_VISION_MODEL": ""}, clear=False), patch.object(
+            vision, "_vision_source", return_value=("ollama", "", "")
+        ):
             _images, context, audit = vision.analyze_video_keyframes(
                 ["a"], [0.0], duration=1.0)
         self.assertEqual(audit["mode"], "unavailable")
         self.assertEqual(context, ())
+
+    def test_vision_falls_back_to_native_main_model(self):
+        # 未显式配视觉模型，但解析出的来源是主模型（native）→ 用主模型，不判不可用。
+        with patch.object(
+            vision, "_vision_source", return_value=("ollama", "qwen3.6:35b", "main")
+        ), patch.object(
+            vision, "LLMClient", lambda **_kw: _Client(["帧1：登录界面"])
+        ), patch.object(vision, "video_alignment") as align:
+            align.align_cues.return_value = {"frames": []}
+            _images, _context, audit = vision.analyze_video_keyframes(
+                ["a"], [0.0], duration=1.0)
+        self.assertEqual(audit["mode"], "harness_video_timeline")
+        self.assertEqual(audit["model"], "qwen3.6:35b")
 
 
 if __name__ == "__main__":

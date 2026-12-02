@@ -7,6 +7,7 @@
 import os
 import time
 
+from config import LLM_MODEL, LLM_PROVIDER, PROVIDERS, get_runtime
 from llm import LLMClient
 
 from . import video_alignment, video_timeline
@@ -14,6 +15,37 @@ from . import video_alignment, video_timeline
 
 def _truthy(value: str) -> bool:
     return str(value or "").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _effective_main_model() -> tuple[str, str]:
+    """当前生效的主模型 (provider, model)，与 llm.LLMClient 的解析口径一致。"""
+    provider = (get_runtime("llm_provider") or LLM_PROVIDER or "mock").strip()
+    model = (
+        get_runtime("llm_model")
+        or LLM_MODEL
+        or PROVIDERS.get(provider, {}).get("default_model", "")
+    )
+    return provider, str(model or "").strip()
+
+
+def _vision_source() -> tuple[str, str, str]:
+    """视觉模型来源：(provider, model, source)。
+
+    显式 DOCMIND_VISION_MODEL 优先（source="explicit"）；未配置时回落到当前主模型
+    （source="main"）——仅当主模型自身 vision=native 才采用，避免把纯文本模型当
+    视觉模型用而误识别。两者都不可用时 model 为空，由调用方报 vision_model_missing。
+    """
+    provider = (os.getenv("DOCMIND_VISION_PROVIDER") or "").strip()
+    model = (os.getenv("DOCMIND_VISION_MODEL") or "").strip()
+    if model:
+        return (provider or "ollama"), model, "explicit"
+    main_provider, main_model = _effective_main_model()
+    if main_model:
+        from config import model_capability
+
+        if model_capability(main_provider, main_model).get("vision") == "native":
+            return main_provider, main_model, "main"
+    return (provider or "ollama"), "", ""
 
 
 # 单条工具观察消息允许携带的图片上限（与聊天上传多图口径一致，防止单轮塞爆上下文）。
@@ -69,8 +101,7 @@ def analyze_images(images, *, current_capability=None, observation_prompt=None, 
         return None, (), {"mode": "none", "image_count": 0}
     if mode == "native":
         return images, (), {"mode": "native", "image_count": len(images)}
-    provider = (os.getenv("DOCMIND_VISION_PROVIDER") or "ollama").strip()
-    model = (os.getenv("DOCMIND_VISION_MODEL") or "").strip()
+    provider, model, _source = _vision_source()
     if not model:
         return None, (
             "【图片输入】当前模型未确认支持图片识别，且未配置 Harness 视觉模型。"
@@ -147,8 +178,7 @@ def analyze_video_keyframes(images, timestamps, *, duration: float,
                           "timestamp_count": len(timestamps),
                           "reason": "frame_timestamp_count_mismatch"}
     alignment = video_alignment.align_cues(list(subtitles or []), timestamps)
-    provider = (os.getenv("DOCMIND_VISION_PROVIDER") or "ollama").strip()
-    model = (os.getenv("DOCMIND_VISION_MODEL") or "").strip()
+    provider, model, _source = _vision_source()
     if not model:
         return None, (), {"mode": "unavailable", "frame_count": len(images),
                           "provider": provider, "reason": "vision_model_missing"}
