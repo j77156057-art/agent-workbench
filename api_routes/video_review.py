@@ -12,24 +12,32 @@
 
 from __future__ import annotations
 
+import json
+import re
+import shutil
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
 from agent_runtime import (
     video_annotation_review as annotation_review,
+    video_dataset_lint as dataset_lint,
     video_review_agreement as agreement,
+    video_review_export as export,
     video_review_reliability as reliability,
+    video_review_report as report_builder,
     video_review_rounds as rounds,
 )
 from agent_runtime.video_event_benchmark import load_dataset
 
 REVIEW_DIR = ".docmind/video-review"
+BUNDLE_DIR = "audit-bundles"
+REPORT_DIR = "reports"
 
 
 def _review_root(ctx) -> Path:
@@ -57,6 +65,70 @@ def _require_surface(request: Request) -> None:
         != "workbench"
     ):
         raise HTTPException(status_code=403, detail="审核写操作只在开发台开放")
+
+
+_SAFE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,120}$")
+
+
+def _bundle_dir(root: Path) -> Path:
+    """审计包固定存放在数据集内的 audit-bundles/，不接收客户端任意路径。"""
+    target = (root / BUNDLE_DIR).resolve()
+    if not target.is_relative_to(root):
+        raise HTTPException(status_code=400, detail="审计包目录越出数据集根。")
+    target.mkdir(parents=True, exist_ok=True)
+    return target
+
+
+def _bundle_path(root: Path, name: str) -> Path:
+    """把客户端给的名字归到 audit-bundles/ 下的单个 .zip，拒绝路径穿越。"""
+    if not _SAFE_NAME.match(name or ""):
+        raise HTTPException(status_code=400, detail="审计包名非法。")
+    path = (_bundle_dir(root) / f"{name}.zip").resolve()
+    if not path.is_relative_to(_bundle_dir(root)) or not path.is_file():
+        raise HTTPException(status_code=404, detail="审计包不存在。")
+    return path
+
+
+def _new_output_path(root: Path, prefix: str, suffix: str) -> Path:
+    """服务端生成不冲突的输出路径（时间戳 + 序号），不接受客户端路径。"""
+    base = _bundle_dir(root)
+    stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
+    for index in range(1000):
+        candidate = base / f"{prefix}-{stamp}-{index}{suffix}"
+        if not candidate.exists():
+            return candidate
+    raise HTTPException(status_code=409, detail="输出路径分配失败，请稍后重试。")
+
+
+def _report_dir(root: Path) -> Path:
+    """审核报告固定存放在数据集内 reports/，不接收客户端任意路径。"""
+    target = (root / REPORT_DIR).resolve()
+    if not target.is_relative_to(root):
+        raise HTTPException(status_code=400, detail="报告目录越出数据集根。")
+    target.mkdir(parents=True, exist_ok=True)
+    return target
+
+
+def _report_path(root: Path, name: str) -> Path:
+    """把客户端给的名字归到 reports/ 下的单个报告目录，拒绝路径穿越。"""
+    if not _SAFE_NAME.match(name or ""):
+        raise HTTPException(status_code=400, detail="报告名非法。")
+    base = _report_dir(root)
+    path = (base / name).resolve()
+    if not path.is_relative_to(base) or not path.is_dir():
+        raise HTTPException(status_code=404, detail="报告不存在。")
+    return path
+
+
+def _new_report_dir(root: Path) -> Path:
+    """服务端生成不冲突的报告目录（时间戳 + 序号）。"""
+    base = _report_dir(root)
+    stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
+    for index in range(1000):
+        candidate = base / f"report-{stamp}-{index}"
+        if not candidate.exists():
+            return candidate
+    raise HTTPException(status_code=409, detail="报告目录分配失败，请稍后重试。")
 
 
 class Ballot(BaseModel):
@@ -106,6 +178,12 @@ class RoundRequest(BaseModel):
     min_reviewers: int = 2
     min_agreement: float = 0.8
     created_by: str = ""
+    round_id: str | None = None
+
+
+class AdjudicationRequest(BaseModel):
+    min_reviewers: int = 2
+    min_agreement: float = 0.8
     round_id: str | None = None
 
 
@@ -193,6 +271,191 @@ def build_router(ctx) -> APIRouter:
         except ValueError as exc:
             return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
         return {"ok": True, "round": closed}
+
+    @router.get("/lint")
+    async def dataset_lint_report():
+        root = _review_root(ctx)
+        try:
+            dataset = await run_in_threadpool(load_dataset, root)
+            result = await run_in_threadpool(dataset_lint.audit_dataset, dataset)
+        except ValueError as exc:
+            return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+        return {"ok": True, "lint": result}
+
+    @router.get("/adjudication/{case_id}")
+    async def preview_adjudication(
+        case_id: str,
+        min_reviewers: int = 2,
+        min_agreement: float = 0.8,
+        round_id: str | None = None,
+    ):
+        root = _review_root(ctx)
+        try:
+            result = await run_in_threadpool(
+                agreement.build_adjudication,
+                root,
+                case_id,
+                min_reviewers=min_reviewers,
+                min_agreement=min_agreement,
+                round_id=round_id,
+            )
+        except ValueError as exc:
+            return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+        return {"ok": True, "adjudication": result}
+
+    @router.post("/adjudication/{case_id}/apply")
+    async def apply_adjudication_ep(
+        request: Request, case_id: str, body: AdjudicationRequest
+    ):
+        _require_surface(request)
+        root = _review_root(ctx)
+        try:
+            result = await run_in_threadpool(
+                annotation_review.apply_adjudication,
+                root,
+                case_id,
+                min_reviewers=body.min_reviewers,
+                min_agreement=body.min_agreement,
+                round_id=body.round_id,
+            )
+        except ValueError as exc:
+            return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+        return {"ok": True, "applied": result}
+
+    @router.get("/bundles")
+    async def list_bundles():
+        root = _review_root(ctx)
+        base = _bundle_dir(root)
+        items = sorted(
+            (
+                {"name": path.stem, "bytes": path.stat().st_size}
+                for path in base.glob("*.zip")
+                if path.is_file()
+            ),
+            key=lambda row: row["name"],
+            reverse=True,
+        )
+        return {"ok": True, "bundles": items}
+
+    @router.post("/bundles")
+    async def export_bundle(request: Request):
+        _require_surface(request)
+        root = _review_root(ctx)
+        output = _new_output_path(root, "audit-bundle", ".zip")
+        try:
+            result = await run_in_threadpool(export.build_bundle, root, output)
+        except ValueError as exc:
+            try:
+                output.unlink()
+            except OSError:
+                pass
+            return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+        return {
+            "ok": True,
+            "bundle": {
+                "name": output.stem,
+                "path": result["path"],
+                "sha256": result["sha256"],
+                "summary": result.get("summary"),
+            },
+        }
+
+    @router.post("/bundles/{name}/verify")
+    async def verify_bundle_ep(request: Request, name: str):
+        _require_surface(request)
+        root = _review_root(ctx)
+        path = _bundle_path(root, name)
+        try:
+            result = await run_in_threadpool(export.verify_bundle, path)
+        except ValueError as exc:
+            return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+        return {"ok": True, "verify": result}
+
+    @router.post("/bundles/{name}/import")
+    async def import_bundle_ep(request: Request, name: str):
+        _require_surface(request)
+        root = _review_root(ctx)
+        path = _bundle_path(root, name)
+        output = _new_output_path(root, f"{name}-restored", "")
+        try:
+            result = await run_in_threadpool(export.import_bundle, path, output)
+        except ValueError as exc:
+            # import_bundle 失败时自己清理临时目录，这里只清理可能出现的空输出目录。
+            shutil.rmtree(output, ignore_errors=True)
+            return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+        return {
+            "ok": True,
+            "imported": {
+                "name": output.name,
+                "path": str(output),
+                "result": result,
+            },
+        }
+
+    @router.get("/reports")
+    async def list_reports():
+        root = _review_root(ctx)
+        base = _report_dir(root)
+        items = sorted(
+            (
+                {"name": path.name, "has_html": (path / "index.html").is_file()}
+                for path in base.iterdir()
+                if path.is_dir() and (path / "report.json").is_file()
+            ),
+            key=lambda row: row["name"],
+            reverse=True,
+        )
+        return {"ok": True, "reports": items}
+
+    @router.post("/reports")
+    async def create_report(request: Request, round_id: str | None = None):
+        _require_surface(request)
+        root = _review_root(ctx)
+        output = _new_report_dir(root)
+        try:
+            result = await run_in_threadpool(
+                report_builder.build_report, root, output, round_id=round_id
+            )
+        except ValueError as exc:
+            shutil.rmtree(output, ignore_errors=True)
+            return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+        return {
+            "ok": True,
+            "report": {
+                "name": output.name,
+                "dataset_id": result.get("dataset_id"),
+                "dataset_version": result.get("dataset_version"),
+                "cases": len(result.get("cases") or []),
+                "summary": result.get("summary"),
+            },
+        }
+
+    @router.get("/reports/{name}")
+    async def report_json(name: str):
+        root = _review_root(ctx)
+        path = _report_path(root, name)
+        report_file = path / "report.json"
+        try:
+            return JSONResponse(json.loads(report_file.read_text(encoding="utf-8")))
+        except (OSError, json.JSONDecodeError):
+            return JSONResponse(
+                {"ok": False, "error": "报告 JSON 读取失败。"}, status_code=500
+            )
+
+    @router.get("/reports/{name}/html")
+    async def report_html(name: str):
+        root = _review_root(ctx)
+        path = _report_path(root, name)
+        html_file = path / "index.html"
+        if not html_file.is_file():
+            raise HTTPException(status_code=404, detail="报告没有 HTML 视图。")
+        try:
+            content = html_file.read_text(encoding="utf-8")
+        except OSError:
+            return JSONResponse(
+                {"ok": False, "error": "报告 HTML 读取失败。"}, status_code=500
+            )
+        return Response(content=content, media_type="text/html; charset=utf-8")
 
     return router
 

@@ -6,10 +6,14 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { videoReviewApi } from '../api'
 import type {
+  AdjudicationCandidate,
   AgreementResponse,
+  BundleRow,
   CaseListResponse,
+  DatasetLintReport,
   EventVoteRow,
   ReliabilityRow,
+  ReportRow,
   ReviewCaseRow,
   RoundRow,
   SubmitBallotPayload,
@@ -33,6 +37,151 @@ const loading = ref(false)
 const saving = ref(false)
 const error = ref('')
 const notice = ref('')
+
+// —— 质量与审计（质检 / 仲裁 / 审计包）——
+const lintReport = ref<DatasetLintReport | null>(null)
+const adjudication = ref<AdjudicationCandidate | null>(null)
+const bundles = ref<BundleRow[]>([])
+const reports = ref<ReportRow[]>([])
+const auditBusy = ref(false)
+const lintBusy = ref(false)
+const adjudicateBusy = ref(false)
+const reportBusy = ref(false)
+
+async function loadLint() {
+  lintBusy.value = true
+  try {
+    const data = await videoReviewApi.lint()
+    lintReport.value = data.lint
+  } catch (exc) {
+    error.value = exc instanceof Error ? exc.message : '读取数据集质检失败'
+  } finally {
+    lintBusy.value = false
+  }
+}
+
+async function previewAdjudication() {
+  if (!selectedCase.value) return
+  adjudicateBusy.value = true
+  error.value = ''
+  notice.value = ''
+  try {
+    const data = await videoReviewApi.previewAdjudication(selectedCase.value, {
+      roundId: selectedRound.value || undefined,
+    })
+    adjudication.value = data.adjudication
+    notice.value = data.adjudication.report?.passed
+      ? '仲裁候选已生成，可写回金标准。'
+      : '审核未达成一致门槛，暂不可仲裁。'
+  } catch (exc) {
+    adjudication.value = null
+    error.value = exc instanceof Error ? exc.message : '仲裁预览失败'
+  } finally {
+    adjudicateBusy.value = false
+  }
+}
+
+async function applyAdjudication() {
+  if (!selectedCase.value || !adjudication.value) return
+  adjudicateBusy.value = true
+  error.value = ''
+  notice.value = ''
+  try {
+    const data = await videoReviewApi.applyAdjudication(selectedCase.value, {
+      roundId: selectedRound.value || undefined,
+    })
+    notice.value = data.applied?.gold_eligible
+      ? '已按多数结果写回，用例晋级金标准。'
+      : '已写回仲裁结果。'
+    adjudication.value = null
+    await loadCases()
+  } catch (exc) {
+    error.value = exc instanceof Error ? exc.message : '应用仲裁失败'
+  } finally {
+    adjudicateBusy.value = false
+  }
+}
+
+async function loadBundles() {
+  try {
+    const data = await videoReviewApi.listBundles()
+    bundles.value = data.bundles || []
+  } catch (exc) {
+    error.value = exc instanceof Error ? exc.message : '读取审计包列表失败'
+  }
+}
+
+async function exportBundle() {
+  auditBusy.value = true
+  error.value = ''
+  notice.value = ''
+  try {
+    const data = await videoReviewApi.exportBundle()
+    notice.value = `已导出审计包 ${data.bundle.name}（${data.bundle.sha256.slice(0, 12)}）。`
+    await loadBundles()
+  } catch (exc) {
+    error.value = exc instanceof Error ? exc.message : '导出审计包失败'
+  } finally {
+    auditBusy.value = false
+  }
+}
+
+async function verifyBundle(name: string) {
+  auditBusy.value = true
+  error.value = ''
+  notice.value = ''
+  try {
+    await videoReviewApi.verifyBundle(name)
+    notice.value = `审计包 ${name} 校验通过。`
+  } catch (exc) {
+    error.value = exc instanceof Error ? exc.message : '校验审计包失败'
+  } finally {
+    auditBusy.value = false
+  }
+}
+
+async function importBundle(name: string) {
+  auditBusy.value = true
+  error.value = ''
+  notice.value = ''
+  try {
+    const data = await videoReviewApi.importBundle(name)
+    notice.value = `已恢复到 ${data.imported.name}（可继续审核/仲裁）。`
+    await loadBundles()
+  } catch (exc) {
+    error.value = exc instanceof Error ? exc.message : '导入审计包失败'
+  } finally {
+    auditBusy.value = false
+  }
+}
+
+async function loadReports() {
+  try {
+    const data = await videoReviewApi.listReports()
+    reports.value = data.reports || []
+  } catch (exc) {
+    error.value = exc instanceof Error ? exc.message : '读取报告列表失败'
+  }
+}
+
+async function createReport() {
+  reportBusy.value = true
+  error.value = ''
+  notice.value = ''
+  try {
+    const data = await videoReviewApi.createReport(selectedRound.value || undefined)
+    notice.value = `已生成审核报告 ${data.report.name}。`
+    await loadReports()
+  } catch (exc) {
+    error.value = exc instanceof Error ? exc.message : '生成报告失败'
+  } finally {
+    reportBusy.value = false
+  }
+}
+
+function openReport(name: string) {
+  window.open(videoReviewApi.reportHtmlUrl(name), '_blank', 'noopener')
+}
 
 const activeRound = computed(() =>
   rounds.value.find((row) => row.round_id === selectedRound.value) || null,
@@ -63,6 +212,7 @@ async function loadCases() {
     }
     await loadRounds()
     if (selectedCase.value) await loadCaseDetail()
+    await Promise.all([loadBundles(), loadLint(), loadReports()])
   } catch (exc) {
     error.value = exc instanceof Error ? exc.message : '读取审核数据集失败'
   } finally {
@@ -367,6 +517,80 @@ function tone(status: EventVoteRow['status']): string {
               {{ agreement.passed ? '达到门槛' : '未达门槛 / 待更多票' }}
             </div>
           </div>
+
+          <details class="vr-newround" open>
+            <summary>质量与审计</summary>
+            <div class="vr-audit">
+              <div class="vr-audit-row">
+                <span>数据集质检</span>
+                <span v-if="lintReport" :class="['vr-pass', lintReport.passed ? 'ok' : 'bad']">
+                  {{ lintReport.status }} · {{ lintReport.counts.passed }}/{{ lintReport.counts.cases }} 通过
+                </span>
+                <span v-else class="vr-meta">{{ lintBusy ? '读取中…' : '未读取' }}</span>
+                <button class="vr-mini" type="button" :disabled="lintBusy" @click="loadLint">刷新</button>
+              </div>
+              <div class="vr-audit-row">
+                <span>仲裁</span>
+                <span class="vr-meta">
+                  {{ adjudication?.report?.passed ? '已成熟，可写回金标准' : '需一致票后才可写回' }}
+                </span>
+              </div>
+              <div class="vr-audit-actions">
+                <button class="vr-mini" type="button" :disabled="adjudicateBusy || !selectedCase" @click="previewAdjudication">
+                  预览仲裁
+                </button>
+                <button
+                  class="vr-mini"
+                  type="button"
+                  :disabled="adjudicateBusy || !adjudication?.report?.passed"
+                  :title="adjudication?.report?.passed ? '' : '预览且达成门槛后可写回'"
+                  @click="applyAdjudication"
+                >
+                  写回金标准
+                </button>
+              </div>
+              <details class="vr-newround vr-bundles">
+                <summary>审计包（导出 / 校验 / 恢复）</summary>
+                <div class="vr-audit-actions">
+                  <button class="vr-mini" type="button" :disabled="auditBusy" @click="exportBundle">
+                    {{ auditBusy ? '处理中…' : '导出审计包' }}
+                  </button>
+                </div>
+                <ul v-if="bundles.length" class="vr-bundle-list">
+                  <li v-for="bundle in bundles" :key="bundle.name" class="vr-bundle">
+                    <span class="vr-bundle-name" :title="bundle.name">{{ bundle.name }}</span>
+                    <span class="vr-meta">{{ Math.ceil(bundle.bytes / 1024) }}KB</span>
+                    <button class="vr-mini" type="button" :disabled="auditBusy" @click="verifyBundle(bundle.name)">校验</button>
+                    <button class="vr-mini" type="button" :disabled="auditBusy" @click="importBundle(bundle.name)">恢复</button>
+                  </li>
+                </ul>
+                <p v-else class="vr-hint">还没有审计包。导出后可用于离线归档或迁移到另一台机器恢复。</p>
+              </details>
+              <details class="vr-newround vr-bundles">
+                <summary>审核报告（HTML + JSON）</summary>
+                <div class="vr-audit-actions">
+                  <button class="vr-mini" type="button" :disabled="reportBusy" @click="createReport">
+                    {{ reportBusy ? '生成中…' : '生成报告' }}
+                  </button>
+                </div>
+                <ul v-if="reports.length" class="vr-bundle-list">
+                  <li v-for="rep in reports" :key="rep.name" class="vr-bundle">
+                    <span class="vr-bundle-name" :title="rep.name">{{ rep.name }}</span>
+                    <span v-if="typeof rep.cases === 'number'" class="vr-meta">{{ rep.cases }} 例</span>
+                    <button
+                      class="vr-mini"
+                      type="button"
+                      :disabled="!rep.has_html"
+                      @click="openReport(rep.name)"
+                    >
+                      打开
+                    </button>
+                  </li>
+                </ul>
+                <p v-else class="vr-hint">还没有报告。生成后可在新标签页查看 HTML 报告。</p>
+              </details>
+            </div>
+          </details>
         </section>
 
         <section class="vr-main">
@@ -549,6 +773,49 @@ function tone(status: EventVoteRow['status']): string {
 }
 .vr-pass.warn {
   color: #e0b050;
+}
+.vr-pass.bad {
+  color: #ff7b7b;
+}
+.vr-audit {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 13px;
+}
+.vr-audit-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.vr-audit-actions {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.vr-bundles {
+  margin-top: 4px;
+}
+.vr-bundle-list {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.vr-bundle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.vr-bundle-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .vr-event {
   border: 1px solid var(--border-1, #2a2e36);
