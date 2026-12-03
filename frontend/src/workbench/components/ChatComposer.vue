@@ -28,6 +28,8 @@ const props = defineProps<{
   voiceSupported: boolean
   /** 语音为什么不可用（开发舱内才有意义）；空串 = 不解释（普通对话台本来就没这个通道） */
   voiceHint?: string
+  /** 视频分析后的中性提示（如转写来源）；空串 = 不显示 */
+  videoNotice?: string
 }>()
 
 const emit = defineEmits<{
@@ -145,6 +147,7 @@ function onVideoPick(ev: Event) {
         </span>
       </span>
       <span v-if="attachmentError" class="cd-attachment-error">{{ attachmentError }}</span>
+      <span v-else-if="videoNotice" class="cd-attachment-notice">{{ videoNotice }}</span>
       <button
         class="cd-chip cd-chip-model"
         :disabled="demoMode"
@@ -376,6 +379,7 @@ function onVideoPick(ev: Event) {
 .cd-attachment { display: inline-flex; align-items: center; gap: 4px; max-width: 150px; padding: 2px 4px; border: 1px solid var(--border); border-radius: 5px; color: var(--text-muted); font-size: var(--fs-cap); }
 .cd-attachment button { border: 0; background: transparent; color: var(--text-faint); cursor: pointer; padding: 0 1px; }
 .cd-attachment-error { color: var(--danger); font-size: var(--fs-cap); }
+.cd-attachment-notice { color: var(--text-muted); font-size: var(--fs-cap); }
 
 /* 输入工具行的层次与微动效 */
 .cd-tools { padding: 1px 2px 0; }

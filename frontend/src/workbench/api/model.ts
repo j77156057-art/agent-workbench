@@ -87,10 +87,12 @@ export const visionApi = {
   analyzeVideo(file: File, autoTranscribe = true): Promise<{
     ok: boolean; context?: string[]; info?: { frame_count?: number }; error?: string
     event_evaluation?: { status?: string; passed?: boolean; annotation_id?: string; metrics?: Record<string, number> }
+    /** 视觉分析本身的审计：模式/模型/提供方/失败原因（context 为空时靠它解释）。 */
+    audit?: { mode?: string; frame_count?: number; provider?: string; model?: string; reason?: string; error?: string; elapsed_ms?: number }
     audio_transcript?: {
       available: boolean
       cues?: { start: number; end: number; text: string }[]
-      audit?: { status?: string; reason?: string; cue_count?: number; elapsed_ms?: number }
+      audit?: { status?: string; reason?: string; source?: string; cue_count?: number; elapsed_ms?: number }
     }
   }> {
     const fd = new FormData()
@@ -100,10 +102,11 @@ export const visionApi = {
       .then(async (res) => (await res.json()) as {
         ok: boolean; context?: string[]; info?: { frame_count?: number }; error?: string
         event_evaluation?: { status?: string; passed?: boolean; annotation_id?: string; metrics?: Record<string, number> }
+        audit?: { mode?: string; frame_count?: number; provider?: string; model?: string; reason?: string; error?: string; elapsed_ms?: number }
         audio_transcript?: {
           available: boolean
           cues?: { start: number; end: number; text: string }[]
-          audit?: { status?: string; reason?: string; cue_count?: number; elapsed_ms?: number }
+          audit?: { status?: string; reason?: string; source?: string; cue_count?: number; elapsed_ms?: number }
         }
       })
   },

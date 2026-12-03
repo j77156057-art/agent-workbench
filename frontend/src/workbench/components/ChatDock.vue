@@ -11,6 +11,7 @@ import type { ContextUsage, SessionInfo } from '../api'
 import type { SseEvent } from '../api'
 import { appEvents } from '../eventBus'
 import { shouldUseServerRecorder } from '../voiceCapture'
+import { buildVideoNotice } from '../videoAnalysisNotice'
 import type { ChatUiContext } from '../previewFeedback'
 import type { FocusChatDetail } from '../eventBus'
 import { demoMode } from '../composables/demo'
@@ -691,6 +692,7 @@ function focusComposer() { composerEl.value?.focus() }
 const pendingImages = ref<File[]>([])
 const attachmentError = ref('')
 const videoBusy = ref(false)
+const videoNotice = ref('')
 
 // ---------------------------------------------------------------- 折叠
 const dockStateKey = (part: 'collapsed' | 'expanded') => props.scope === 'default'
@@ -866,6 +868,7 @@ async function send(text?: string, attached?: File[], onAccepted?: () => void, u
     input.value = ''
     pendingImages.value = []
     attachmentError.value = ''
+    videoNotice.value = ''
   }
   stickToBottom.value = true  // 用户主动发送，恢复贴底自动滚动
   if (activity) {
@@ -1048,11 +1051,14 @@ async function onVideoPicked(file: File) {
   if (videoBusy.value) return
   videoBusy.value = true
   attachmentError.value = ''
+  videoNotice.value = ''
   try {
     const result = await visionApi.analyzeVideo(file)
     if (!result.ok) throw new Error(result.error || '视频分析失败')
     const observation = (result.context || []).join('\n\n')
     input.value = observation
+    // 视觉失败（context 为空）与音轨转写来源合并成一条提示；判定集中在纯函数里。
+    videoNotice.value = buildVideoNotice(result.audit, result.audio_transcript)
     await nextTick(focusComposer)
   } catch (e) {
     attachmentError.value = (e as { message?: string }).message || '视频分析失败'
@@ -1321,6 +1327,7 @@ async function createConversation() {
     input.value = ''
     pendingImages.value = []
     attachmentError.value = ''
+    videoNotice.value = ''
     try { sessionStorage.removeItem(recoveryKey()) } catch {}
     sessionOpen.value = false
     orphanWf.value = null
@@ -2279,6 +2286,7 @@ const webTitle = computed(() => webOn.value
         :video-busy="videoBusy"
         :pending-images="pendingImages"
         :attachment-error="attachmentError"
+        :video-notice="videoNotice"
         :model-label="modelLabel"
         :vision-label="visionLabel"
         :web-on="webOn"
