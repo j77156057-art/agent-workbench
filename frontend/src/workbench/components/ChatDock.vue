@@ -95,6 +95,8 @@ const voiceActive = ref(false)
 // 必须分开记 —— 合成一个布尔就没法在被禁时说清到底缺的是哪一条。
 const hasWebSpeech = typeof window !== 'undefined'
   && ('SpeechRecognition' in window || 'webkitSpeechRecognition' in window)
+// 服务端能否转写语音：远程 STT 已配置，或本机 Whisper 可在未配远程时兜底。
+// 二者任一成立，麦克风就走服务端录音 + 转写通路。
 const voiceSttConfigured = ref(false)
 // 2026-10-20：原来这里要求 scope==='cockpit'（自主开发舱），但那个 scope 已在 v2 重构里
 // 随 AutonomousCockpit.vue 一起删掉了 —— 于是这个门控让**任何**挂载的对话台都拿不到
@@ -117,7 +119,7 @@ async function refreshVoiceStatus() {
     const status = await voiceApi.status()
     if (seq !== voiceStatusSeq) return
     voiceTtsConfigured.value = !!status.tts_configured
-    voiceSttConfigured.value = !!status.stt_configured
+    voiceSttConfigured.value = !!status.stt_configured || !!status.stt_local_available
     voiceStatusLoaded.value = true
   } catch {
     if (seq !== voiceStatusSeq) return

@@ -128,7 +128,11 @@ const TTS_PRESETS: Record<VoiceProviderKey, { url: string; model: string; voice:
 function serviceSummary(kind: 'stt' | 'tts'): string {
   const info = voiceInfo.value?.[kind]
   if (!info) return voiceBusy.value ? '读取中…' : '未读取'
-  if (!info.configured) return '未配置 · 回退浏览器'
+  if (!info.configured) {
+    // 远程未配置，但本机已下载 Whisper：不是「回退浏览器」，而是本机转写。
+    if (kind === 'stt' && info.local_available) return '本机 Whisper · 本地转写'
+    return '未配置 · 回退浏览器'
+  }
   const model = info.effective_model || '默认模型'
   const source = info.source === 'env' ? '环境变量' : '本机设置'
   return `${source} · ${model} · ${info.has_key ? 'Key 已配置' : '无 Key'}`
@@ -902,7 +906,10 @@ async function save() {
                      autocomplete="off" spellcheck="false" :disabled="saving" />
             </label>
           </template>
-          <p class="ms-voice-note">对话台麦克风使用此服务；未配置时自动回退浏览器语音识别。</p>
+          <p class="ms-voice-note">
+            对话台麦克风使用此服务；未配置时自动回退浏览器语音识别。
+            <template v-if="voiceInfo?.stt?.local_available">本机已下载 Whisper，未配置远程服务时会用它做本地转写。</template>
+          </p>
           <datalist id="ms-stt-models">
             <option value="whisper-1" />
             <option value="gpt-4o-transcribe" />

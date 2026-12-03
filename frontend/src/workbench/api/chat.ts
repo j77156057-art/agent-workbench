@@ -120,6 +120,8 @@ export interface VoiceServiceInfo {
   effective_voice: string
   /** 是否配置了可用端点（否则回退浏览器语音） */
   configured: boolean
+  /** 未配置远程端点时，本机 Whisper 是否可用于兜底转写（仅 STT 有意义） */
+  local_available: boolean
   /** 当前项目/环境是否有可用 Key（密钥本体永不回显） */
   has_key: boolean
   key_source: string
@@ -165,7 +167,7 @@ export interface SaveVoiceConfigReq {
 }
 
 export const voiceApi = {
-  status() { return fetch('/api/voice/status', withProject()).then(r => r.json() as Promise<{ browser_fallback: boolean; stt_configured: boolean; tts_configured: boolean; stt_model?: string; tts_model?: string; tts_voice?: string }>) },
+  status() { return fetch('/api/voice/status', withProject()).then(r => r.json() as Promise<{ browser_fallback: boolean; stt_configured: boolean; stt_local_available?: boolean; tts_configured: boolean; stt_model?: string; tts_model?: string; tts_voice?: string }>) },
   /** 读取语音模型设置（不含密钥） */
   config(): Promise<VoiceConfigInfo> {
     return fetch('/api/voice/config', withProject()).then(r => r.json() as Promise<VoiceConfigInfo>)

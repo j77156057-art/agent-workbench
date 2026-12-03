@@ -5254,6 +5254,9 @@ def _voice_public(kind: str) -> dict:
     # 云端预设没有 Key 时等同于「不可用」：此时应回退浏览器，而不是带着空
     # Authorization 去请求厂商换一个 401。env / custom 允许无 Key 的本地服务。
     needs_key = provider in ("openai", "siliconflow")
+    # STT 在未配置远程服务时可用本机 Whisper 兜底；把它显式暴露给前端，
+    # 否则设置面板会把「本机可用」误报成「未配置·回退浏览器」。
+    local_available = kind == "stt" and audio_transcript.local_model_available()
     return {
         # 表单回填的是用户保存值；provider=env 时为空，表示跟随环境变量
         **saved,
@@ -5262,6 +5265,7 @@ def _voice_public(kind: str) -> dict:
         "effective_model": effective.get("model", ""),
         "effective_voice": effective.get("voice", ""),
         "configured": bool(effective.get("url")) and (bool(key) or not needs_key),
+        "local_available": local_available,
         "has_key": bool(key),
         "key_source": key_source,
         "source": "env" if saved.get("provider") == "env" else "custom",
@@ -5429,6 +5433,7 @@ async def voice_status_ep():
     tts = _voice_public("tts")
     return {"ok": True, "browser_fallback": True,
             "stt_configured": bool(stt["configured"]),
+            "stt_local_available": bool(stt["local_available"]),
             "tts_configured": bool(tts["configured"]),
             # 给前端状态/排查用：实际生效的模型与来源（不含密钥）
             "stt_model": stt["effective_model"], "tts_model": tts["effective_model"],
@@ -5455,6 +5460,17 @@ async def voice_transcribe_ep(file: UploadFile = File(...), language: str = Form
             return JSONResponse({"ok": False, "error": "音频为空。"}, status_code=400)
         effective = effective_voice_config("stt")
         if not effective.get("url"):
+            # 未配置远程 STT 时，若本机已下载 Whisper 权重，就用本地转写兜底，
+            # 让对话台麦克风与视频接口走同一条「零凭据可用」通路。
+            if audio_transcript.local_model_available():
+                local = await run_in_threadpool(
+                    lambda: audio_transcript.local_transcribe(
+                        raw, file.filename or "audio.webm", language))
+                if local.get("ok"):
+                    return {"ok": True, "text": local.get("text", ""),
+                            "source": "stt_local"}
+                return {"ok": False, "fallback": "browser",
+                        "error": local.get("error") or "本机语音识别失败，可使用浏览器语音输入。"}
             return {"ok": False, "fallback": "browser",
                     "error": "未配置服务端语音识别模型，可使用浏览器语音输入。"}
         provider = str(effective.get("provider", "env")).strip().lower()

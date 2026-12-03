@@ -518,6 +518,8 @@ class VoiceConfigApiTests(unittest.TestCase):
         self._post(stt=api.VoiceServiceReq(provider="custom", url="", model=""))
         self._post(tts=api.VoiceServiceReq(provider="custom", url="", model=""))
         with patch.object(api, "voice_transcribe") as transcribe, \
+                patch.object(api.audio_transcript, "local_model_available",
+                             return_value=False), \
                 patch.object(api, "voice_speech_request") as speech:
             with TestClient(api.app) as client:
                 stt = client.post(
@@ -804,6 +806,51 @@ class VoiceConfigApiTests(unittest.TestCase):
             model="local-tts", voice="default"))
         self.assertTrue(custom["ok"])
         self.assertTrue(custom["tts"]["configured"])
+
+    def test_status_exposes_local_stt_availability(self):
+        # 本机有 Whisper 时，status 必须显式告诉前端，避免误报「回退浏览器」。
+        with patch.object(api.audio_transcript, "local_model_available",
+                          return_value=True):
+            status = asyncio.run(api.voice_status_ep())
+        self.assertFalse(status["stt_configured"])
+        self.assertTrue(status["stt_local_available"])
+
+        with patch.object(api.audio_transcript, "local_model_available",
+                          return_value=False):
+            status = asyncio.run(api.voice_status_ep())
+        self.assertFalse(status["stt_local_available"])
+
+    def test_transcribe_endpoint_uses_local_whisper_when_no_remote(self):
+        # 未配置远程 STT、本机有 Whisper → 走本地转写，返回 stt_local 来源。
+        from fastapi.testclient import TestClient
+        fake = {"ok": True, "text": "开始游戏", "segments": []}
+        with patch.object(api.audio_transcript, "local_model_available",
+                          return_value=True), \
+                patch.object(api.audio_transcript, "local_transcribe",
+                             return_value=fake) as local:
+            with TestClient(api.app) as client:
+                stt = client.post(
+                    "/api/voice/transcribe",
+                    files={"file": ("audio.webm", b"audio", "audio/webm")})
+        body = stt.json()
+        self.assertTrue(body["ok"])
+        self.assertEqual(body["text"], "开始游戏")
+        self.assertEqual(body["source"], "stt_local")
+        local.assert_called_once()
+
+    def test_transcribe_endpoint_falls_back_when_local_whisper_fails(self):
+        from fastapi.testclient import TestClient
+        with patch.object(api.audio_transcript, "local_model_available",
+                          return_value=True), \
+                patch.object(api.audio_transcript, "local_transcribe",
+                             return_value={"ok": False, "error": "本地音频解码为空。"}):
+            with TestClient(api.app) as client:
+                stt = client.post(
+                    "/api/voice/transcribe",
+                    files={"file": ("audio.webm", b"audio", "audio/webm")})
+        body = stt.json()
+        self.assertFalse(body["ok"])
+        self.assertEqual(body["fallback"], "browser")
 
 
 if __name__ == "__main__":
