@@ -1103,6 +1103,18 @@ class ContextPanelTests(_MemBase):
         self.assertTrue(legacy["editable"])
         self.assertIsInstance(legacy["items"], list)
 
+    def test_legacy_chars_counts_memory_body_not_injection_preamble(self):
+        # 「项目长期记忆 N 字」必须反映真实记忆正文，不能把注入固定前言/JSON胶水
+        # 算进去（曾把 20 字记忆报成 296 字，误导用户）。
+        import agent_memory
+        scope = agent_memory.scope_key("prj")
+        content = "用户偏好用中文回答，代码注释也用中文。"
+        agent_memory.remember(scope, "fact", "偏好语言", content, source="user")
+        view = context_panel.next_view("prj", "s1")
+        legacy = next(layer for layer in view["layers"] if layer["key"] == "legacy")
+        self.assertEqual(legacy["chars"], len(content))
+        self.assertGreater(len(legacy["text"]), legacy["chars"])  # 注入串含前言，比正文长
+
     def test_shared_and_taskbook_items_are_editable_data(self):
         _pinned_shared()
         taskbook.open_book("prj", "任务", [{"text": "补测试"}])

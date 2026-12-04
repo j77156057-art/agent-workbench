@@ -44,14 +44,18 @@ def _summary_inject_cap():
         return 0
 
 
-def _layer(key, title, text, *, editable, source, kind, budget=None, **extra):
+def _layer(key, title, text, *, editable, source, kind, budget=None,
+           chars_override=None, **extra):
     value = str(text or "")
     if budget is None:
         budget = BUDGETS.get(key)
         if budget is None and key == "summary":
             # 历史摘要现在也有真实注入上限（cap_summary_tail），分母必须显示出来。
             budget = _summary_inject_cap()
-    data = {"key": key, "title": title, "text": value, "chars": len(value),
+    # chars 默认取注入串全文长度；legacy 等「注入串含固定前言+JSON胶水」的层，
+    # 用 chars_override 传用户可读正文长度，避免把系统前言算成记忆字数误导用户。
+    chars = chars_override if chars_override is not None else len(value)
+    data = {"key": key, "title": title, "text": value, "chars": chars,
             "budget": budget,
             "editable": bool(editable), "source": source, "kind": kind}
     data.update(extra)
@@ -151,16 +155,21 @@ def next_view(project_id, session_id, code_root="", agent_id="main", task_text="
                           if str(row.get("status") or "active") == "active"]
     except Exception:  # noqa: BLE001 —— 记忆库不可读时如实空层，不编造
         legacy_text, legacy_catalog = "", []
+    _legacy_items = [{"id": row.get("id"), "kind": row.get("kind"),
+                      "title": row.get("title"),
+                      "content": str(row.get("content") or "")[:400],
+                      "status": row.get("status"),
+                      "updated": row.get("updated"),
+                      "agent_id": row.get("agent_id"),
+                      "legacy_unclassified": bool(int(row.get("agent_legacy") or 0))}
+                     for row in legacy_catalog]
+    # legacy 注入串含固定前言（约 250 字）与 JSON 胶水，直接取 len 会把系统前言
+    # 算成「长期记忆 296 字」误导用户——这里按真实记忆正文总长报字数。
+    _legacy_chars = sum(len(str(row.get("content") or "")) for row in legacy_catalog)
     layers.append(_layer("legacy", "项目长期记忆", legacy_text,
                          editable=True, source="长期记忆库", kind="legacy",
-                         items=[{"id": row.get("id"), "kind": row.get("kind"),
-                                 "title": row.get("title"),
-                                 "content": str(row.get("content") or "")[:400],
-                                 "status": row.get("status"),
-                                 "updated": row.get("updated"),
-                                 "agent_id": row.get("agent_id"),
-                                 "legacy_unclassified": bool(int(row.get("agent_legacy") or 0))}
-                                for row in legacy_catalog],
+                         chars_override=_legacy_chars,
+                         items=_legacy_items,
                          note="注入召回随问题浮出；此处以空查询预览最近 active 行，库存为全量 active 目录。"))
 
     book = taskbook.info(project)
