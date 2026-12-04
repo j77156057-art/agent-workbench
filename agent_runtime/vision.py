@@ -31,10 +31,15 @@ def _effective_main_model() -> tuple[str, str]:
 def _vision_source() -> tuple[str, str, str]:
     """视觉模型来源：(provider, model, source)。
 
-    显式 DOCMIND_VISION_MODEL 优先（source="explicit"）；未配置时回落到当前主模型
-    （source="main"）——仅当主模型自身 vision=native 才采用，避免把纯文本模型当
-    视觉模型用而误识别。两者都不可用时 model 为空，由调用方报 vision_model_missing。
+    优先级：运行时配置（设置页保存的 vision_model，跨重启持久化）>
+    环境变量 DOCMIND_VISION_MODEL > 回落到当前主模型（仅当主模型 vision=native）。
+    这样用户可以在设置页显式指定任意本机/云端视觉模型，而不必写死代码或设环境变量。
+    两者都不可用时 model 为空，由调用方报 vision_model_missing。
     """
+    runtime_provider = (get_runtime("vision_provider") or "").strip()
+    runtime_model = (get_runtime("vision_model") or "").strip()
+    if runtime_model:
+        return (runtime_provider or "ollama"), runtime_model, "settings"
     provider = (os.getenv("DOCMIND_VISION_PROVIDER") or "").strip()
     model = (os.getenv("DOCMIND_VISION_MODEL") or "").strip()
     if model:

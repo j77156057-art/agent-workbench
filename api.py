@@ -7135,6 +7135,54 @@ def _embedding_status(emb: str, ollama_status=None) -> dict:
             "guidance": "合法值：%s。" % " / ".join(SUPPORTED_EMBEDDING_PROVIDERS)}
 
 
+@app.get("/api/vision/config")
+async def get_vision_config():
+    """视觉模型设置：显式指定用于视频/图片分析的模型，跨重启持久化。
+
+    未显式配置时返回空，前端据此展示「跟随主模型」。
+    """
+    from agent_runtime.vision import _vision_source
+    provider, model, source = _vision_source()
+    return {
+        "ok": True,
+        "vision_provider": get_runtime("vision_provider") or "",
+        "vision_model": get_runtime("vision_model") or "",
+        "effective_provider": provider,
+        "effective_model": model,
+        "source": source,
+    }
+
+
+class VisionConfigReq(BaseModel):
+    provider: str = ""
+    model: str = ""
+
+
+@app.post("/api/vision/config")
+async def set_vision_config(req: VisionConfigReq):
+    """保存视觉模型选择。model 为空表示清除、回落到「跟随主模型/环境变量」。"""
+    model = (req.model or "").strip()
+    provider = (req.provider or "").strip()
+    if model:
+        # 校验 provider 合法（沿用主模型 provider 集合）
+        if provider and provider not in PROVIDERS:
+            return JSONResponse(
+                {"ok": False, "error": f"未知的视觉模型厂商：{provider}。"},
+                status_code=400)
+        set_runtime("vision_provider", provider)
+        set_runtime("vision_model", model)
+        save_state("vision_provider", provider)
+        save_state("vision_model", model)
+    else:
+        _RUNTIME.pop("vision_provider", None)
+        _RUNTIME.pop("vision_model", None)
+        save_state("vision_provider", "")
+        save_state("vision_model", "")
+    from agent_runtime.vision import _vision_source
+    p, m, source = _vision_source()
+    return {"ok": True, "effective_provider": p, "effective_model": m, "source": source}
+
+
 @app.get("/api/config")
 async def get_config():
     """返回当前生效的模型配置（不回显 key）。"""

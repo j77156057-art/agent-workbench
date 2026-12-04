@@ -3,7 +3,7 @@
 // 保存后后端即时重建 Agent LLM 客户端；能力画像（思考/上下文窗口）回传父组件，
 // 用于刷新输入栏的模型标签与「深度思考」开关状态。
 import { ref, watch, computed, onMounted, onBeforeUnmount } from 'vue'
-import { modelApi, voiceApi } from '../api'
+import { modelApi, voiceApi, visionApi } from '../api'
 import type { ModelConfigInfo, ContextLookupResult, ModelPreset, VoiceConfigInfo } from '../api'
 import { prefs as sharedPrefs, saveAskPrefs, type AskPrefs } from '../../ask/askPrefs'
 
@@ -184,10 +184,67 @@ async function loadVoiceConfig() {
   }
 }
 
+// ---------------- 视觉模型（视频/图片分析）----------------
+// 显式指定视觉模型，写入后端运行时配置（跨重启持久化），不必改代码或设环境变量。
+// 留空 = 跟随主模型（仅当主模型 vision=native）。
+const visionProvider = ref('')
+const visionModel = ref('')
+const visionEffective = ref('')
+const visionBusy = ref(false)
+const visionError = ref('')
+const visionNotice = ref('')
+const VISION_PROVIDERS = [
+  { value: '', label: '跟随主模型' },
+  { value: 'ollama', label: '本机 Ollama' },
+  { value: 'openai', label: 'OpenAI 官方' },
+  { value: 'siliconflow', label: '硅基流动 SiliconFlow' },
+  { value: 'custom', label: '自定义（OpenAI 兼容）' },
+] as const
+
+async function loadVisionConfig() {
+  visionBusy.value = true
+  visionError.value = ''
+  try {
+    const info = await visionApi.getVisionConfig()
+    visionProvider.value = info.vision_provider || ''
+    visionModel.value = info.vision_model || ''
+    visionEffective.value = info.effective_model || ''
+    if (info.vision_provider === '' && info.vision_model === '') {
+      // 没显式配置：把当前生效模型显示出来，方便用户知道在用哪个。
+      visionProvider.value = ''
+    }
+  } catch (e) {
+    visionError.value = (e as { message?: string }).message || '读取视觉模型配置失败'
+  } finally {
+    visionBusy.value = false
+  }
+}
+
+async function saveVisionModel() {
+  visionBusy.value = true
+  visionError.value = ''
+  visionNotice.value = ''
+  try {
+    const resp = await visionApi.setVisionConfig(visionProvider.value, visionModel.value.trim())
+    if (resp.ok === false) {
+      visionError.value = resp.error || '保存视觉模型失败'
+      return
+    }
+    visionEffective.value = resp.effective_model || ''
+    visionNotice.value = resp.effective_model
+      ? `已保存，当前视觉模型：${resp.effective_model}`
+      : '已清除显式视觉模型，回退到跟随主模型。'
+    visionModel.value = resp.effective_model || visionModel.value
+  } catch (e) {
+    visionError.value = (e as { message?: string }).message || '保存视觉模型失败'
+  } finally {
+    visionBusy.value = false
+  }
+}
+
 // 切换服务商：填入该服务商的兼容地址与常用模型；Key 输入清空，避免把
 // 上一家的 Key 误存到另一个服务商的槽位（留空=不修改已保存的 Key）。
-function applySttProvider() {
-  sttKey.value = ''
+function applySttProvider() {  sttKey.value = ''
   sttUrl.value = ''
   sttModel.value = ''
   if (sttProvider.value === 'env') return
@@ -358,6 +415,7 @@ watch(
     if (visible && config) {
       hydrateConfig(config)
       void loadVoiceConfig()
+      void loadVisionConfig()
     }
   },
   { immediate: true },
@@ -818,6 +876,37 @@ async function save() {
       <p class="ms-hint">
         切换此项会清空已上传文档的向量并需要重新上传——因为不同后端的向量维度不通用。
       </p>
+
+      <div class="ms-sep"></div>
+      <label class="ms-label">视觉模型（视频 / 图片分析）</label>
+      <p class="ms-hint">
+        上传视频或图片做分析时使用的模型。留空「跟随主模型」——仅当主模型本身支持视觉时才生效；
+        需要独立的视觉能力时可显式指定（例如本机 Ollama 的视觉模型）。此处保存即持久化，重启后仍生效。
+      </p>
+      <p v-if="visionError" class="ms-hint ms-hint-err">{{ visionError }}</p>
+      <p v-if="visionNotice" class="ms-hint">{{ visionNotice }}</p>
+      <div class="ms-voice-grid">
+        <label class="ms-voice-field">
+          <span>服务商</span>
+          <select v-model="visionProvider" class="ms-input" :disabled="visionBusy">
+            <option v-for="p in VISION_PROVIDERS" :key="p.value" :value="p.value">{{ p.label }}</option>
+          </select>
+        </label>
+        <label class="ms-voice-field">
+          <span>模型名</span>
+          <input
+            v-model="visionModel" class="ms-input" placeholder="如 qwen3.6:35b-a3b / gpt-4o / llava"
+            spellcheck="false" :disabled="visionBusy"
+          />
+        </label>
+      </div>
+      <div class="ms-voice-head">
+        <span class="ms-voice-title">当前生效</span>
+        <span class="ms-voice-state">{{ visionEffective || '跟随主模型 / 未配置' }}</span>
+      </div>
+      <button class="ms-btn ms-primary" type="button" :disabled="visionBusy" @click="saveVisionModel">
+        {{ visionBusy ? '保存中…' : '保存视觉模型' }}
+      </button>
 
       <div class="ms-sep"></div>
       <label class="ms-label">

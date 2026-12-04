@@ -1215,6 +1215,15 @@ def _apply_persisted_state():
     if ("llm_base_url" not in _RUNTIME and isinstance(persisted_base_url, str)
             and persisted_base_url.strip()):
         _RUNTIME["llm_base_url"] = persisted_base_url.strip().rstrip("/")
+    # 视觉模型（视频/图片分析）的显式选择：设置页保存后跨重启恢复。
+    # model 为空表示「跟随主模型」，不写入 runtime（由读取侧回退）。
+    persisted_vision_model = data.get("vision_model")
+    if ("vision_model" not in _RUNTIME and isinstance(persisted_vision_model, str)
+            and persisted_vision_model.strip()):
+        _RUNTIME["vision_model"] = persisted_vision_model.strip()
+        persisted_vision_provider = data.get("vision_provider")
+        if isinstance(persisted_vision_provider, str) and persisted_vision_provider in PROVIDERS:
+            _RUNTIME["vision_provider"] = persisted_vision_provider
     persisted_embedding = data.get("embedding_provider")
     if ("embedding_provider" not in _RUNTIME and isinstance(persisted_embedding, str)
             and persisted_embedding in {"local", "ollama", "qwen"}):

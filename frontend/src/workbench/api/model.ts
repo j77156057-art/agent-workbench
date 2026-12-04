@@ -49,6 +49,21 @@ export interface RealtimeStatusResp {
 }
 
 export const visionApi = {
+  /** 视觉模型设置：显式指定用于视频/图片分析的模型（跨重启持久化）。 */
+  getVisionConfig(): Promise<{
+    ok: boolean; vision_provider: string; vision_model: string
+    effective_provider: string; effective_model: string; source: string
+  }> {
+    return fetch('/api/vision/config', withProject()).then((res) => res.json())
+  },
+  setVisionConfig(provider: string, model: string): Promise<{
+    ok: boolean; effective_provider?: string; effective_model?: string; source?: string; error?: string
+  }> {
+    return fetch('/api/vision/config', withProject({
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ provider, model }),
+    })).then((res) => res.json())
+  },
   /** 实时通道指标与时间线（项目级；project_id 为空时只有进程级视图）。 */
   realtimeChannelStatus(): Promise<RealtimeStatusResp> {
     return fetch('/api/vision/realtime/status', withProject()).then((res) => res.json() as Promise<RealtimeStatusResp>)

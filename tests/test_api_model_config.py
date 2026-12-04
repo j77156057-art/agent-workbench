@@ -688,5 +688,68 @@ class EmbeddingProviderValidationTests(unittest.TestCase):
         self.assertEqual(status["guidance"], "ollama pull bge-m3")
 
 
+class VisionConfigTests(unittest.TestCase):
+    """/api/vision/config：显式视觉模型的保存/清除、持久化与生效来源。"""
+
+    def setUp(self):
+        self._old_state = config.STATE_FILE
+        self._old_runtime = dict(config._RUNTIME)
+        fd, self._state = tempfile.mkstemp(prefix="docmind_vision_state_", suffix=".json")
+        os.close(fd)
+        os.unlink(self._state)
+        config.STATE_FILE = self._state
+
+    def tearDown(self):
+        config.STATE_FILE = self._old_state
+        config._RUNTIME.clear()
+        config._RUNTIME.update(self._old_runtime)
+        try:
+            os.unlink(self._state)
+        except OSError:
+            pass
+
+    def test_save_vision_model_persists_and_becomes_effective(self):
+        resp = asyncio.run(api.set_vision_config(
+            api.VisionConfigReq(provider="ollama", model="qwen3.6:35b-a3b")))
+        self.assertTrue(resp["ok"])
+        self.assertEqual(resp["effective_model"], "qwen3.6:35b-a3b")
+        self.assertEqual(resp["source"], "settings")
+        # 已写入状态文件（跨重启持久化）。
+        with open(self._state, encoding="utf-8") as handle:
+            state = json.load(handle)
+        self.assertEqual(state["vision_model"], "qwen3.6:35b-a3b")
+        self.assertEqual(state["vision_provider"], "ollama")
+        # GET 能读回。
+        got = asyncio.run(api.get_vision_config())
+        self.assertEqual(got["vision_model"], "qwen3.6:35b-a3b")
+        self.assertEqual(got["effective_model"], "qwen3.6:35b-a3b")
+
+    def test_clear_vision_model_falls_back(self):
+        asyncio.run(api.set_vision_config(
+            api.VisionConfigReq(provider="ollama", model="qwen3.6:35b-a3b")))
+        cleared = asyncio.run(api.set_vision_config(
+            api.VisionConfigReq(provider="", model="")))
+        self.assertTrue(cleared["ok"])
+        self.assertNotEqual(cleared["source"], "settings")
+        self.assertEqual(config.get_runtime("vision_model") or "", "")
+
+    def test_unknown_vision_provider_rejected(self):
+        resp = asyncio.run(api.set_vision_config(
+            api.VisionConfigReq(provider="not-a-vendor", model="x")))
+        self.assertEqual(resp.status_code, 400)
+
+    def test_vision_model_restored_across_restart(self):
+        # 模拟重启：保存后清空运行时，再走启动期状态恢复，视觉选择应自动回来。
+        asyncio.run(api.set_vision_config(
+            api.VisionConfigReq(provider="ollama", model="qwen3.6:35b-a3b")))
+        config._RUNTIME.clear()
+        config._apply_persisted_state()
+        self.assertEqual(config.get_runtime("vision_model"), "qwen3.6:35b-a3b")
+        self.assertEqual(config.get_runtime("vision_provider"), "ollama")
+        got = asyncio.run(api.get_vision_config())
+        self.assertEqual(got["source"], "settings")
+        self.assertEqual(got["effective_model"], "qwen3.6:35b-a3b")
+
+
 if __name__ == "__main__":
     unittest.main()
