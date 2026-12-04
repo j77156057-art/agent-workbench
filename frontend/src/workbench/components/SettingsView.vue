@@ -82,10 +82,10 @@ onMaterialChange((m) => { material.value = m })
 // 2026-11-09：工作台此前把配色写死成深色观测舱，首次打开也是黑的。
 // 两档只换颜色令牌（memory-inspector-tokens.css），布局 / 造型 / 材质不受影响。
 const PALETTES: { key: PaletteKey; name: string; desc: string }[] = [
-  { key: 'moyu', name: '墨屿纸感', desc: '暖白纸底 + 砖橙强调 + 衬线正文，长文按书读。' },
-  { key: 'moyu-night', name: '墨屿夜航', desc: '深墨底 + 砖橙强调 + 衬线正文，夜间写作。' },
-  { key: 'light', name: '浅色 · 冷白', desc: '白底深字；记忆面板与主工作区共用同一套浅色令牌。' },
-  { key: 'observatory', name: '深色 · 观测舱', desc: '低亮度深底；夜间长时间盯屏时使用。' },
+  { key: 'moyu', name: '暖白 · 砖橙', desc: '暖白底 + 砖橙强调 + 衬线正文，长文按书读。' },
+  { key: 'moyu-night', name: '深墨 · 砖橙', desc: '深墨底 + 砖橙强调 + 衬线正文，夜间写作。' },
+  { key: 'light', name: '浅色 · 中性白', desc: '白底深字；记忆面板与主工作区共用同一套浅色令牌。' },
+  { key: 'observatory', name: '深色 · 深蓝', desc: '深蓝灰底 + 电光青强调；夜间长时间盯屏时使用。' },
 ]
 const palette = ref<PaletteKey>(loadPalette())
 
@@ -2588,7 +2588,7 @@ async function powerAction(action: 'on' | 'off') {
             </div>
 
             <p class="sv-note" data-tone="neutral">
-              配色两档（浅色 / 深色观测舱）只换颜色；<b>材质</b>（实体/玻璃）与 <b>布局</b>（5 种空间构成）仍可独立调整。
+              配色（浅色 / 深色及各暖色档）只换颜色；<b>材质</b>（实体/玻璃）与 <b>布局</b>（5 种空间构成）仍可独立调整。
               色彩与圆角取自 <code>memory-inspector-tokens.css</code>，空间参数取自 <code>layout-modes.css</code>，材质参数取自 <code>glass.css</code>。
             </p>
 
