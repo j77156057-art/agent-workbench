@@ -174,7 +174,7 @@ watch(() => props.sessionId, () => { if (props.visible) void loadRoster().then((
             <span>卡片墙 · {{ subAgentCount }} 个子 Agent · 最近 {{ lastActiveLabel }}</span>
           </div>
         </div>
-        <a v-if="!askHost" class="aw-link" href="/">平台助手在问答页 ↗</a>
+        <a v-if="!askHost && cards.length" class="aw-link" href="/">平台助手在问答页 ↗</a>
         <button v-if="!embedded" class="aw-close" type="button" aria-label="关闭" @click="closeAgentWall">×</button>
       </header>
 
@@ -204,11 +204,15 @@ watch(() => props.sessionId, () => { if (props.visible) void loadRoster().then((
           </span>
         </button>
         <div v-if="!loading && !cards.length && !rosterError" class="aw-empty">
-          <p v-if="otherProjectSessions">
+          <span class="aw-empty-mark" aria-hidden="true"><i /><i /><i /></span>
+          <p class="aw-empty-title">还没有子 Agent</p>
+          <p v-if="otherProjectSessions" class="aw-empty-hint">
             当前项目没有子 Agent 卡片；另外 {{ otherProjectSessions }} 个子 Agent 会话归属其他项目。
           </p>
-          <p v-else>这个会话确实还没有派发过子 Agent。</p>
-          <p>平台助手已挪到问答页：<a href="/">去问答页打开平台助手 ↗</a></p>
+          <p v-else class="aw-empty-hint">这个会话还没有派发过子 Agent。需要并行处理时，平台助手会自动拆出子任务。</p>
+          <p v-if="!askHost" class="aw-empty-hint">
+            平台助手本体在问答页：<a href="/">去问答页打开平台助手 ↗</a>
+          </p>
         </div>
       </div>
 
@@ -387,6 +391,13 @@ watch(() => props.sessionId, () => { if (props.visible) void loadRoster().then((
 .aw-error { margin: var(--mi-space-3) var(--mi-space-5) 0; padding: var(--mi-space-2) var(--mi-space-3); border-left: var(--mi-focus-width) solid var(--mi-danger); background: var(--mi-surface); color: var(--mi-danger); font-size: var(--mi-fs-secondary); }
 .aw-hint { color: var(--mi-text-muted); font-size: var(--mi-fs-secondary); }
 .aw-empty { display: flex; flex-direction: column; gap: var(--mi-space-2); padding: var(--mi-space-6) 0; color: var(--mi-text-muted); font-size: var(--mi-fs-secondary); }
+/* 卡片墙空状态：居中收拢，别散在全宽里显得像页面崩了 */
+.aw-cards > .aw-empty { align-items: center; text-align: center; max-width: 420px; margin: var(--mi-space-6) auto; padding: var(--mi-space-6) var(--mi-space-5); }
+.aw-empty-mark { display: inline-flex; gap: 3px; margin-bottom: var(--mi-space-2); }
+.aw-empty-mark i { width: 4px; height: 4px; border-radius: 50%; background: var(--mi-border-strong); }
+.aw-empty-title { margin: 0; color: var(--mi-text); font-size: var(--mi-fs-body); font-weight: 600; }
+.aw-empty-hint { margin: 0; line-height: 1.6; }
+.aw-empty-hint a { color: var(--mi-accent); }
 .aw-empty strong { color: var(--mi-text); font-size: var(--mi-fs-body); }
 .aw-source { font-family: var(--mi-font-mono); font-size: var(--mi-fs-caption); }
 .aw-thread { display: flex; flex-direction: column; gap: var(--mi-space-3); }
