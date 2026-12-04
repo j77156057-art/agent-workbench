@@ -17,7 +17,7 @@ import {
   type BudgetStatus, type TraceSummary,
   type McpAutoConnectCandidate, type McpAutoConnectConfig, type McpProbeRes, type McpDirectoryResult,
   type McpRegisterStatusRes, type McpRegisterTier, type McpRegisterState,
-  type UserProfile, type MemoryItem, type LearnedRow,
+  type UserProfile, type LearnedRow,
   type ModelStatus,
 } from '../api'
 import Icon from './Icon.vue'
@@ -119,18 +119,14 @@ const profileSaving = ref(false)
 const profileError = ref('')
 const profileSaved = ref('')
 const profile = ref<UserProfile>({ display_name: '', language: '', timezone: '', location: '', preferences: {}, goals: [], notes: '' })
-const memoryItems = ref<MemoryItem[]>([])
-const memoryLoading = ref(false)
 async function loadMemoryProfile() {
-  profileLoading.value = true; memoryLoading.value = true; profileError.value = ''
+  profileLoading.value = true; profileError.value = ''
   try {
-    // 这里是项目级库存浏览，但平台助手（main）已挪到问答页，设置页只展示子 Agent：
-    // exclude_agent=main 在 SQL 层过滤，避免 limit 先截断、前端再过滤把子 Agent 行挤掉。
-    const [p, m] = await Promise.all([agentApi.userProfile(), agentApi.memories('', 30, 'project', '', 'main')])
+    // 设置页只管画像；具体记忆条目（看/删）统一在问答页「记忆与上下文」里管理。
+    const p = await agentApi.userProfile()
     if (p.profile) profile.value = { ...profile.value, ...p.profile }
-    memoryItems.value = m.items || []
-  } catch (e) { profileError.value = (e as { message?: string }).message || '读取长期记忆失败' }
-  finally { profileLoading.value = false; memoryLoading.value = false }
+  } catch (e) { profileError.value = (e as { message?: string }).message || '读取用户画像失败' }
+  finally { profileLoading.value = false }
 }
 async function saveMemoryProfile() {
   profileSaving.value = true; profileError.value = ''; profileSaved.value = ''
@@ -144,10 +140,6 @@ async function saveMemoryProfile() {
     profileSaved.value = '用户画像已保存'
   } catch (e) { profileError.value = (e as { message?: string }).message || '保存用户画像失败' }
   finally { profileSaving.value = false }
-}
-async function deleteMemory(id: string, agentId = 'main') {
-  try { const r = await agentApi.deleteMemory(id, agentId); if (r.ok) memoryItems.value = memoryItems.value.filter(item => item.id !== id) }
-  catch (e) { profileError.value = (e as { message?: string }).message || '删除记忆失败' }
 }
 const clearingLearned = ref(false)
 async function clearLearned() {
@@ -2358,15 +2350,7 @@ async function powerAction(action: 'on' | 'off') {
             <p v-if="profileError" class="sv-err">{{ profileError }}</p>
             <p v-if="profileSaved" class="sv-ok">{{ profileSaved }}</p>
             <div class="sv-actions"><button class="sv-btn sv-primary" :disabled="profileSaving" @click="saveMemoryProfile">{{ profileSaving ? '保存中…' : '保存画像' }}</button></div>
-            <div v-if="memoryItems.length" class="sv-memory-list">
-              <div class="sv-memory-head"><span>子 Agent 记忆（当前项目）</span><span>{{ memoryItems.length }} 条</span></div>
-              <p class="sv-hint">平台助手已挪到问答页，不再出现在工作台设置里；这里是子 Agent 的记忆库存。<a href="/">平台助手记忆在问答页管理 ↗</a></p>
-              <div v-for="item in memoryItems" :key="item.id" class="sv-memory-row">
-                <div class="sv-list-main"><b>{{ item.title || item.kind }}</b><span class="sv-list-sub">{{ item.content }}</span></div>
-                <button class="sv-mini" title="删除这条记忆" @click="deleteMemory(item.id, item.agent_id || 'main')">删除</button>
-              </div>
-            </div>
-            <p v-else-if="!memoryLoading" class="sv-hint">当前项目还没有子 Agent 的长期记忆。<a href="/">平台助手记忆在问答页管理 ↗</a></p>
+            <p class="sv-hint">查看或删除具体记了哪些内容、各子 Agent 各自的记忆，统一在问答页左侧「记忆与上下文」里管理（含「记住了什么」一键删除）。<a href="/">去问答页管理记忆 ↗</a></p>
             <div class="sv-sep"></div>
             <div class="sv-section-head">
               <div>

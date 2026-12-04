@@ -145,7 +145,7 @@ const currentSessionTitle = computed(() => {
       <button class="assistant-entry" type="button" @click="emit('openAgentWall')">
         <span class="assistant-entry-main">
           <strong>子 Agent 卡片墙</strong>
-          <small>状态 · 记忆 · 用量</small>
+          <small>状态 · 对话 · 用量</small>
         </span>
         <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="m9 6 6 6-6 6" />

@@ -58,7 +58,7 @@ import TaskFeedbackBar from './TaskFeedbackBar.vue'
 import RightSidebar from './RightSidebar.vue'
 import PlanPanel from './PlanPanel.vue'
 import FileDiffDialog from './FileDiffDialog.vue'
-import { memoryAgentId, memoryAgentLabel, openAgentWall } from '../uiPanels'
+import { memoryAgentId, memoryAgentLabel, openAgentContext } from '../uiPanels'
 
 import type { WorkflowSummary } from '../api'
 import type { PreviewFeedbackRequest } from '../previewFeedback'
@@ -393,12 +393,12 @@ function dismissFeedback() {
   if (feedbackTarget.value) feedbackTarget.value.feedbackSubmitted = true
 }
 
-// 记忆 v2 上下文面板：右侧抽屉，可查看/编辑各层实际注入内容。
-// 入口先落到 Agent 卡片墙：不默认把「记忆」等同于平台助手那一份，
-// 点卡片看各自的对话 / 记忆 / 使用记录；卡片内再进完整六 Tab 上下文面板。
+// 记忆面板唯一入口：直达问答侧栏那块「记忆与上下文」（memory tab），
+// 与侧栏入口同一落点；不再先绕 Agent 卡片墙，避免同一点击到不同位置。
 function openMemoryPanel() {
   performance.mark('memory:open')
-  openAgentWall()
+  const agentId = memoryAgentId.value || 'main'
+  openAgentContext(agentId, memoryAgentLabel.value || '平台助手')
 }
 // Plan 长跑：超长途无人值守，任务书全部划掉前不停，只有用户能关。
 const planOpen = ref(false)
