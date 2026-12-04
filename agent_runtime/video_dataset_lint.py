@@ -128,6 +128,28 @@ def audit_case(case: dict[str, Any]) -> dict[str, Any]:
         "subtitles_have_events": not orphan_cues,
         "review_not_stale": review["status"] != "approved" or review["valid"],
     }
+    # 结构自洽 ≠ 画面已核实：issues 全是结构检查，没有一条对照过视频画面。
+    # 无字幕证据（cues 为空）时，必选事件的「位置/存在」从未被任何东西核对过，
+    # 只能靠人对着抽帧画面逐条确认。未人工审核的这类用例必须显式标出，
+    # 否则 lint 全绿会被误读成「标注正确」。approved 或字幕覆盖全部必选事件
+    # 才算有间接/直接核证据。
+    has_subtitle_evidence = bool(cues) and not missing and bool(required)
+    review_approved = review["status"] == "approved" and review["valid"]
+    visual_verified = has_subtitle_evidence or review_approved
+    visual_verification = {
+        "verified": visual_verified,
+        "basis": (
+            "approved" if review_approved
+            else "subtitle" if has_subtitle_evidence
+            else "none"
+        ),
+        "required_events": len(required),
+    }
+    if not visual_verified:
+        visual_verification["message"] = (
+            "结构检查通过，但画面未被核实：无字幕证据且未人工审核，"
+            "必选事件是否真实发生在标注时间点，只能靠人对着抽帧画面确认。"
+        )
     return {
         "case_id": case["id"],
         "annotation_kind": annotation.get("annotation_kind"),
@@ -136,6 +158,7 @@ def audit_case(case: dict[str, Any]) -> dict[str, Any]:
         "status": "passed" if all(checks.values()) else "failed",
         "passed": all(checks.values()),
         "checks": checks,
+        "visual_verification": visual_verification,
         "duration_s": duration,
         "event_count": len(events),
         "required_event_count": len(required),
@@ -167,6 +190,9 @@ def audit_dataset(dataset: dict[str, Any]) -> dict[str, Any]:
     reviewed = sum(
         1 for row in cases if row["annotation_review"]["status"] == "approved"
     )
+    visual_unverified = sum(
+        1 for row in cases if not row["visual_verification"]["verified"]
+    )
     return {
         "schema_version": LINT_SCHEMA_VERSION,
         "dataset_id": dataset.get("id"),
@@ -180,6 +206,9 @@ def audit_dataset(dataset: dict[str, Any]) -> dict[str, Any]:
             "evaluated_cases": len(cases),
             "dataset_cases": len(cases),
             "all_cases_evaluated": True,
+            # 结构通过 ≠ 画面被核实：这个数字告诉用户还有多少用例「看着没问题，
+            # 但没人真的对着画面核对过事件」。
+            "visual_unverified_cases": visual_unverified,
         },
         "status": "failed" if failed else "passed",
         "passed": failed == 0,
@@ -204,6 +233,12 @@ def render_lint(report: dict[str, Any]) -> str:
         f"{report['annotation_quality']['evaluated_cases']}｜"
         f"模型辅助 {report['annotation_quality']['model_assisted_cases']}",
     ]
+    unverified = report["annotation_quality"].get("visual_unverified_cases", 0)
+    if unverified:
+        lines.append(
+            f"画面未核实：{unverified} 个用例结构通过、但无字幕证据且未人工审核，"
+            "事件是否真实发生在标注时间点需人对着抽帧画面确认。"
+        )
     for case in report["cases"]:
         if case["passed"]:
             continue

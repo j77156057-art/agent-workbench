@@ -171,6 +171,42 @@ class VideoDatasetLintTests(unittest.TestCase):
         self.assertEqual(report["counts"]["failed"], 1)
         self.assertIn("subtitle_without_event", lint.render_lint(report))
 
+    def test_case_without_subtitles_is_structurally_passed_but_visually_unverified(self):
+        # 无字幕、未审核：结构通过，但画面从未被核实——不能把「全绿」当成「标注正确」。
+        result = lint.audit_case(case())
+        self.assertTrue(result["passed"])
+        self.assertFalse(result["visual_verification"]["verified"])
+        self.assertEqual(result["visual_verification"]["basis"], "none")
+        self.assertIn("画面未被核实", result["visual_verification"]["message"])
+
+    def test_subtitle_evidence_marks_visually_verified(self):
+        result = lint.audit_case(
+            case(
+                cues=[
+                    {"start": 0.0, "end": 1.0, "text": "开始"},
+                    {"start": 2.0, "end": 3.0, "text": "跳跃"},
+                ]
+            )
+        )
+        self.assertTrue(result["visual_verification"]["verified"])
+        self.assertEqual(result["visual_verification"]["basis"], "subtitle")
+
+    def test_dataset_counts_visually_unverified_cases(self):
+        report = lint.audit_dataset(
+            {
+                "id": "dataset-v1",
+                "version": "1",
+                "dataset_hash": "a" * 64,
+                "cases": [case(), case()],
+            }
+        )
+        # 两个无字幕用例：结构都过，但画面都未核实。
+        self.assertEqual(report["status"], "passed")
+        self.assertEqual(
+            report["annotation_quality"]["visual_unverified_cases"], 2
+        )
+        self.assertIn("画面未核实", lint.render_lint(report))
+
 
 if __name__ == "__main__":
     unittest.main()

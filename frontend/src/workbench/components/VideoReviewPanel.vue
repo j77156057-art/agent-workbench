@@ -41,6 +41,12 @@ const notice = ref('')
 
 // —— 质量与审计（质检 / 仲裁 / 审计包）——
 const lintReport = ref<DatasetLintReport | null>(null)
+// 结构通过 ≠ 画面已核实：无字幕证据且未人工审核的用例，事件是否真发生只能靠人看画面。
+const visualUnverified = computed(() => {
+  const q = lintReport.value?.annotation_quality
+  const n = q && typeof q === 'object' ? (q as { visual_unverified_cases?: unknown }).visual_unverified_cases : undefined
+  return typeof n === 'number' && n > 0 ? n : 0
+})
 const adjudication = ref<AdjudicationCandidate | null>(null)
 const bundles = ref<BundleRow[]>([])
 const reports = ref<ReportRow[]>([])
@@ -552,6 +558,12 @@ function tone(status: EventVoteRow['status']): string {
                 </span>
                 <span v-else class="vr-meta">{{ lintBusy ? '读取中…' : '未读取' }}</span>
                 <button class="vr-mini" type="button" :disabled="lintBusy" @click="loadLint">刷新</button>
+              </div>
+              <div v-if="visualUnverified" class="vr-audit-row">
+                <span>画面核实</span>
+                <span class="vr-pass warn">
+                  {{ visualUnverified }}/{{ lintReport?.counts.cases }} 个用例结构通过但画面未核实
+                </span>
               </div>
               <div class="vr-audit-row">
                 <span>仲裁</span>
