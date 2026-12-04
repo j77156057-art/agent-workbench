@@ -37,10 +37,10 @@ import FontSettings from './FontSettings.vue'
 // 这里不复制状态，直接绑到共享对象上，改完写存储并派发事件让两个入口同时刷新。
 import { prefs as dp, saveAskPrefs } from '../../ask/askPrefs'
 
-const props = defineProps<{ visible: boolean; initialTab?: 'usage' | 'search' | 'mcp' | 'agent' | 'model' | 'runtime' | 'appearance' }>()
+const props = defineProps<{ visible: boolean; initialTab?: 'usage' | 'search' | 'mcp' | 'agent' | 'memory' | 'model' | 'runtime' | 'appearance' }>()
 const emit = defineEmits<{ (e: 'close'): void }>()
 
-type Tab = 'usage' | 'search' | 'mcp' | 'agent' | 'model' | 'runtime' | 'appearance'
+type Tab = 'usage' | 'search' | 'mcp' | 'agent' | 'memory' | 'model' | 'runtime' | 'appearance'
 const tab = ref<Tab>('usage')
 // 记录用户最近一次主动选择。设置面板的初始化请求是异步的，不能在请求完成后
 // 用入口标签覆盖掉用户已经点选的页面。
@@ -1663,6 +1663,7 @@ async function powerAction(action: 'on' | 'off') {
           <span class="sv-nav-group">模型与检索</span>
           <button type="button" class="sv-nav-item" :class="{ on: tab === 'model' }" :aria-current="tab === 'model' ? 'page' : undefined" @click.stop="selectTab('model')">模型</button>
           <button type="button" class="sv-nav-item" :class="{ on: tab === 'agent' }" :aria-current="tab === 'agent' ? 'page' : undefined" @click.stop="selectTab('agent')">智能体</button>
+          <button type="button" class="sv-nav-item" :class="{ on: tab === 'memory' }" :aria-current="tab === 'memory' ? 'page' : undefined" @click.stop="selectTab('memory')">记忆</button>
           <span class="sv-nav-group">运行时</span>
           <button type="button" class="sv-nav-item" :class="{ on: tab === 'runtime' }" :aria-current="tab === 'runtime' ? 'page' : undefined" @click.stop="selectTab('runtime')">运行与引擎</button>
           <span class="sv-nav-group">个性化</span>
@@ -2251,57 +2252,6 @@ async function powerAction(action: 'on' | 'off') {
               </button>
             </div>
             <div class="sv-sep"></div>
-            <h4 class="sv-h4">长期记忆优化</h4>
-            <p class="sv-hint">开启后，每轮对话不再整段逐字写入长期记忆：系统会在后台用模型把它蒸馏成精简的可复用记忆，寒暄/纯命令这类低价值轮次自动作废，召回时再叠加重要度与语义相关度排序。关闭则完全恢复逐字记忆（与改动前一致）。切换即时生效并落盘，重启后仍保持。</p>
-            <label class="sv-toggle-row">
-              <input type="checkbox" :checked="memoryOptimized" :disabled="memorySaving" @change="toggleMemory" />
-              <span>启用长期记忆优化（异步蒸馏 + 混合召回）</span>
-            </label>
-            <p v-if="memorySaving" class="sv-field-sub">正在切换…</p>
-            <p v-else-if="memorySaved" class="sv-ok">{{ memorySaved }}</p>
-            <div class="sv-sep"></div>
-            <h4 class="sv-h4">分层记忆 v2（实验）</h4>
-            <p class="sv-hint">开启后：宪法常驻、结构化回合/钩子/回执、任务书、共享记忆晋升与上下文面板生效。关闭时完全回到旧行为（提示词逐字节一致）。</p>
-            <label class="sv-toggle-row">
-              <input type="checkbox" :checked="memoryV2" :disabled="memoryV2Saving" @change="toggleMemoryV2" />
-              <span>启用分层记忆 v2</span>
-            </label>
-            <p v-if="memoryV2Saving" class="sv-field-sub">正在切换…</p>
-            <p v-else-if="memoryV2Saved" class="sv-ok">{{ memoryV2Saved }}</p>
-            <label class="sv-label">固化模型（留空 = 跟随主模型）</label>
-            <div class="sv-actions">
-              <input v-model="memoryModel" class="sv-input" placeholder="例如 deepseek:deepseek-flash" spellcheck="false" />
-              <button class="sv-btn sv-primary" :disabled="memoryModelSaving" @click="saveMemoryModel">
-                {{ memoryModelSaving ? '保存中…' : '保存' }}
-              </button>
-            </div>
-            <p class="sv-hint">只允许和主模型同一服务商；不同厂商会回退主模型。固化开销见 data 目录的 metrics。</p>
-            <p v-if="memoryModelSaved" class="sv-ok">{{ memoryModelSaved }}</p>
-            <label class="sv-toggle-row">
-              <input type="checkbox" :checked="memorySemantic" :disabled="memorySemanticSaving" @change="toggleMemorySemantic" />
-              <span>语义召回（需要嵌入后端；不可用时退化为关键词）</span>
-            </label>
-            <p v-if="memorySemanticSaving" class="sv-field-sub">正在切换…</p>
-            <p v-else-if="memorySemanticSaved" class="sv-ok">{{ memorySemanticSaved }}</p>
-            <label class="sv-label">内部记忆检查间隔（分钟，0 = 关闭）</label>
-            <div class="sv-actions">
-              <input v-model.number="memoryCheckInterval" type="number" min="0" max="10080" class="sv-input" />
-              <button class="sv-btn sv-primary" :disabled="memoryCheckSaving" @click="saveMemoryCheckInterval">
-                {{ memoryCheckSaving ? '保存中…' : '保存' }}
-              </button>
-            </div>
-            <p class="sv-hint">后台按间隔执行记忆健康检查与保守维护：候选/共享去重、超过保留期的失效条目归档、重建索引；不会删除 active 事实。</p>
-            <p v-if="memoryCheckSaved" class="sv-ok">{{ memoryCheckSaved }}</p>
-            <div class="sv-sep"></div>
-            <h4 class="sv-h4">学习习惯（透明统计）</h4>
-            <p class="sv-hint">开启后，系统只从你能看见的信号里做纯计数——你明确提出的回答要求（如「简洁点」「用中文」）、你本轮实际改动的文件类型、常用到的能力——形成一份建议级的使用习惯，帮 Agent 更贴合你的偏好。它不调用模型、不联网、绝不推断任何隐藏个人信息；学到的内容永远只是参考，你手动填写的画像优先级更高，且随时可逐条查看或一键清空。关闭则完全停止统计、也不再注入，行为与改动前逐字一致。默认关闭，切换即时生效并落盘，重启后仍保持。</p>
-            <label class="sv-toggle-row">
-              <input type="checkbox" :checked="memoryLearn" :disabled="learnSaving" @change="toggleLearn" />
-              <span>启用学习习惯透明统计（不推断个人信息）</span>
-            </label>
-            <p v-if="learnSaving" class="sv-field-sub">正在切换…</p>
-            <p v-else-if="learnSaved" class="sv-ok">{{ learnSaved }}</p>
-            <div class="sv-sep"></div>
             <h4 class="sv-h4">智能体（本地预设）</h4>
             <p class="sv-hint">保存常用 Agent 预设（名称 / 模型 / 提示词），便于在对话前快速切换。当前存于本机浏览器。</p>
             <ul class="sv-list" v-if="agents.length">
@@ -2327,6 +2277,65 @@ async function powerAction(action: 'on' | 'off') {
               <button class="sv-btn sv-primary" :disabled="!agentForm.name.trim()" @click="addAgent">添加</button>
             </div>
 
+          </section>
+
+          <section v-show="tab === 'memory'" class="sv-panel">
+            <h4 class="sv-h4">长期记忆</h4>
+            <p class="sv-hint">控制系统如何把对话沉淀成长期记忆、按项目保存，并用你的画像让回答更贴合；只使用你明确填写或声明的内容，不推断个人信息。</p>
+            <div class="sv-sep"></div>
+            <h4 class="sv-h4">记忆优化与保存</h4>
+            <p class="sv-hint">开启后，每轮对话不再整段逐字写入长期记忆：系统会在后台用模型把它蒸馏成精简的可复用记忆，寒暄/纯命令这类低价值轮次自动作废，召回时再叠加重要度与语义相关度排序。关闭则完全恢复逐字记忆（与改动前一致）。切换即时生效并落盘，重启后仍保持。</p>
+            <label class="sv-toggle-row">
+              <input type="checkbox" :checked="memoryOptimized" :disabled="memorySaving" @change="toggleMemory" />
+              <span>启用长期记忆优化（异步蒸馏 + 混合召回）</span>
+            </label>
+            <p v-if="memorySaving" class="sv-field-sub">正在切换…</p>
+            <p v-else-if="memorySaved" class="sv-ok">{{ memorySaved }}</p>
+            <div class="sv-sep"></div>
+            <h4 class="sv-h4">分层记忆 v2（实验）</h4>
+            <p class="sv-hint">开启后：宪法常驻、结构化回合/钩子/回执、任务书、共享记忆晋升与上下文面板生效。关闭时完全回到旧行为（提示词逐字节一致）。</p>
+            <label class="sv-toggle-row">
+              <input type="checkbox" :checked="memoryV2" :disabled="memoryV2Saving" @change="toggleMemoryV2" />
+              <span>启用分层记忆 v2</span>
+            </label>
+            <p v-if="memoryV2Saving" class="sv-field-sub">正在切换…</p>
+            <p v-else-if="memoryV2Saved" class="sv-ok">{{ memoryV2Saved }}</p>
+            <details class="sv-adv">
+              <summary>高级选项（固化模型 / 语义召回 / 检查间隔）</summary>
+              <label class="sv-label">固化模型（留空 = 跟随主模型）</label>
+              <div class="sv-actions">
+                <input v-model="memoryModel" class="sv-input" placeholder="例如 deepseek:deepseek-flash" spellcheck="false" />
+                <button class="sv-btn sv-primary" :disabled="memoryModelSaving" @click="saveMemoryModel">
+                  {{ memoryModelSaving ? '保存中…' : '保存' }}
+                </button>
+              </div>
+              <p class="sv-hint">只允许和主模型同一服务商；不同厂商会回退主模型。固化开销见 data 目录的 metrics。</p>
+              <p v-if="memoryModelSaved" class="sv-ok">{{ memoryModelSaved }}</p>
+              <label class="sv-toggle-row">
+                <input type="checkbox" :checked="memorySemantic" :disabled="memorySemanticSaving" @change="toggleMemorySemantic" />
+                <span>语义召回（需要嵌入后端；不可用时退化为关键词）</span>
+              </label>
+              <p v-if="memorySemanticSaving" class="sv-field-sub">正在切换…</p>
+              <p v-else-if="memorySemanticSaved" class="sv-ok">{{ memorySemanticSaved }}</p>
+              <label class="sv-label">内部记忆检查间隔（分钟，0 = 关闭）</label>
+              <div class="sv-actions">
+                <input v-model.number="memoryCheckInterval" type="number" min="0" max="10080" class="sv-input" />
+                <button class="sv-btn sv-primary" :disabled="memoryCheckSaving" @click="saveMemoryCheckInterval">
+                  {{ memoryCheckSaving ? '保存中…' : '保存' }}
+                </button>
+              </div>
+              <p class="sv-hint">后台按间隔执行记忆健康检查与保守维护：候选/共享去重、超过保留期的失效条目归档、重建索引；不会删除 active 事实。</p>
+              <p v-if="memoryCheckSaved" class="sv-ok">{{ memoryCheckSaved }}</p>
+            </details>
+            <div class="sv-sep"></div>
+            <h4 class="sv-h4">学习习惯（透明统计）</h4>
+            <p class="sv-hint">开启后，系统只从你能看见的信号里做纯计数——你明确提出的回答要求（如「简洁点」「用中文」）、你本轮实际改动的文件类型、常用到的能力——形成一份建议级的使用习惯，帮 Agent 更贴合你的偏好。它不调用模型、不联网、绝不推断任何隐藏个人信息；学到的内容永远只是参考，你手动填写的画像优先级更高，且随时可逐条查看或一键清空。关闭则完全停止统计、也不再注入，行为与改动前逐字一致。默认关闭，切换即时生效并落盘，重启后仍保持。</p>
+            <label class="sv-toggle-row">
+              <input type="checkbox" :checked="memoryLearn" :disabled="learnSaving" @change="toggleLearn" />
+              <span>启用学习习惯透明统计（不推断个人信息）</span>
+            </label>
+            <p v-if="learnSaving" class="sv-field-sub">正在切换…</p>
+            <p v-else-if="learnSaved" class="sv-ok">{{ learnSaved }}</p>
             <div class="sv-sep"></div>
             <div class="sv-section-head">
               <div>
@@ -2375,6 +2384,7 @@ async function powerAction(action: 'on' | 'off') {
                 </div>
               </div>
             </div>
+
           </section>
 
           <!-- 模型参数统一入口；模型芯片只负责快速切换已保存预设。 -->
@@ -2801,6 +2811,13 @@ async function powerAction(action: 'on' | 'off') {
 .sv-pref-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 12px; font-size: var(--fs-md); color: var(--text); }
 .sv-pref-select { width: auto; flex: 0 0 auto; }
 .sv-sep { height: 1px; background: var(--border); margin: 16px 0 4px; }
+.sv-adv { margin: 10px 0 4px; border: 1px solid var(--border); border-radius: var(--r-md); padding: 0 12px; }
+.sv-adv > summary { cursor: pointer; padding: 10px 0; font-size: var(--fs-sm); color: var(--text-muted); list-style: none; }
+.sv-adv > summary::-webkit-details-marker { display: none; }
+.sv-adv > summary::before { content: '▸ '; color: var(--text-faint); }
+.sv-adv[open] > summary::before { content: '▾ '; }
+.sv-adv[open] > summary { border-bottom: 1px solid var(--border); margin-bottom: 10px; }
+.sv-adv > label, .sv-adv > .sv-actions, .sv-adv > .sv-hint, .sv-adv > p { margin-bottom: 8px; }
 .sv-err { font-size: var(--fs-sm); color: var(--danger); margin: 8px 0 0; }
 .sv-ok { font-size: var(--fs-sm); color: var(--green); margin: 8px 0 0; }
 .sv-actions { display: flex; justify-content: flex-end; margin-top: 14px; }
