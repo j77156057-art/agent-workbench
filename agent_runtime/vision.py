@@ -52,6 +52,27 @@ def _vision_source() -> tuple[str, str, str]:
 MAX_TOOL_OBSERVATION_IMAGES = 4
 
 
+def _frame_error_detail(exc: Exception) -> str:
+    """把单帧视觉调用的异常转成可读、脱敏的失败原因。
+
+    常见故障要让用户一眼看懂：API key 过期/无效 → 认证失败；连接不上 →
+    服务不可达；其余按异常类型归类。错误文本可能含厂商 URL/凭据片段，
+    只保留前 160 字并去除明显的密钥形态，避免泄漏。
+    """
+    text = str(exc) or ""
+    lowered = text.lower()
+    if "401" in text or "unauthorized" in lowered or "api key" in lowered or "expired" in lowered:
+        return "视觉服务认证失败（API key 无效或已过期）"
+    if isinstance(exc, (ConnectionError, TimeoutError)) or "timeout" in lowered or "connect" in lowered:
+        return "视觉服务连接失败或超时"
+    name = type(exc).__name__
+    snippet = text.strip().replace("\n", " ")[:160]
+    # 粗脱敏：抹掉常见密钥串，避免把 sk-/长十六进制等内容带进界面。
+    import re as _re
+    snippet = _re.sub(r"(sk-|key-)[A-Za-z0-9_\-]{6,}", r"\1***", snippet)
+    return f"{name}: {snippet}" if snippet else name
+
+
 def attach_tool_observation(text, images, *, current_capability=None):
     """工具返回图片的统一过门点。
 
@@ -196,6 +217,7 @@ def analyze_video_keyframes(images, timestamps, *, duration: float,
                               "provider": provider, "model": model,
                               "reason": "vision_capability_unverified"}
         observations = []
+        frame_errors: list[str | None] = []
         previous = "无"
         cues_by_timestamp = {row["timestamp"]: row["cues"]
                              for row in alignment.get("frames") or []}
@@ -212,13 +234,15 @@ def analyze_video_keyframes(images, timestamps, *, duration: float,
                 }], stream=False, enable_thinking=False, max_output_tokens=500)
                 parsed = video_timeline.parse_observation(str(answer or ""), stamp)
                 observations.append(parsed)
+                frame_errors.append(None if parsed else "模型返回无法解析为观察")
                 if parsed:
                     previous = parsed["state"] + ("｜" + parsed["event"] if parsed["event"] else "")
-            except Exception:
+            except Exception as exc:  # noqa: BLE001 —— 单帧失败留痕并继续
                 observations.append(None)
+                frame_errors.append(_frame_error_detail(exc))
         timeline = video_timeline.build_timeline(
             observations, timestamps, duration=float(duration),
-            max_gap_s=max(5.0, float(duration) / 4.0))
+            max_gap_s=max(5.0, float(duration) / 4.0), frame_errors=frame_errors)
         timeline = video_alignment.annotate_timeline(timeline, alignment)
         elapsed = int((time.monotonic() - started) * 1000)
         return None, (video_timeline.render_timeline(timeline),), {

@@ -130,6 +130,33 @@ class VideoTimelineVisionTests(unittest.TestCase):
         self.assertEqual(audit["mode"], "unavailable")
         self.assertEqual(audit["reason"], "vision_capability_unverified")
 
+    def test_auth_failure_root_cause_is_surfaced_and_redacted(self):
+        # 帧调用抛认证异常时：timeline 记录真实根因，且不泄露密钥原文。
+        # 显式固定视觉来源，避免依赖运行环境的主模型配置（否则干净环境会先报 vision_model_missing）。
+        client = _Client([Exception("Error code: 401 - key expired sk-secret123456")])
+        with patch.object(vision, "_vision_source",
+                          return_value=("ollama", "qwen3.6:35b", "explicit")), \
+                patch.object(vision, "LLMClient", lambda **_kw: client):
+            _images, context, audit = vision.analyze_video_keyframes(
+                ["a"], [0.0], duration=1.0)
+        errors = audit["timeline"]["errors"]
+        self.assertEqual(len(errors), 1)
+        self.assertIn("认证失败", errors[0]["detail"])
+        # 失败原因要渲染进上下文，且脱敏后的文本里不能出现密钥片段。
+        joined = context[0]
+        self.assertIn("失败原因", joined)
+        self.assertIn("认证失败", joined)
+        self.assertNotIn("sk-secret123456", joined)
+
+    def test_generic_frame_error_is_classified(self):
+        client = _Client([ConnectionError("connection refused")])
+        with patch.object(vision, "_vision_source",
+                          return_value=("ollama", "qwen3.6:35b", "explicit")), \
+                patch.object(vision, "LLMClient", lambda **_kw: client):
+            _images, context, audit = vision.analyze_video_keyframes(
+                ["a"], [0.0], duration=1.0)
+        self.assertIn("连接失败", audit["timeline"]["errors"][0]["detail"])
+
 
 if __name__ == "__main__":
     unittest.main()

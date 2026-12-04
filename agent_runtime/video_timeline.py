@@ -37,15 +37,24 @@ def parse_observation(text: str, timestamp: float) -> dict[str, Any] | None:
 
 
 def build_timeline(observations: list[Any], timestamps: list[float], *,
-                   duration: float, max_gap_s: float = 5.0) -> dict[str, Any]:
+                   duration: float, max_gap_s: float = 5.0,
+                   frame_errors: list[str | None] | None = None) -> dict[str, Any]:
     rows = []
     errors = []
     for index, stamp in enumerate(timestamps):
         raw = observations[index] if index < len(observations) else None
         row = normalize_observation(raw, stamp)
         if row is None:
-            errors.append({"frame": index, "timestamp": round(float(stamp), 3),
-                           "reason": "observation_missing_or_invalid"})
+            detail = None
+            if frame_errors is not None and index < len(frame_errors):
+                detail = frame_errors[index]
+            entry = {"frame": index, "timestamp": round(float(stamp), 3),
+                     "reason": "observation_missing_or_invalid"}
+            if detail:
+                # 透出真实失败原因（如「认证失败」「返回不可解析」），便于定位，
+                # 而不是笼统的「无法判定」。原因已在调用侧脱敏/截断。
+                entry["detail"] = detail
+            errors.append(entry)
         else:
             rows.append(row)
     rows.sort(key=lambda row: row["timestamp"])
@@ -110,6 +119,13 @@ def render_timeline(timeline: dict[str, Any]) -> str:
     if timeline.get("errors"):
         lines.append("无法判定的帧：" + "、".join(
             f"{row['timestamp']:.3f}s" for row in timeline["errors"]))
+        details = []
+        for row in timeline["errors"]:
+            detail = row.get("detail")
+            if detail and detail not in details:
+                details.append(detail)
+        if details:
+            lines.append("失败原因：" + "；".join(details))
     return "\n".join(lines)
 
 
