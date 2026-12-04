@@ -135,6 +135,8 @@ export interface MemoryInspectNode {
   use_count_semantics?: string
   last_used_at?: string
   used: boolean
+  /** legacy 行归属的 agent（删除时据此传 agent_id）。 */
+  agent_id?: string
 }
 
 export interface MemoryInspectRule {

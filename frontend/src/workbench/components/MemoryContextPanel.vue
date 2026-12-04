@@ -8,6 +8,7 @@ import type {
   DiskRetentionState,
   MemoryContextResult,
   MemoryHealth,
+  MemoryInspectNode,
   MemoryInspectResult,
   MemoryPanelHook,
   MemoryPanelItem,
@@ -23,7 +24,8 @@ const mode = ref<'next' | 'last'>('next')
 const data = ref<MemoryContextResult | null>(null)
 const inspection = ref<MemoryInspectResult | null>(null)
 const inspectError = ref('')
-const active = ref('overview')
+// 默认首屏给「记住了什么」（用户语言），开发者视图（记忆总览/神经网络）挪到末尾。
+const active = ref('mine')
 const pinnedFacts = ref<MemoryPinnedEntry[]>([])
 const pinnedError = ref('')
 let loadSequence = 0
@@ -41,6 +43,39 @@ const layers = computed(() => data.value?.layers || [])
 const current = computed(() => layers.value.find(layer => layer.key === active.value) || layers.value[0] || null)
 const totalChars = computed(() => data.value?.total_chars || 0)
 const permissionError = computed(() => /401|403|forbidden|unauthorized|无权限|权限不足/i.test(error.value))
+
+// 「记住了什么」：从 inspect 的库存节点提炼成用户可读条目，只显示原文与层名，
+// 技术字段（置信/权重/关联）收起在详情里。可删的 store：legacy/shared 走
+// agent 记忆删除，project 走 items 删除，hook 属会话钩子不可在此删。
+const mineNodes = computed(() => (inspection.value?.memories || []) as MemoryInspectNode[])
+const forgettable = (node: MemoryInspectNode) =>
+  node.store === 'legacy' || node.store === 'shared' || node.store === 'project'
+const forgetBusyId = ref('')
+
+async function forgetNode(node: MemoryInspectNode) {
+  if (forgetBusyId.value) return
+  const ok = await askConfirm({
+    title: '删除这条记忆？',
+    message: `「${(node.content || node.title || '').slice(0, 40)}」删除后助手将不再记得它。`,
+    confirmText: '删除',
+    danger: true,
+  })
+  if (!ok) return
+  forgetBusyId.value = node.id
+  try {
+    if (node.store === 'project') {
+      await memoryPanelApi.deleteItem(node.id)
+    } else {
+      await agentApi.deleteMemory(node.id, node.agent_id || props.agentId || 'main')
+    }
+    notice.value = '已删除一条记忆'
+    await load(mode.value)
+  } catch (e) {
+    error.value = (e as Error)?.message || '删除记忆失败'
+  } finally {
+    forgetBusyId.value = ''
+  }
+}
 /** 子 Agent 的独立上下文只存在于进程内实例；快照仍在但实例不在时，必须给空状态，
  *  不能拿主 Agent 或上一个 Agent 的 inspection 冒充。 */
 const agentScoped = computed(() => props.agentId !== 'main')
@@ -246,7 +281,7 @@ async function load(nextMode: 'next' | 'last' = mode.value, prefetch = false) {
     pinnedFacts.value = Array.isArray(pinnedResult.entries) ? pinnedResult.entries : []
     pinnedError.value = pinnedResult.ok === false ? (pinnedResult.error || '固定事实读取失败') : ''
     if (result.ok === false && active.value !== 'overview') error.value = result.error || '记忆 v2 未启用'
-    if (!['health', 'overview', 'pinned'].includes(active.value) && result.layers?.length &&
+    if (!['health', 'overview', 'pinned', 'mine'].includes(active.value) && result.layers?.length &&
         !result.layers.some(layer => layer.key === active.value)) {
       active.value = result.layers[0].key
     }
@@ -780,8 +815,11 @@ async function reindex() {
     <div v-else-if="notice" class="mp-message is-ok" role="status">{{ notice }}</div>
 
     <div class="mp-tabs" role="tablist">
-      <button type="button" role="tab" :aria-selected="active === 'overview'" class="mp-tab" :class="{ on: active === 'overview' }" @click="active = 'overview'">
-        记忆总览 <span title="注入=本轮实际进入提示词的条数（流量）；库存=当前可注入/可检索的条数（active 的 legacy/共享条目 + candidate 项目条目，不含 retired/superseded）。两者口径不同，不是覆盖率">{{ inspection?.injected.length || 0 }} 注入 · {{ inspection?.memories.length || 0 }} 库存</span>
+      <button type="button" role="tab" :aria-selected="active === 'mine'" class="mp-tab" :class="{ on: active === 'mine' }" @click="active = 'mine'">
+        记住了什么 <span>{{ mineNodes.length }} 条</span>
+      </button>
+      <button type="button" role="tab" :aria-selected="active === 'overview'" class="mp-tab" :class="{ on: active === 'overview' }" title="开发者视图：记忆注入与库存的可视化（含神经网络、亮度/关联等技术编码）" @click="active = 'overview'">
+        记忆总览 <span class="mp-dev-badge">开发者</span>
       </button>
       <button
         v-for="layer in layers"
@@ -809,6 +847,40 @@ async function reindex() {
         固定事实
         <span>{{ pinnedFacts.length }} 条</span>
       </button>
+    </div>
+
+    <div v-if="active === 'mine'" class="mp-body">
+      <p v-if="loading && !inspection" class="mp-hint">读取中…</p>
+      <p v-else-if="inspectError && !inspection" class="mp-message is-error" role="alert">{{ inspectError }}</p>
+      <template v-else>
+        <p class="mp-meta">
+          <strong>助手当前记住了 {{ mineNodes.length }} 条</strong>
+          <span>这些是它在回答前会参考的长期记忆；记错了可以删除。</span>
+        </p>
+        <p v-if="!mineNodes.length" class="mp-hint">
+          还没有长期记忆。聊过几轮后，助手会把值得记住的事存到这里。
+        </p>
+        <div v-for="node in mineNodes" :key="node.id" class="mp-item mp-mine-item">
+          <div class="mp-mine-content">{{ node.content || node.title }}</div>
+          <div class="mp-mine-foot">
+            <span class="mp-mine-layer">{{ node.layer_label || node.store }}</span>
+            <button
+              v-if="forgettable(node)"
+              class="mp-mini mp-danger"
+              type="button"
+              :disabled="!!forgetBusyId || mode === 'last'"
+              :title="mode === 'last' ? '历史快照只读' : '删除这条记忆'"
+              @click="forgetNode(node)"
+            >
+              {{ forgetBusyId === node.id ? '删除中…' : '删除' }}
+            </button>
+          </div>
+          <details class="mp-mine-detail">
+            <summary>技术详情</summary>
+            <p>类型 {{ node.kind }} · 置信 {{ Number(node.importance || 0).toFixed(2) }} · 使用 {{ node.use_count || 0 }} 次 · 来源 {{ node.source }}</p>
+          </details>
+        </div>
+      </template>
     </div>
 
     <div v-if="agentScoped" class="mp-scope-note" data-agent-scope-note>
@@ -1387,4 +1459,15 @@ async function reindex() {
   .mp, .mp *, .mp *::before, .mp *::after, .mp :deep(*), .mp :deep(*)::before, .mp :deep(*)::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
   .mp-panel-enter-from, .mp-panel-leave-to { transform: none; }
 }
+
+/* 「记住了什么」用户视图 */
+.mp-dev-badge { margin-left: 4px; padding: 0 5px; border-radius: 4px; font-size: 10px; color: var(--mi-text-muted); border: 1px solid var(--mi-border-subtle); }
+.mp-mine-item { padding: var(--mi-space-3) 0; border-bottom: var(--mi-border-width) solid var(--mi-border-subtle); }
+.mp-mine-content { font-size: var(--mi-fs-secondary); line-height: 1.6; color: var(--mi-text); word-break: break-word; }
+.mp-mine-foot { display: flex; align-items: center; justify-content: space-between; gap: var(--mi-space-2); margin-top: var(--mi-space-1); }
+.mp-mine-layer { font-size: var(--mi-fs-caption); color: var(--mi-text-muted); }
+.mp-mine-detail { margin-top: var(--mi-space-1); }
+.mp-mine-detail summary { cursor: pointer; font-size: var(--mi-fs-caption); color: var(--mi-text-faint); list-style: none; }
+.mp-mine-detail summary::-webkit-details-marker { display: none; }
+.mp-mine-detail p { margin: 2px 0 0; font-size: var(--mi-fs-caption); color: var(--mi-text-muted); }
 </style>

@@ -22,6 +22,9 @@ const ModelSettingsDialog = defineAsyncComponent(() => import('../workbench/comp
 // 平台助手已从工作台挪到问答页：记忆/上下文与卡片墙都复用工具体，按需加载，
 // 不把记忆检查器/卡片墙整包塞进问答首屏。两者共用右侧栏外壳（顶部小标签切换）。
 const RightSidebar = defineAsyncComponent(() => import('../workbench/components/RightSidebar.vue'))
+// 统一对话框（confirm/prompt/alert）：记忆面板等复用工具体的删除确认依赖它，
+// 问答页此前没挂，导致 askConfirm 永远 pending、删除按钮点了没反应。
+const AppDialog = defineAsyncComponent(() => import('../workbench/components/AppDialog.vue'))
 import type { ChatMsg, ChatTraceItem } from '../workbench/composables/chat-types'
 import { onSkinChange } from '../workbench/skins'
 // 面板开关直接复用工作台的 uiPanels：问答页没有工作台实例，同一份 ref 不会出现两套 UI。
@@ -1167,6 +1170,7 @@ onMounted(async () => {
         @saved="onModelSaved"
       />
       <FileViewer v-if="viewer" :path="viewer.path" :line="viewer.line" @close="viewer = null" />
+      <AppDialog />
       <RightSidebar
         :wall-session-id="sid()"
         :memory-session-id="sid()"
