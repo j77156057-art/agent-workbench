@@ -126,6 +126,13 @@ export interface ReportRow {
   summary?: Record<string, unknown>
 }
 
+export interface ReviewFrame {
+  requested_s: number
+  actual_s: number
+  labels: string[]
+  image_b64: string
+}
+
 function surfaceRequest<T>(url: string, init: RequestInit): Promise<T> {
   const headers = new Headers(init.headers as HeadersInit | undefined)
   headers.set('X-DocMind-Surface', 'workbench')
@@ -143,6 +150,14 @@ function postJsonWithSurface<T>(url: string, payload: unknown): Promise<T> {
 export const videoReviewApi = {
   listCases(): Promise<CaseListResponse> {
     return request<CaseListResponse>('/api/video-review/cases')
+  },
+  caseFrames(
+    caseId: string,
+    maxFrames = 24,
+  ): Promise<{ ok: boolean; case_id: string; duration_s?: number; frames: ReviewFrame[] }> {
+    return request<{ ok: boolean; case_id: string; duration_s?: number; frames: ReviewFrame[] }>(
+      `/api/video-review/cases/${encodeURIComponent(caseId)}/frames?max_frames=${maxFrames}`,
+    )
   },
   agreement(caseId: string, roundId?: string): Promise<AgreementResponse> {
     const query = roundId ? `?round_id=${encodeURIComponent(roundId)}` : ''

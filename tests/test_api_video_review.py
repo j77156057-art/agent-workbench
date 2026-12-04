@@ -7,6 +7,7 @@
 """
 
 import os
+import shutil
 import sys
 
 import pytest
@@ -249,3 +250,156 @@ def test_report_name_traversal_is_rejected(project):
     for bad in ("..%2F..%2Fdataset", "a%2Fb", "a..b"):
         resp = client.get(f"/api/video-review/reports/{bad}")
         assert resp.status_code in (400, 404), resp.text
+
+
+def test_case_frames_rejects_unknown_case(project):
+    root, _dataset = project
+    resp = _client(root).get("/api/video-review/cases/no-such-case/frames")
+    assert resp.status_code == 400
+    assert resp.json()["ok"] is False
+
+
+def test_case_frames_rejects_out_of_range_max_frames(project):
+    root, _dataset = project
+    client = _client(root)
+    for bad in (0, 25, 999):
+        resp = client.get(f"/api/video-review/cases/case-1/frames?max_frames={bad}")
+        assert resp.status_code == 400, resp.text
+        assert resp.json()["ok"] is False
+
+
+def test_case_frames_extracts_real_keyframes(tmp_path):
+    """用已入库的真实录屏夹具验证按事件时间点抽帧返回 Base64 JPEG。"""
+    import base64
+    import json
+
+    fixture = os.path.join(
+        os.path.dirname(os.path.abspath(__file__)),
+        "fixtures", "video-events", "real_workbench",
+    )
+    media_src = os.path.join(fixture, "chat_to_graph.mp4")
+    annotation_src = os.path.join(fixture, "chat_to_graph.json")
+    if not (os.path.isfile(media_src) and os.path.isfile(annotation_src)):
+        pytest.skip("缺少真实录屏夹具")
+
+    root = tmp_path / "proj-real"
+    dataset = root / ".docmind" / "video-review"
+    dataset.mkdir(parents=True)
+    shutil.copy(media_src, dataset / "clip.mp4")
+    shutil.copy(annotation_src, dataset / "case.json")
+    media_hash = benchmark.sha256_file(dataset / "clip.mp4")
+    manifest = {
+        "schema_version": benchmark.DATASET_SCHEMA_VERSION,
+        "id": "real-demo",
+        "version": "1",
+        "cases": [{
+            "id": "case-real",
+            "media": "clip.mp4",
+            "annotation": "case.json",
+            "media_sha256": media_hash,
+        }],
+    }
+    (dataset / "dataset.json").write_text(
+        json.dumps(manifest, ensure_ascii=False), encoding="utf-8")
+
+    resp = _client(root).get("/api/video-review/cases/case-real/frames?max_frames=12")
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["ok"] is True
+    assert body["frames"], "应至少抽到一帧"
+    raw = base64.b64decode(body["frames"][0]["image_b64"])
+    assert raw[:3] == b"\xff\xd8\xff", "首帧应是合法 JPEG"
+    assert body["frames"][0]["labels"], "帧应带事件标签"
+
+
+def test_case_frames_downsamples_when_events_exceed_limit(tmp_path):
+    """事件过多、完整边界帧超上限时，降采样为「每事件一帧 + 首尾」而非直接失败。"""
+    import json
+
+    fixture = os.path.join(
+        os.path.dirname(os.path.abspath(__file__)),
+        "fixtures", "video-events", "real_workbench",
+    )
+    media_src = os.path.join(fixture, "chat_to_graph.mp4")
+    if not os.path.isfile(media_src):
+        pytest.skip("缺少真实录屏夹具")
+
+    root = tmp_path / "proj-dense"
+    dataset = root / ".docmind" / "video-review"
+    dataset.mkdir(parents=True)
+    shutil.copy(media_src, dataset / "clip.mp4")
+    # 10 个密集事件：完整边界帧约 32 帧 > 上限 12，降采样后 = 首尾2 + 10 = 12
+    events = [
+        {"name": f"ev{i}", "timestamp_s": 1.0 + i * 1.8, "tolerance_s": 0.5}
+        for i in range(10)
+    ]
+    media_hash = benchmark.sha256_file(dataset / "clip.mp4")
+    annotation = {
+        "schema_version": "video-events-v1", "id": "ann-dense", "title": "dense",
+        "annotation_kind": "model_assisted", "media_sha256": media_hash,
+        "duration_s": 20.0, "events": events, "forbidden_events": [],
+    }
+    (dataset / "case.json").write_text(
+        json.dumps(annotation, ensure_ascii=False), encoding="utf-8")
+    manifest = {
+        "schema_version": benchmark.DATASET_SCHEMA_VERSION,
+        "id": "dense", "version": "1",
+        "cases": [{"id": "dense-case", "media": "clip.mp4",
+                   "annotation": "case.json", "media_sha256": media_hash}],
+    }
+    (dataset / "dataset.json").write_text(
+        json.dumps(manifest, ensure_ascii=False), encoding="utf-8")
+
+    resp = _client(root).get("/api/video-review/cases/dense-case/frames?max_frames=12")
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["ok"] is True
+    # 降采样成功返回画面，而非因超限整段空手（2 首尾 + 10 事件 ≤ 12）。
+    assert len(body["frames"]) <= 12
+    assert len(body["frames"]) >= 11
+
+
+def test_case_frames_thins_when_events_exceed_limit_even_after_downsample(tmp_path):
+    """事件绝对数量过多（降采样后仍超上限）时，按时间均匀抽样而非报错。"""
+    import json
+
+    fixture = os.path.join(
+        os.path.dirname(os.path.abspath(__file__)),
+        "fixtures", "video-events", "real_workbench",
+    )
+    media_src = os.path.join(fixture, "chat_to_graph.mp4")
+    if not os.path.isfile(media_src):
+        pytest.skip("缺少真实录屏夹具")
+
+    root = tmp_path / "proj-many"
+    dataset = root / ".docmind" / "video-review"
+    dataset.mkdir(parents=True)
+    shutil.copy(media_src, dataset / "clip.mp4")
+    # 30 个事件：降采样后 30+2=32 > 24，必须再均匀抽样到 ≤24。
+    events = [
+        {"name": f"e{i}", "timestamp_s": 0.5 + i * 0.6, "tolerance_s": 0.1}
+        for i in range(30)
+    ]
+    media_hash = benchmark.sha256_file(dataset / "clip.mp4")
+    annotation = {
+        "schema_version": "video-events-v1", "id": "ann-many", "title": "many",
+        "annotation_kind": "model_assisted", "media_sha256": media_hash,
+        "duration_s": 20.0, "events": events, "forbidden_events": [],
+    }
+    (dataset / "case.json").write_text(
+        json.dumps(annotation, ensure_ascii=False), encoding="utf-8")
+    manifest = {
+        "schema_version": benchmark.DATASET_SCHEMA_VERSION,
+        "id": "many", "version": "1",
+        "cases": [{"id": "many-case", "media": "clip.mp4",
+                   "annotation": "case.json", "media_sha256": media_hash}],
+    }
+    (dataset / "dataset.json").write_text(
+        json.dumps(manifest, ensure_ascii=False), encoding="utf-8")
+
+    resp = _client(root).get("/api/video-review/cases/many-case/frames?max_frames=12")
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["ok"] is True
+    # 均匀抽样到 ≤12（首尾 + 中间抽样），不因事件太多整段失败。
+    assert 1 < len(body["frames"]) <= 12

@@ -29,6 +29,7 @@ from agent_runtime import (
     video_dataset_lint as dataset_lint,
     video_review_agreement as agreement,
     video_review_export as export,
+    video_review_packet as packet,
     video_review_reliability as reliability,
     video_review_report as report_builder,
     video_review_rounds as rounds,
@@ -131,6 +132,88 @@ def _new_report_dir(root: Path) -> Path:
     raise HTTPException(status_code=409, detail="报告目录分配失败，请稍后重试。")
 
 
+MAX_PREVIEW_FRAMES = 24
+
+
+def _case_frames(root: Path, case_id: str, max_frames: int) -> dict[str, Any]:
+    """按事件时间点抽取用例关键帧，返回 Base64 JPEG，供审核时对照画面。
+
+    复用证据包的抽帧口径（_extract_frames_from_path 自带媒体哈希校验），
+    避免另造一套与被审内容不一致的取帧逻辑。事件过多超出帧上限时，
+    退化为「每个事件只取时间点一帧（不取前后边界）」，仍保留首尾——
+    保证密集事件的用例也能拿到画面，而不是整段空手而归。
+    """
+    import base64
+    import io
+
+    dataset = load_dataset(root)
+    case = next((row for row in dataset["cases"] if row["id"] == case_id), None)
+    if case is None:
+        raise ValueError(f"数据集中不存在用例 {case_id}。")
+    annotation = case["annotation"]
+    media_path = Path(case["media_path"])
+    media_sha256 = case["media_sha256"]
+    try:
+        frames, info = packet._extract_frames_from_path(
+            media_path, annotation, max_frames, media_sha256
+        )
+    except packet.PacketError as exc:
+        # 仅在「超过帧上限」时降采样重试；其它抽帧失败照旧上报。
+        if "超过上限" not in str(exc):
+            raise
+        # 把每个事件的容差置 0 → _frame_plan 只生成事件时间点帧（无前后边界）。
+        # 媒体哈希校验用的是 media_sha256，与标注容差无关，降采样不破坏绑定。
+        dense = dict(annotation)
+        dense["events"] = [
+            {**event, "tolerance_s": 0.0} for event in annotation.get("events", [])
+        ]
+        try:
+            frames, info = packet._extract_frames_from_path(
+                media_path, dense, max_frames, media_sha256
+            )
+        except packet.PacketError as exc2:
+            # 事件绝对数量太多（降采样后事件+首尾仍超上限）：再从事件里按时间
+            # 均匀挑选 max_frames-2 个（保留首尾两帧），保证仍能拿到画面分布，
+            # 而不是整段空手。被跳过的中间事件不丢——它们在事件一致率区仍逐条列出。
+            if "超过上限" not in str(exc2):
+                raise
+            events = sorted(
+                annotation.get("events", []),
+                key=lambda e: float(e["timestamp_s"]),
+            )
+            budget = max(1, max_frames - 2)
+            if len(events) > budget:
+                step = len(events) / budget
+                picked = [events[int(i * step)] for i in range(budget)]
+            else:
+                picked = events
+            thinned = dict(annotation)
+            thinned["events"] = [
+                {**event, "tolerance_s": 0.0} for event in picked
+            ]
+            frames, info = packet._extract_frames_from_path(
+                media_path, thinned, max_frames, media_sha256
+            )
+    encoded = []
+    for frame in frames:
+        buf = io.BytesIO()
+        frame["image"].save(buf, format="JPEG", quality=82, optimize=True)
+        encoded.append(
+            {
+                "requested_s": frame["requested_s"],
+                "actual_s": frame["actual_s"],
+                "labels": frame["labels"],
+                "image_b64": base64.b64encode(buf.getvalue()).decode("ascii"),
+            }
+        )
+    return {
+        "ok": True,
+        "case_id": case_id,
+        "duration_s": info.get("duration_s"),
+        "frames": encoded,
+    }
+
+
 class Ballot(BaseModel):
     case_id: str = Field(min_length=1, max_length=120)
     reviewer_id: str = Field(min_length=1, max_length=120)
@@ -197,6 +280,24 @@ def build_router(ctx) -> APIRouter:
             return await run_in_threadpool(annotation_review.list_reviews, root)
         except ValueError as exc:
             return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+
+    @router.get("/cases/{case_id}/frames")
+    async def case_frames(case_id: str, max_frames: int = MAX_PREVIEW_FRAMES):
+        root = _review_root(ctx)
+        if (
+            isinstance(max_frames, bool)
+            or not 1 <= max_frames <= MAX_PREVIEW_FRAMES
+        ):
+            return JSONResponse(
+                {"ok": False, "error": f"max_frames 必须在 1 到 {MAX_PREVIEW_FRAMES} 之间。"},
+                status_code=400,
+            )
+        try:
+            return await run_in_threadpool(_case_frames, root, case_id, max_frames)
+        except ValueError as exc:
+            return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+        except packet.PacketError as exc:
+            return JSONResponse({"ok": False, "error": str(exc)}, status_code=409)
 
     @router.get("/agreement/{case_id}")
     async def case_agreement(case_id: str, round_id: str | None = None):

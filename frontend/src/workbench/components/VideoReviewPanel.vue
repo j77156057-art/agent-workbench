@@ -15,6 +15,7 @@ import type {
   ReliabilityRow,
   ReportRow,
   ReviewCaseRow,
+  ReviewFrame,
   RoundRow,
   SubmitBallotPayload,
 } from '../api'
@@ -43,6 +44,9 @@ const lintReport = ref<DatasetLintReport | null>(null)
 const adjudication = ref<AdjudicationCandidate | null>(null)
 const bundles = ref<BundleRow[]>([])
 const reports = ref<ReportRow[]>([])
+const frames = ref<ReviewFrame[]>([])
+const framesError = ref('')
+const framesBusy = ref(false)
 const auditBusy = ref(false)
 const lintBusy = ref(false)
 const adjudicateBusy = ref(false)
@@ -164,6 +168,22 @@ async function loadReports() {
   }
 }
 
+async function loadFrames() {
+  frames.value = []
+  framesError.value = ''
+  if (!selectedCase.value) return
+  framesBusy.value = true
+  try {
+    const data = await videoReviewApi.caseFrames(selectedCase.value)
+    frames.value = data.frames || []
+  } catch (exc) {
+    // 抽帧失败（如媒体缺失/不可解码）不阻断审核投票，只提示。
+    framesError.value = exc instanceof Error ? exc.message : '读取用例画面失败'
+  } finally {
+    framesBusy.value = false
+  }
+}
+
 async function createReport() {
   reportBusy.value = true
   error.value = ''
@@ -211,7 +231,10 @@ async function loadCases() {
       selectedCase.value = cases.value[0].case_id
     }
     await loadRounds()
-    if (selectedCase.value) await loadCaseDetail()
+    if (selectedCase.value) {
+      await loadCaseDetail()
+      void loadFrames()
+    }
     await Promise.all([loadBundles(), loadLint(), loadReports()])
   } catch (exc) {
     error.value = exc instanceof Error ? exc.message : '读取审核数据集失败'
@@ -237,6 +260,7 @@ async function onCaseChange() {
   selectedRound.value = ''
   await loadRounds()
   await loadCaseDetail()
+  void loadFrames()
 }
 
 async function loadCaseDetail() {
@@ -594,6 +618,21 @@ function tone(status: EventVoteRow['status']): string {
         </section>
 
         <section class="vr-main">
+          <div class="vr-frames">
+            <h4>用例画面（按事件时间点抽取）</h4>
+            <p v-if="framesBusy" class="vr-hint">正在抽取关键帧…</p>
+            <p v-else-if="framesError" class="vr-hint vr-frames-err">{{ framesError }}</p>
+            <div v-else-if="frames.length" class="vr-frame-grid">
+              <figure v-for="(frame, i) in frames" :key="i" class="vr-frame">
+                <img :src="'data:image/jpeg;base64,' + frame.image_b64" :alt="frame.labels.join('；')" />
+                <figcaption>
+                  <span class="vr-frame-t">{{ frame.actual_s.toFixed(2) }}s</span>
+                  <span class="vr-frame-label">{{ frame.labels.join('；') }}</span>
+                </figcaption>
+              </figure>
+            </div>
+            <p v-else class="vr-hint">选择用例后显示按事件时间点抽取的画面，便于对照审核。</p>
+          </div>
           <h4 v-if="agreement">事件一致率（{{ agreement.events.length }} 个事件）</h4>
           <p v-else class="vr-hint">选择用例后显示各事件的确认 / 修正 / 驳回比例。</p>
           <div v-if="agreement" class="vr-events">
@@ -776,6 +815,44 @@ function tone(status: EventVoteRow['status']): string {
 }
 .vr-pass.bad {
   color: #ff7b7b;
+}
+.vr-frames {
+  margin-bottom: 16px;
+}
+.vr-frames-err {
+  color: #e0b050;
+}
+.vr-frame-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 8px;
+  margin-top: 8px;
+}
+.vr-frame {
+  margin: 0;
+  border: 1px solid var(--border-1, #2a2e36);
+  border-radius: 6px;
+  overflow: hidden;
+}
+.vr-frame img {
+  display: block;
+  width: 100%;
+  height: auto;
+  background: #000;
+}
+.vr-frame figcaption {
+  padding: 4px 6px;
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--text-3, #9aa0aa);
+}
+.vr-frame-t {
+  font-weight: 600;
+  color: var(--text-2, #c2c6cc);
+  margin-right: 4px;
+}
+.vr-frame-label {
+  word-break: break-word;
 }
 .vr-audit {
   display: flex;
