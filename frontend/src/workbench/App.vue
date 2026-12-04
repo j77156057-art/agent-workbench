@@ -872,7 +872,7 @@ onBeforeUnmount(() => {
             type="button"
             class="wb-save-btn wb-icon-btn wb-menu-trigger"
             :class="{ 'wb-menu-on': moreMenuOpen }"
-            title="更多：代码分析、任务工具、GPU、运行台、引擎连接"
+            title="更多（进阶）：代码分析、任务工具、GPU、运行台、引擎连接、实验功能"
             aria-label="更多"
             @click="toggleMoreMenu($event)"
           >
@@ -938,7 +938,7 @@ onBeforeUnmount(() => {
               <span class="wb-menu-item-name">对话记录</span>
             </button>
             <div class="wb-menu-sep" />
-            <div class="wb-menu-label">开发工具与运行</div>
+            <div class="wb-menu-label">开发工具与运行 · 进阶</div>
             <button type="button" class="wb-menu-item" title="任务与生成：任务分支、Godot 控制、ComfyUI 画图、Unreal" @click="openTE">
               <span class="wb-menu-glyph" aria-hidden="true">✦</span>
               <span class="wb-menu-item-name">任务与生成</span>
@@ -954,10 +954,12 @@ onBeforeUnmount(() => {
             <button type="button" class="wb-menu-item" title="EDA 多模态验收：结构化报告 × 视觉回归 → 三态合并门（只判不回滚）" @click="openEV">
               <span class="wb-menu-glyph" aria-hidden="true">✓</span>
               <span class="wb-menu-item-name">EDA 多模态验收</span>
+              <span class="wb-menu-kbd">实验</span>
             </button>
             <button type="button" class="wb-menu-item" title="实时对话：摄像头或屏幕共享画面与语音实时送入本地实时模型（WS 通道）" @click="openLS">
               <span class="wb-menu-glyph" aria-hidden="true">◉</span>
               <span class="wb-menu-item-name">实时对话</span>
+              <span class="wb-menu-kbd">实验</span>
             </button>
             <button type="button" class="wb-menu-item" title="运行与引擎：探测项目引擎、选择引擎与可执行文件、连接引擎" @click="openSettings('runtime')">
               <span class="wb-menu-glyph" aria-hidden="true">⚙</span>
