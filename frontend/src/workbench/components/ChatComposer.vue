@@ -281,8 +281,10 @@ function onVideoPick(ev: Event) {
 .cd-send:disabled { opacity: .4; cursor: default; }
 .cd-stop { background: transparent; color: var(--danger); border-color: var(--danger); }
 
-/* 工具行：模型芯片 / 联网开关 / 深度思考开关 */
-.cd-tools { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+/* 工具行：模型芯片 / 联网开关 / 深度思考开关。
+   单行不折行（nowrap）：折行会让「更多」等挤到第二行，视觉散乱。
+   空间不足时优先压缩模型芯片（它是唯一可截断的），其它 chip 保持完整。 */
+.cd-tools { display: flex; align-items: center; gap: 6px; flex-wrap: nowrap; min-width: 0; }
 .cd-chip {
   display: inline-flex; align-items: center; gap: 4px;
   height: 23px; padding: 0 8px;
@@ -290,7 +292,12 @@ function onVideoPick(ev: Event) {
   background: transparent; color: var(--text-muted);
   font-size: var(--fs-cap); line-height: 1; cursor: pointer;
   max-width: 60%;
+  white-space: nowrap;
 }
+/* 固定型 chip（图片/视频/联网/思考/更多）不收缩、文字不换行，避免被压成竖排；
+   只有模型芯片让位（见 .cd-chip-model）。 */
+.cd-tools > .cd-chip { flex: 0 0 auto; white-space: nowrap; }
+.cd-chip-model { flex: 0 1 auto; min-width: 0; }
 .cd-chip:hover:not(:disabled) { border-color: var(--border-strong); color: var(--text); background: var(--bg-hover); }
 /* 禁用态此前没有任何视觉差别（只有 .cd-send:disabled 有），图片/视频按钮在演示模式
    下看着和可点一样。语音不可用那颗更需要看得出来是「不能点」。
@@ -300,8 +307,9 @@ function onVideoPick(ev: Event) {
 .cd-chip-text {
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   font-family: var(--font-mono);
+  min-width: 0;
 }
-.cd-chip-model { padding: 0 8px 0 8px; }
+.cd-chip-model { padding: 0 8px 0 8px; max-width: min(220px, 40%); }
 .cd-chip-on {
   color: var(--accent); border-color: var(--accent);
   background: color-mix(in srgb, var(--accent) 7%, transparent);
@@ -394,7 +402,9 @@ function onVideoPick(ev: Event) {
 }
 @media (max-width: 560px) {
   .cd-inputbar { padding: 6px 8px 8px; }
-  .cd-tools { gap: 4px; }
+  /* 窄屏：单行放不下全部工具，允许换行（换行可见优于 nowrap 溢出把右侧按钮挤出可视区）。 */
+  .cd-tools { gap: 4px; flex-wrap: wrap; }
+  .cd-tools > .cd-chip { flex: 0 0 auto; }
   .cd-chip { max-width: calc(100vw - 24px); }
   .cd-chip-model { max-width: min(62vw, 240px); }
   .cd-input-row { gap: 6px; }
