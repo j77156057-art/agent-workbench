@@ -146,10 +146,18 @@ def audit_case(case: dict[str, Any]) -> dict[str, Any]:
         "required_events": len(required),
     }
     if not visual_verified:
-        visual_verification["message"] = (
-            "结构检查通过，但画面未被核实：无字幕证据且未人工审核，"
-            "必选事件是否真实发生在标注时间点，只能靠人对着抽帧画面确认。"
-        )
+        if required:
+            visual_verification["message"] = (
+                "结构检查通过，但画面未被核实：无字幕证据且未人工审核，"
+                "必选事件是否真实发生在标注时间点，只能靠人对着抽帧画面确认。"
+            )
+        else:
+            # 0 必选事件的负样本：要核实的是「画面里确实没有禁止事件」，
+            # 而不是「事件位置对不对」——文案必须与用例形态一致。
+            visual_verification["message"] = (
+                "结构检查通过，但画面未被核实：此为无必选事件的负样本，"
+                "是否确实不存在禁止事件仍需人对着画面确认（核的是不误报，不是事件位置）。"
+            )
     return {
         "case_id": case["id"],
         "annotation_kind": annotation.get("annotation_kind"),

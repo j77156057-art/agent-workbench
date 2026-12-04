@@ -179,6 +179,16 @@ class VideoDatasetLintTests(unittest.TestCase):
         self.assertEqual(result["visual_verification"]["basis"], "none")
         self.assertIn("画面未被核实", result["visual_verification"]["message"])
 
+    def test_negative_sample_message_talks_about_no_false_positive(self):
+        # 0 必选事件的负样本：未核实时文案要说「确认无禁止事件」而非「事件位置」。
+        result = lint.audit_case(case(events=[]))
+        self.assertFalse(result["visual_verification"]["verified"])
+        self.assertEqual(result["visual_verification"]["required_events"], 0)
+        msg = result["visual_verification"]["message"]
+        self.assertIn("负样本", msg)
+        self.assertIn("禁止事件", msg)
+        self.assertNotIn("必选事件是否真实发生", msg)
+
     def test_subtitle_evidence_marks_visually_verified(self):
         result = lint.audit_case(
             case(
