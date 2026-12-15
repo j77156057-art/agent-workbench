@@ -1,19 +1,29 @@
-# 可选：Cross-Encoder 语义重排（ML 档）。
+# 可选：ML 档能力（Cross-Encoder 语义重排 + 本机 Whisper 语音转写）。
+#
+# 这个文件覆盖两项**可选**能力，两项目标路径都不在默认安装里：
+#   1. `cross_encoder` 语义重排（sentence-transformers 的 CrossEncoder）；
+#   2. 本机 Whisper 兜底转写（`agent_runtime/audio_transcript.py` 的
+#      `local_transcribe`，延迟 `from transformers import pipeline`）。
 #
 # 什么情况下需要装这个文件：
 #   只有想把检索重排从默认的 `heuristic`（词面/位置启发式，零依赖）升级成
-#   `cross_encoder`（sentence-transformers 的 CrossEncoder）时才装。
+#   `cross_encoder`，或想让「未配置远程 STT」时用本机 Whisper 转写视频音轨时才装。
 #
 # 怎么装：
 #   pip install -r requirements-ml.txt
 # 启用：
 #   DOCMIND_RERANKER=cross_encoder
 #   （或 DOCMIND_RETRIEVAL_MODE=hybrid_rerank）
+#   本机 Whisper：把模型（如 whisper-tiny）放到 ~/.cache/docmind-stt/whisper-tiny，
+#   或用 DOCMIND_STT_MODEL 指向已有模型目录；未配置 DOCMIND_STT_URL 时自动启用。
 #
 # 不装会怎样：
-#   agent_runtime/retrieval.py 里那句 `from sentence_transformers import CrossEncoder`
-#   是函数体内懒加载。没装时该分支捕获异常并退回 heuristic，检索与问答照常工作，
-#   只是少了重排增益——不会 ModuleNotFoundError，也不会启动失败。
+#   - `agent_runtime/retrieval.py` 里那句 `from sentence_transformers import CrossEncoder`
+#     是函数体内懒加载。没装时该分支捕获异常并退回 heuristic，检索与问答照常工作，
+#     只是少了重排增益——不会 ModuleNotFoundError，也不会启动失败。
+#   - `audio_transcript.local_model_available()` 只看本机有没有模型权重；权重在但
+#     transformers 不在时，`_load_local_pipeline` 的延迟导入会失败并被上层捕获，
+#     视频音轨报「本机语音识别不可用」，同样不影响启动与问答。
 #
 # 为什么单独拆出来（实测，非估算）：
 #   干净 venv 里 sentence-transformers 会连带解析出
@@ -36,3 +46,9 @@
 #     pip install --index-url https://download.pytorch.org/whl/cpu torch
 #     pip install -r requirements-ml.txt
 sentence-transformers
+# 本机 Whisper 兜底转写用的推理管线（audio_transcript 里延迟导入）。
+# 与 sentence-transformers 同一棵子树：它本来就会把 transformers 作为传递依赖带进来，
+# 这里显式声明只是让「代码 import 了、清单没写」不再成立（deps_sync 会把本文件视为
+# 可选声明，不装不算缺依赖）。ASR pipeline 需要 torch 后端，而 torch 由上面
+# sentence-transformers 一并解析，因此保持两行同装同缺。
+transformers
