@@ -381,7 +381,13 @@ curl -X POST http://127.0.0.1:8000/api/chat -F "question=Agent 工作台 支持�
 agent-workbench/
 ├── api.py                 # HTTP / SSE 总入口
 ├── api_routes/            # 领域路由：agent（含工作流）· engine · gpu · eda · projects ·
-│                          #   resources（素材与 ComfyUI）
+│                          #   resources（素材与 ComfyUI）· mcp · regions_dev · evals_plan · voice · memory ·
+│                          #   config_settings（视觉/容量/记忆开关/磁盘保留/模型开关）· models_config（/api/config、预设、开发舱模型）·
+│                          #   sessions（会话/上下文/预算/Hook/技能）· misc（探针/待确认/桥接写/trace/编排）·
+│                          #   vision（视觉 HTTP）· vision_live（视频/单帧 + live-stream WebSocket 网关）·
+│                          #   chat（摄取 / 问答 SSE / Run / Turn）· selection（选区 AI / 提示词增强）·
+│                          #   shell（页面入口 / 试玩产物 / 桌面宿主 / 场景运行时桥 / 浏览器实况）·
+│                          #   agent_cards（卡片墙 / 档案 / 任务反馈 / reset_code）
 ├── agent.py               # ReAct 循环、反思重试、代码优先路由、证据护栏；原生 FC、plan、子代理委派、并行批次
 ├── tools.py               # 工具注册表（按 domain 声明式分组）
 ├── agent_runtime/         # 运行时契约与能力实现

@@ -117,11 +117,16 @@ async def unreal_write_endpoint(_ctx, req: UnrealWriteReq):
             "error": "当前 bridge 仅支持查询，尚未启用安全写回。"}
 
 
+def _bridge_get_sync(path: str, url: str, timeout: float = 5):
+    """同步读取 Unreal bridge；只能在 worker 线程里调用。"""
+    with urllib.request.urlopen(url.rstrip("/") + path, timeout=timeout) as response:
+        return json.loads(response.read().decode())
+
+
 async def _bridge_get(path: str, url: str):
     try:
-        with urllib.request.urlopen(url.rstrip("/") + path, timeout=5) as response:
-            return {"ok": True, "available": True,
-                    **json.loads(response.read().decode())}
+        return {"ok": True, "available": True,
+                **await run_in_threadpool(_bridge_get_sync, path, url)}
     except Exception as exc:
         return {"ok": True, "available": False, "error": str(exc)}
 
@@ -139,13 +144,14 @@ def _register_discovery(router, ctx):
     @router.post("/api/playtest")
     async def playtest(req: ctx.CommandReq):
         root = root_or_error()
-        return (ctx.playtest(root, req.command, req.timeout) if root
-                else {"ok": False, "error": "未配置代码库"})
+        return (await run_in_threadpool(ctx.playtest, root, req.command, req.timeout)
+                if root else {"ok": False, "error": "未配置代码库"})
 
     @router.get("/api/engine/status")
     async def status():
         root = root_or_error()
-        return ctx.engine_status(root) if root else {"ok": False, "error": "未配置代码库"}
+        return (await run_in_threadpool(ctx.engine_status, root)
+                if root else {"ok": False, "error": "未配置代码库"})
 
     @router.get("/api/engine/catalog")
     async def catalog():
@@ -154,12 +160,14 @@ def _register_discovery(router, ctx):
     @router.get("/api/engine/scan")
     async def scan():
         root = root_or_error()
-        return ctx.engine_scan(root) if root else {"ok": False, "error": "未配置代码库"}
+        return (await run_in_threadpool(ctx.engine_scan, root)
+                if root else {"ok": False, "error": "未配置代码库"})
 
     @router.get("/api/engine/inspect")
     async def inspect(engine: str = ""):
         root = root_or_error()
-        return ctx.engine_inspect(root, engine) if root else {"ok": False, "error": "未配置代码库"}
+        return (await run_in_threadpool(ctx.engine_inspect, root, engine)
+                if root else {"ok": False, "error": "未配置代码库"})
 
     @router.get("/api/unity/guid-graph")
     async def unity_graph():
@@ -170,8 +178,8 @@ def _register_discovery(router, ctx):
     @router.post("/api/engine/prepare")
     async def prepare(req: EngineReq):
         root = root_or_error()
-        return (ctx.engine_prepare(root, req.engine, req.executable) if root
-                else {"ok": False, "error": "未配置代码库"})
+        return (await run_in_threadpool(ctx.engine_prepare, root, req.engine, req.executable)
+                if root else {"ok": False, "error": "未配置代码库"})
 
 
 def _register_unreal(router, ctx):
@@ -184,13 +192,12 @@ def _register_unreal(router, ctx):
             return {"ok": False, "error": "未配置代码库"}
         if not req.confirm:
             return JSONResponse({"ok": False, "error": "安装 Unreal 桥接脚本需要明确确认。"}, status_code=400)
-        return ctx.install_unreal_bridge(root, req.force)
+        return await run_in_threadpool(ctx.install_unreal_bridge, root, req.force)
 
     @router.get("/api/engine/unreal-bridge/status")
     async def unreal_status(url: str = "http://127.0.0.1:8765"):
         try:
-            with urllib.request.urlopen(url.rstrip("/") + "/", timeout=2) as response:
-                data = json.loads(response.read().decode())
+            data = await run_in_threadpool(_bridge_get_sync, "/", url, 2)
             return {"ok": True, "available": True, "bridge": data}
         except Exception as exc:
             return {"ok": True, "available": False, "error": str(exc)}
@@ -259,7 +266,8 @@ def _register_runtime(router, ctx):
     @router.get("/api/engine/changes")
     async def changes():
         root = root_or_error()
-        return ctx.engine_changes(root) if root else {"ok": False, "error": "未配置代码库"}
+        return (await run_in_threadpool(ctx.engine_changes, root)
+                if root else {"ok": False, "error": "未配置代码库"})
 
     @router.post("/api/engine/embed")
     async def embed(req: EngineEmbedReq):
@@ -301,17 +309,20 @@ def _register_runtime(router, ctx):
     @router.get("/api/engine/logs")
     async def logs(limit: int = 200):
         root = root_or_error()
-        return ctx.engine_logs(root, limit) if root else {"ok": False, "error": "未配置代码库"}
+        return (await run_in_threadpool(ctx.engine_logs, root, limit)
+                if root else {"ok": False, "error": "未配置代码库"})
 
     @router.post("/api/runtime/probe")
     async def runtime_probe():
         root = root_or_error()
-        return ctx.install_runtime_probe(root) if root else {"ok": False, "error": "未配置代码库"}
+        return (await run_in_threadpool(ctx.install_runtime_probe, root)
+                if root else {"ok": False, "error": "未配置代码库"})
 
     @router.post("/api/engine/verify")
     async def verify(req: EngineReq):
         root = root_or_error()
-        return ctx.engine_verify(root, req.executable) if root else {"ok": False, "error": "未配置代码库"}
+        return (await run_in_threadpool(ctx.engine_verify, root, req.executable)
+                if root else {"ok": False, "error": "未配置代码库"})
 
     @router.post("/api/engine/diagnostics")
     async def diagnostics(req: EngineDiagnosticsReq):
@@ -334,7 +345,8 @@ def _register_addonweb(router, ctx):
     @router.get("/api/engine/addon/status")
     async def addon_status():
         root = root_or_error()
-        return ctx.godot_addon_status(root) if root else {"ok": False, "error": "未配置代码库"}
+        return (await run_in_threadpool(ctx.godot_addon_status, root)
+                if root else {"ok": False, "error": "未配置代码库"})
 
     @router.post("/api/engine/addon/install")
     async def addon_install(req: GodotAddonInstallReq):

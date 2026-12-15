@@ -714,3 +714,95 @@ gen、worker、worker_stop、events、wf_holder、inflight。
 | 相关测试面 | 27 个 chat SSE 相关测试文件 + 子代理/编排面全绿 |
 | 新增结构性锚点 | `tests/test_chat_stream_contract.py` 4 条（编排层不许产帧 / turn→route 次序 / done 在收尾之后 / 心跳仍在） |
 | 失明的源码守卫 | 2 条改看**合成视图**（`tests/agent_loop_source.py` 新增 `agent_chat_source()` / `agent_chat_stream_source()`）—— 与 `_run` 那轮同一套办法 |
+
+## 16. 第七轮：`api.py` 按域拆分（第一批，2026-12-15）
+
+> 回应 §11 待确认事项 1 / §14.1 的边界：「`api.py` 按域迁到 `api_routes/*`」另起一稿。
+> 本节就是该稿的第一批，仍遵循「行为逐字不变、路径/方法/请求模型/状态码/相对注册顺序不动」。
+
+### 16.1 已迁出的域（195 条路由，api.py 余 3 条 middleware）
+
+| 新模块 | 路由数 | 覆盖 |
+|---|---|---|
+| `api_routes/mcp.py` | 21 | `/api/mcp/*` 连接器配置 / 探测 / 调用 / 能力；`/api/mcp/autoconnect/*` 自装配 |
+| `api_routes/regions_dev.py` | 20 | 分区初始化 / 可视化 / 研判应用 / 契约校验 / 变更集 / 素材与 bug 台账 |
+| `api_routes/evals_plan.py` | 12 | `/api/evals*` 统一评估协议；`/api/plan/*` 长跑 |
+| `api_routes/voice.py` | 6 | `/api/voice/*` STT / TTS / Omni / 对话代理 |
+| `api_routes/memory.py` | 25 | `/api/agent/memory*` 长期记忆；`/api/memory/*` 分层记忆 v2 / 固定事实 / 共享条目 / 钩子 / 任务簿 / 健康维护 |
+| `api_routes/config_settings.py` | 14 | 视觉模型配置 / Agent 容量 / 记忆开关 / 磁盘保留 / 网络设置 / Ollama 探测 / 模型状态与开关（不含 `/api/config` 与预设/开发舱模型） |
+| `api_routes/models_config.py` | 8 | `/api/config` GET/POST、`/api/model_presets*`（列表/保存/删除/激活）、`/api/agent/cockpit-model` |
+| `api_routes/sessions.py` | 19 | `/api/sessions*`（列表/详情/快照/回退/分叉/删除）、`/api/context`、`/api/budget`、`/api/hooks*`、`/api/skills*` |
+| `api_routes/misc.py` | 15 | `/api/health`、`pending_*`、`confirm/reject_*`、`bridge_writes*`、`/api/trace*`、`/api/code_root_status`、`/api/orchestrate*` |
+| `api_routes/vision.py` | 5 | `/api/vision/realtime-status`、`realtime/status`、`desktop-frame`、`locate-click`、`execute-click` |
+| `api_routes/vision_live.py` | 3 | `/api/vision/video`、`/api/vision/frame`、WebSocket `/api/vision/live-stream`（provider 无关实时网关） |
+| `api_routes/chat.py` | 8 | `/api/ingest`、`/api/ingest_code`、`/api/chat`（编排 + 13 个 `_chat_*` 阶段方法 + SSE）、`/api/runs/{run_id}`、`/api/runs/{run_id}/events`、`/api/turn/{turn_id}/partial`、`/api/turn/{turn_id}/stop`、`/api/turn/active` |
+| `api_routes/selection.py` | 2 | `/api/enhance_prompt`、`/api/selection_ai`（直连 LLM 快通道；`SelectionAiReq` / `SELECTION_*` / `_selection_rewrite_messages` 在 api.py re-export） |
+| `api_routes/shell.py` | 24 | `/api/desktop/host` POST/GET、`/play/{token}(+path)`、`/api/fs/scene-tree`、`/api/fs/scene-property`、`/api/runtime/*`、`/api/scene/*`、`/api/performance`、`/api/approval`、`/trace(.html)`、`/favicon.ico`、`/`、`/api/dev/browser/*`、`/workbench(.html)` |
+| `api_routes/agent_cards.py` | 13 | `/api/agent/delegations(+/{node_id}/decision)`、`/api/agents`、`/api/agents/{agent_id}/{conversation,memory,usage}`、`/api/agent/task-assistant`、`/api/agent/profile` GET/PATCH、`/api/agent/profile/learned/clear`、`/api/feedback/task` GET/POST、`/api/reset_code` |
+
+### 16.2 模块契约（与既有 `_register_*` 惯例一致）
+
+- 每个模块导出 `make_handlers(ctx) -> dict`、模块级 `_ROUTES`、`build_router(ctx, handlers=None)`；
+  处理器代码逐字搬运，仅把模块全局引用改成 `ctx.<name>`。
+- `ctx` 仍是 `sys.modules["api"]`；**处理器运行期动态取用** `ctx._project_root_or_error` /
+  `ctx.mcp_capabilities` / `ctx._ACTIVE_RUN` / `ctx._voice_key` 等，测试对 `api` 模块属性的
+  赋值式 monkeypatch 继续生效（不在 import 时静态绑定）。
+- `mcp` 与 `voice` 的处理器额外通过 `globals().update(make_handlers(...))` 挂回 `api` 命名空间：
+  既有测试直接调用 `api.mcp_status_ep()` / `api.voice_config_ep()`。
+- 请求模型迁到新模块后在 `api.py` 以「同名 re-export」保留（`api.McpServerReq` / `api.VoiceConfigReq` 等）；
+  仅被新模块经 ctx 取用的名字保留 import 并加 `# noqa: F401` 注明 re-export 原因。
+- 新增域路由在组合边界统一 `app.router.routes.extend(...)`，与既有域路由同一挂载方式。
+- `mcp` / `voice` / `config_settings` / `models_config` / `sessions` / `vision_live` / `chat` /
+  `selection` / `shell` / `agent_cards` 的处理器额外挂回 `api` 命名空间：前六个供测试直接调用端点函数，`chat` 还额外挂
+  `_chat_*` 阶段方法与 `_classify_chat_failure`（`tests/agent_loop_source.py` 与
+  `test_chat_error_kind.py` 经 `getattr(api, ...)` 取源码/直调）；`selection` 还挂
+  `_selection_rewrite_messages` / `_local_enhance`（`tests/test_selection_ai.py` 直接 import）；
+  `agent_cards` 还挂 `_request_user_id`（`api_routes/memory.py` 的上下文面板经 ctx 取用）。
+- WebSocket 网关用 `router.add_api_websocket_route(...)` 注册；网关内部对兼容抽帧路径
+  的调用走 `ctx.analyze_live_frame_ep`，`test_live_vision.py` 对 `api.analyze_live_frame_ep`
+  的打桩仍然生效。
+- **异常**：`api_routes/shell.py` 不启用 `from __future__ import annotations`。它把请求体模型写成
+  `req: ctx.DesktopHostReq`，FastAPI 需要在**定义时**拿到真实类；延迟求值的字符串注解只按模块
+  全局名解析（`ctx` 是闭包参数），会被当成 query 参数直接 422——这是迁移时实测踩到的坑，
+  其余模块的注解都是模块内可解析的类型，不受影响。
+
+### 16.3 验收
+
+| 项 | 结果 |
+|---|---|
+| 路由表对拍 | HEAD 的 194 条 HTTP + 1 条 WS 全部仍在（`path`/`method`/endpoint 名 0 差异）；总路由数 394 不变；无重复注册 |
+| 体积 | `api.py` 9413 → 4238 行；`@app.*` 装饰器 195 → 3（只剩三条 middleware；`api_routes/chat.py` 1138 行、`vision_live.py` 701 行、`shell.py` 370 行、`selection.py` 243 行、`agent_cards.py` 222 行） |
+| CI ruff 门禁 | `F821/F811/F402/F541/F841/F401/W605/SIM115` 全绿（15 个新模块 + api.py） |
+| 测试 | api 全量面 132 passed；MCP/自动装配 46 passed；分区开发 122 passed；评估 + Plan + 路由 44 passed；语音 + 路由 64 passed；记忆全量 281 passed / 1 skipped；设置/模型 106 passed；config/预设/开发舱 68 + 55 passed；会话/上下文 80 + 25 passed；Hook/技能/预算 84 passed；杂项 112 passed；视觉/实时面 156 passed（另有 2 例 `test_tool_vision_channel` 因本机 Ollama 无视觉模型返回 404，属环境态，与本次迁移无关）；持续视觉 + 实时网关 216 passed；问答主链（SSE 契约/重试/Run/Turn/摄取/租约）129 passed；云端路由/会话恢复/项目路由/流式旁路 109 passed；选区 AI / 路由表 / SSE 契约 24 passed；静态页与桌面壳（宿主分桶 / 审批面板 / 页面入口 / 路由表）+ 场景 ops / 试玩产物 / 来源闸门 / 开发诊断 / 工作台会话 40 + 96 passed；卡片墙 / 档案 / 反馈 / reset_code（记忆档案 / 委派 / 任务助手 / 代码根守卫 / 项目路由）88 passed；路由表 + 会话恢复 + 花名册 + 项目档案 23 passed。**全量回归**：`pytest tests --ignore=tests/test_web_search_site.py` 跑完 —— `2 failed, 7307 passed, 42 skipped, 1229 subtests passed`（17259s / 4h47m）；2 例失败均为既有且与迁移无关，已在收尾轮修掉（见注 3）：`test_deps_sync`（`transformers` 未声明）、`test_design_acceptance::TestGateOnRealTree`（前端设计门禁 R01–R04 新增债务）。修复后相关面复跑全绿 |
+
+> 注 1：`tests/test_session_rewind.py` 的源码守卫已随路由迁移改读 `api.py + api_routes/sessions.py`，
+> 断言从「`@app.get(...)` 装饰器」改成「域路由表里的 `(path, method)`」——守住的是同一个接线事实。
+
+> 注 2：问答主链迁移后有两处源码守卫换了取源，语义不变：
+> `test_session_run_lease.py` 的用户文案守卫改读 `api.py + api_routes/chat.py`；
+> `test_search_degrade.py` 的拦截分支守卫不再逐字匹配旧写法，改为
+> 「流式返回且调用 `_ollama_down_stream`」——它钉的仍是「拦截分支在哪一行、条件认不认 `_emb`」。
+
+> 注 3：全量回归的 2 例既有失败**已在收尾轮修掉**：
+> ① `tests/test_deps_sync.py` 曾报 `agent_runtime/audio_transcript.py` import 了 `transformers`
+> 但依赖清单未声明（提交 `ab268c9` 的本地 Whisper 转写引入）。修法：在**可选**清单
+> `requirements-ml.txt` 显式声明 `transformers`（本机 Whisper 兜底与 cross_encoder 重排共用
+> 同一棵 ML 子树，torch 由 `sentence-transformers` 一并解析），并把该文件的头部说明扩到
+> 两项可选能力。`tests/test_deps_sync.py` 35 passed。
+> ② `tests/test_design_acceptance.py::TestGateOnRealTree` 的 R01–R04 是 `VideoReviewPanel.vue` /
+> `MemoryContextPanel.vue` / `AgentWallPanel.vue` 引入的新增债务（未进基线）。修法：把私有深色
+> 调色板 `--surface-0/1`、`--text-1/2/3`、`--border-1`、`--accent-1` 及其 hex 兜底换成皮肤令牌
+> （`--bg` / `--surface` / `--ink` / `--text` / `--text-muted` / `--border` / `--accent`），
+> 字号换成 `--fs-body` / `--fs-sm` / `--fs-cap`（记忆面板/卡片墙用 `--mi-fs-*`、`--mi-space-*`），
+> 3px/5px 间距落回 2/4px 栅格；随后 `npm run build` 重建 `web/` 产物。
+> `test_design_acceptance` 13 passed、`test_frontend_bundle_fresh` + `test_vue_component` +
+> `test_visual_contract` 116 passed、`test_frontend_node_tests` + `test_state_root_isolation` 10 passed。
+
+### 16.4 迁移收尾
+
+`api.py` 已不再定义任何 HTTP/WS 端点，只剩三条必须挂在 `app` 上的
+`@app.middleware("http")`（可选鉴权 / 项目上下文 / 本机来源校验）与组合边界
+（`include_router` + `routes.extend` + 静态挂载）。
+
+后续若还有域要拆，新增 `api_routes/<domain>.py` 并补三行接线即可；
+工程卫生项（前端首屏字体、依赖锁版本、根目录杂项清理）在 §16 之外。

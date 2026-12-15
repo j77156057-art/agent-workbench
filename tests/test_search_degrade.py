@@ -243,7 +243,12 @@ class SourceGuardTests(unittest.TestCase):
         """返回真正触发拦截的那行 `if` 条件（而不是探活那行）。"""
         lines = self._chat_src().splitlines()
         for i, ln in enumerate(lines):
-            if "return StreamingResponse(_ollama_down_stream(" in ln:
+            # 拦截分支的返回式：`return StreamingResponse(_ollama_down_stream(...)`。
+            # 迁到 api_routes/chat.py 之后服务经 ctx 取用（`ctx._ollama_down_stream`），
+            # 所以这里认「这一行同时是流式返回 + 调用了 _ollama_down_stream」，
+            # 而不是逐字钉住旧写法 —— 钉的仍是「拦截分支在哪一行」这个意图。
+            if ("return StreamingResponse(" in ln
+                    and "_ollama_down_stream(" in ln):
                 for j in range(i - 1, max(-1, i - 8), -1):
                     if lines[j].lstrip().startswith("if "):
                         return lines[j]

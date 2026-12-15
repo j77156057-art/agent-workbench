@@ -63,7 +63,10 @@ class SessionRunLeaseTests(unittest.TestCase):
         self.assertNotIn(key, api._RUN_LOCK_REFS)
 
     def test_busy_error_has_a_user_facing_message(self):
+        # 文案住在 api_routes/chat.py（引擎/租约仍在 api.py），守卫两处都读：
+        # 既盯异常定义处，也不放过「面向用户的措辞」被改坏。
         source = Path(api.__file__).read_text(encoding="utf-8")
+        source += (ROOT / "api_routes" / "chat.py").read_text(encoding="utf-8")
         self.assertIn("另一个 Agent 工作台实例", source)
         self.assertIn("上一轮仍在执行", source)
 

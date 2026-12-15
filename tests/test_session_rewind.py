@@ -270,7 +270,9 @@ class ApiSurfaceTests(unittest.TestCase):
     """端点必须真的挂在 app 上——模块写了没接线是最常见的"看起来做完了"。"""
 
     def setUp(self):
-        self.api_src = self._read("api.py")
+        # 会话路由已按域迁到 api_routes/sessions.py；守卫同时读两处，
+        # 既盯新家（端点与 _SESSION_AGENTS 接线）也不放过旧入口的残留。
+        self.api_src = self._read("api.py") + self._read("api_routes/sessions.py")
 
     def _read(self, rel):
         with open(os.path.join(ROOT, rel.replace("/", os.sep)), encoding="utf-8") as h:
@@ -283,9 +285,9 @@ class ApiSurfaceTests(unittest.TestCase):
             self.assertIn(path, self.api_src, "缺少端点 %s" % path)
 
     def test_the_old_detail_endpoint_is_not_broken(self):
-        """新端点是同级新增，不能顶掉原来的 GET/DELETE。"""
-        self.assertIn('@app.get("/api/sessions/{session_id}")', self.api_src)
-        self.assertIn('@app.delete("/api/sessions/{session_id}")', self.api_src)
+        """新端点是同级新增，不能顶掉原来的 GET/DELETE（现在在域路由表里）。"""
+        self.assertIn('"/api/sessions/{session_id}", "GET"', self.api_src)
+        self.assertIn('"/api/sessions/{session_id}", "DELETE"', self.api_src)
 
     def test_rewind_also_drops_the_live_agent_history(self):
         """内存里的 Agent 历史必须一起退，否则重开工作台旧历史又回来。"""
