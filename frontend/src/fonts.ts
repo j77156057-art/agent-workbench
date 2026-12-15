@@ -15,11 +15,14 @@
 // 13.5%，且没有真 900 字重（700 与 900 墨像素完全相同，只是合成加粗）；② 钉死版本，
 // 本机装的 Noto 与 fontsource 那份不同版（15010 vs 15374，差 2.4%）。
 //
-// 中文必须用 chinese-simplified-<weight>.css，不要用 <weight>.css：后者还带 latin-ext、
-// cyrillic、vietnamese 子集，三档字重会把产物从 +7.8MB/6 文件撑到 +18.2MB/588 文件。
+// 中文改用 fontsource 的 unicode-range 分片版（<weight>.css），让浏览器按页面实际
+// 用到的字符按需取片。原先用 chinese-simplified-<weight>.css：每字重一个 1.1MB 整块
+// （无 unicode-range），只要有任意中文就以 400 字重下载整块——实测问答页首屏字体
+// 传输 1128KB（Noto 400 占 1115KB）。<weight>.css 会多带 latin-ext/cyrillic/vietnamese
+// 分片，产物文件数/体积随之上涨（见下「代价」），这是为降低首屏传输换的。
 //
-// 代价（已知并接受）：每字重一个整块，浏览器无法再按 unicode-range 懒加载，首屏约
-// 2.3MB（之后走缓存），产物 +7.8MB。
+// 代价（已知并接受）：每字重 101 片（三档共 303 个 woff2，约 7.0MB，原先 3 个文件约
+// 3.3MB）；首屏只按实际命中的分片下载，之后走缓存。
 //
 // 另注：artifacts/fetch_fonts.py 是更早为静态 mockup 写的同类脚本（只下拉丁子集，
 // 并明确不下 CJK 因为本机装了 Noto）。它与本文件是两套并存的机制，改动时两边都看。
@@ -29,6 +32,6 @@ import '@fontsource/space-grotesk/latin-500.css'
 import '@fontsource/space-grotesk/latin-700.css'
 import '@fontsource/space-mono/latin-400.css'
 import '@fontsource/space-mono/latin-700.css'
-import '@fontsource/noto-sans-sc/chinese-simplified-400.css'
-import '@fontsource/noto-sans-sc/chinese-simplified-700.css'
-import '@fontsource/noto-sans-sc/chinese-simplified-900.css'
+import '@fontsource/noto-sans-sc/400.css'
+import '@fontsource/noto-sans-sc/700.css'
+import '@fontsource/noto-sans-sc/900.css'
