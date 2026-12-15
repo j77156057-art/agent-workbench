@@ -741,9 +741,9 @@ function tone(status: EventVoteRow['status']): string {
   width: min(760px, 92vw);
   display: flex;
   flex-direction: column;
-  background: var(--surface-1, #16181d);
-  color: var(--text-1, #e6e8ec);
-  border-left: 1px solid var(--border-1, #2a2e36);
+  background: var(--surface);
+  color: var(--ink);
+  border-left: 1px solid var(--border);
   z-index: 61;
   box-shadow: -8px 0 32px rgba(0, 0, 0, 0.4);
 }
@@ -752,15 +752,15 @@ function tone(status: EventVoteRow['status']): string {
   align-items: center;
   justify-content: space-between;
   padding: 14px 18px;
-  border-bottom: 1px solid var(--border-1, #2a2e36);
+  border-bottom: 1px solid var(--border);
 }
 .vr-head-title b {
-  font-size: 15px;
+  font-size: var(--fs-body);
 }
 .vr-meta {
   margin-left: 10px;
-  font-size: 12px;
-  color: var(--text-3, #9aa0aa);
+  font-size: var(--fs-cap);
+  color: var(--text-muted);
 }
 .vr-head-actions {
   display: flex;
@@ -770,7 +770,7 @@ function tone(status: EventVoteRow['status']): string {
   width: 28px;
   height: 28px;
   border-radius: 6px;
-  border: 1px solid var(--border-1, #2a2e36);
+  border: 1px solid var(--border);
   background: transparent;
   color: inherit;
   cursor: pointer;
@@ -778,17 +778,17 @@ function tone(status: EventVoteRow['status']): string {
 .vr-err {
   margin: 10px 18px 0;
   color: #ff7b7b;
-  font-size: 13px;
+  font-size: var(--fs-sm);
 }
 .vr-notice {
   margin: 10px 18px 0;
   color: #6fd08c;
-  font-size: 13px;
+  font-size: var(--fs-sm);
 }
 .vr-empty {
   padding: 40px 18px;
-  color: var(--text-3, #9aa0aa);
-  font-size: 13px;
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
 }
 .vr-body {
   display: grid;
@@ -802,20 +802,20 @@ function tone(status: EventVoteRow['status']): string {
   flex-direction: column;
   gap: 4px;
   margin-bottom: 12px;
-  font-size: 13px;
+  font-size: var(--fs-sm);
 }
 .vr-field select,
 .vr-field input {
   padding: 6px 8px;
   border-radius: 6px;
-  border: 1px solid var(--border-1, #2a2e36);
-  background: var(--surface-0, #0f1115);
+  border: 1px solid var(--border);
+  background: var(--bg);
   color: inherit;
 }
 .vr-round-info,
 .vr-summary {
-  font-size: 12px;
-  color: var(--text-2, #c2c6cc);
+  font-size: var(--fs-cap);
+  color: var(--text);
   margin-bottom: 12px;
   line-height: 1.7;
 }
@@ -842,7 +842,7 @@ function tone(status: EventVoteRow['status']): string {
 }
 .vr-frame {
   margin: 0;
-  border: 1px solid var(--border-1, #2a2e36);
+  border: 1px solid var(--border);
   border-radius: 6px;
   overflow: hidden;
 }
@@ -854,13 +854,13 @@ function tone(status: EventVoteRow['status']): string {
 }
 .vr-frame figcaption {
   padding: 4px 6px;
-  font-size: 11px;
+  font-size: var(--fs-cap);
   line-height: 1.4;
-  color: var(--text-3, #9aa0aa);
+  color: var(--text-muted);
 }
 .vr-frame-t {
   font-weight: 600;
-  color: var(--text-2, #c2c6cc);
+  color: var(--text);
   margin-right: 4px;
 }
 .vr-frame-label {
@@ -870,7 +870,7 @@ function tone(status: EventVoteRow['status']): string {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  font-size: 13px;
+  font-size: var(--fs-sm);
 }
 .vr-audit-row {
   display: flex;
@@ -907,7 +907,7 @@ function tone(status: EventVoteRow['status']): string {
   white-space: nowrap;
 }
 .vr-event {
-  border: 1px solid var(--border-1, #2a2e36);
+  border: 1px solid var(--border);
   border-radius: 8px;
   padding: 10px 12px;
   margin-bottom: 10px;
@@ -917,14 +917,14 @@ function tone(status: EventVoteRow['status']): string {
   flex-wrap: wrap;
   gap: 10px;
   align-items: baseline;
-  font-size: 13px;
+  font-size: var(--fs-sm);
 }
 .vr-event-name {
   font-weight: 600;
 }
 .vr-rate,
 .vr-votes {
-  color: var(--text-3, #9aa0aa);
+  color: var(--text-muted);
 }
 .vr-tone.ok {
   color: #6fd08c;
@@ -936,7 +936,7 @@ function tone(status: EventVoteRow['status']): string {
   color: #e0b050;
 }
 .vr-tone.muted {
-  color: var(--text-3, #9aa0aa);
+  color: var(--text-muted);
 }
 .vr-vote-row {
   display: flex;
@@ -946,61 +946,61 @@ function tone(status: EventVoteRow['status']): string {
 .vr-vote {
   padding: 4px 12px;
   border-radius: 6px;
-  border: 1px solid var(--border-1, #2a2e36);
+  border: 1px solid var(--border);
   background: transparent;
   color: inherit;
   cursor: pointer;
-  font-size: 12px;
+  font-size: var(--fs-cap);
 }
 .vr-vote.active {
-  background: var(--accent-1, #3b82f6);
-  border-color: var(--accent-1, #3b82f6);
+  background: var(--accent);
+  border-color: var(--accent);
   color: #fff;
 }
 .vr-time {
   width: 120px;
   padding: 4px 8px;
   border-radius: 6px;
-  border: 1px solid var(--border-1, #2a2e36);
-  background: var(--surface-0, #0f1115);
+  border: 1px solid var(--border);
+  background: var(--bg);
   color: inherit;
-  font-size: 12px;
+  font-size: var(--fs-cap);
 }
 .vr-submit {
   margin-top: 6px;
   padding: 8px 18px;
   border-radius: 8px;
   border: none;
-  background: var(--accent-1, #3b82f6);
+  background: var(--accent);
   color: #fff;
   cursor: pointer;
-  font-size: 13px;
+  font-size: var(--fs-sm);
 }
 .vr-submit:disabled {
   opacity: 0.5;
   cursor: not-allowed;
 }
 .vr-hint {
-  color: var(--text-3, #9aa0aa);
-  font-size: 13px;
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
 }
 .vr-mini {
   margin-top: 6px;
-  padding: 3px 10px;
+  padding: 4px 10px;
   border-radius: 6px;
-  border: 1px solid var(--border-1, #2a2e36);
+  border: 1px solid var(--border);
   background: transparent;
   color: inherit;
   cursor: pointer;
-  font-size: 12px;
+  font-size: var(--fs-cap);
 }
 .vr-newround {
   margin: 4px 0 12px;
-  font-size: 12px;
+  font-size: var(--fs-cap);
 }
 .vr-newround summary {
   cursor: pointer;
-  color: var(--text-2, #c2c6cc);
+  color: var(--text);
   margin-bottom: 8px;
 }
 .vr-reliability {
@@ -1009,11 +1009,11 @@ function tone(status: EventVoteRow['status']): string {
 .vr-rel-table {
   width: 100%;
   border-collapse: collapse;
-  font-size: 12px;
+  font-size: var(--fs-cap);
 }
 .vr-rel-table th,
 .vr-rel-table td {
-  border: 1px solid var(--border-1, #2a2e36);
+  border: 1px solid var(--border);
   padding: 4px 6px;
   text-align: right;
 }
@@ -1022,7 +1022,7 @@ function tone(status: EventVoteRow['status']): string {
   text-align: left;
 }
 .vr-rel-table thead th {
-  color: var(--text-3, #9aa0aa);
+  color: var(--text-muted);
   font-weight: 500;
 }
 </style>

@@ -393,7 +393,7 @@ watch(() => props.sessionId, () => { if (props.visible) void loadRoster().then((
 .aw-empty { display: flex; flex-direction: column; gap: var(--mi-space-2); padding: var(--mi-space-6) 0; color: var(--mi-text-muted); font-size: var(--mi-fs-secondary); }
 /* 卡片墙空状态：居中收拢，别散在全宽里显得像页面崩了 */
 .aw-cards > .aw-empty { align-items: center; text-align: center; max-width: 420px; margin: var(--mi-space-6) auto; padding: var(--mi-space-6) var(--mi-space-5); }
-.aw-empty-mark { display: inline-flex; gap: 3px; margin-bottom: var(--mi-space-2); }
+.aw-empty-mark { display: inline-flex; gap: var(--mi-space-1); margin-bottom: var(--mi-space-2); }
 .aw-empty-mark i { width: 4px; height: 4px; border-radius: 50%; background: var(--mi-border-strong); }
 .aw-empty-title { margin: 0; color: var(--mi-text); font-size: var(--mi-fs-body); font-weight: 600; }
 .aw-empty-hint { margin: 0; line-height: 1.6; }

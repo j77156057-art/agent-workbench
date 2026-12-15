@@ -1461,7 +1461,7 @@ async function reindex() {
 }
 
 /* 「记住了什么」用户视图 */
-.mp-dev-badge { margin-left: 4px; padding: 0 5px; border-radius: 4px; font-size: 10px; color: var(--mi-text-muted); border: 1px solid var(--mi-border-subtle); }
+.mp-dev-badge { margin-left: var(--mi-space-1); padding: 0 var(--mi-space-1); border-radius: 4px; font-size: var(--mi-fs-caption); color: var(--mi-text-muted); border: 1px solid var(--mi-border-subtle); }
 .mp-mine-item { padding: var(--mi-space-3) 0; border-bottom: var(--mi-border-width) solid var(--mi-border-subtle); }
 .mp-mine-content { font-size: var(--mi-fs-secondary); line-height: 1.6; color: var(--mi-text); word-break: break-word; }
 .mp-mine-foot { display: flex; align-items: center; justify-content: space-between; gap: var(--mi-space-2); margin-top: var(--mi-space-1); }
