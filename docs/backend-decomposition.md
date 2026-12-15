@@ -805,4 +805,42 @@ gen、worker、worker_stop、events、wf_holder、inflight。
 （`include_router` + `routes.extend` + 静态挂载）。
 
 后续若还有域要拆，新增 `api_routes/<domain>.py` 并补三行接线即可；
-工程卫生项（前端首屏字体、依赖锁版本、根目录杂项清理）在 §16 之外。
+工程卫生项已单独成 §17（根目录杂项经核对均在 `.gitignore` 内，无需改动）。
+
+## 17. 工程卫生项（2026-12）
+
+### 17.1 依赖锁版本
+
+| 面 | 改动 | 为什么 |
+|---|---|---|
+| 前端直接依赖 | `frontend/package.json` 31 个直接依赖由 `^` / `~` 改为**精确版本**（= lockfile 当前解析值）；`package-lock.json` 只同步 root 规格，resolved 版本一字未动 | 重新生成 lock 或 `npm install <pkg>` 时范围会静默抬版本；锁精确后可审计 |
+| npm 新增依赖 | `frontend/.npmrc` 增加 `save-exact=true` | 防止后续 `npm install <pkg>` 再引入范围漂移 |
+| Python 直接依赖 | `requirements.txt` 27 条裸包名 / 仅有下界的包补上界（下界=已验证版本，上界=下一大版本）；头部写入约束策略说明；`requirements-ml.txt`（可选档）不动 | `dependency_bootstrap.py` 走 `pip install --upgrade -r`，裸包每次升级都会重解析到任意未来大版本 |
+| 守卫 | 新增 `tests/test_dependency_pins.py`（5 例）：每条 requirements 必须有上界；当前环境已装版本必须落在声明范围内；`package.json` 直接依赖必须精确；与 lockfile resolved / root 逐项一致；`.npmrc` 必须有 `save-exact=true` | 防止回退，且不是字符串断言而是解析后比对 |
+
+验证：`test_dependency_pins` + `test_deps_sync` + `test_proxy_tools_pinned` +
+`test_min_release_age_pinned` + `test_npm_ignore_scripts_pinned` **49 passed**；`npm ls --depth=0` 退出 0。
+
+### 17.2 前端首屏字体
+
+改动：`frontend/src/fonts.ts` 三档 Noto Sans SC 由 `chinese-simplified-<weight>.css`（每字重一个
+1.1MB 整块、无 unicode-range）改为 fontsource 的 `<weight>.css`（101 片/字重，带 unicode-range）。
+
+| 指标 | 改前 | 改后 |
+|---|---|---|
+| 问答页首屏字体传输（Playwright 实测 `/index.html`） | 1128 KB（Noto 400 占 1115 KB） | **64 KB**（3 个请求：Noto 400 两片 + Space Grotesk 13 KB） |
+| `web/assets` 文件数 / 体积 | 78 / 7.29 MB | 369 / 11.24 MB（其中 woff2 300 个 ≈ 7.03 MB） |
+
+代价（已权衡）：产物多约 3.6MB / 291 个文件（三档字重全量分片），换首屏传输下降约 94%。
+重建后 `web/` 与源码一致（`test_frontend_bundle_fresh` 绿）。
+
+### 17.3 根目录杂项
+
+核对 `.tmp/`、`build.bak/`、`dist/`、`dm_build5.log`、`docmind_desktop.log` 等均已在
+`.gitignore` 中（`git status --ignored` 确认），不进入仓库，无需清理。
+
+### 17.4 验收
+
+`test_frontend_bundle_fresh` + `test_design_acceptance` + `test_vue_component` +
+`test_frontend_node_tests` + `test_visual_contract` **122 passed / 44 subtests**；
+依赖类测试 **49 passed**；`npm run build` 通过（含 `vue-tsc` / `tsc` 类型检查）。

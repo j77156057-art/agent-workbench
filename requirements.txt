@@ -1,26 +1,30 @@
-openai
-chromadb
-fastapi
-uvicorn
+# 版本约束策略（2026-12 卫生项）：直接依赖全部给上下界，上界为「下一大版本」——
+# `dependency_bootstrap.py` 走 `pip install --upgrade -r requirements.txt`，
+# 裸包名每次升级都会重新解析到任意未来大版本；锁上界后只允许同大版本内的修复。
+# 下界取当前验证过的版本（major.minor；0.x 用实际位数）。
+openai>=3.46,<4
+chromadb>=1.5,<2
+fastapi>=0.162,<1
+uvicorn>=0.54,<1
 # 媒体夹具的探针服务直接实现 WS 协议（agent_runtime/media_fixture.py）；
 # 裸 `uvicorn` 只在 [standard] extra 里带它，所以必须显式声明。
 websockets>=12,<17
-pypdf
-python-dotenv
-httpx
-markdown
-python-multipart
-pywebview
-pillow
-imageio
-imageio-ffmpeg
-python-docx
-reportlab
-openpyxl
-python-pptx
+pypdf>=7.0,<8
+python-dotenv>=1.2,<2
+httpx>=0.28,<1
+markdown>=3.11,<4
+python-multipart>=0.0.33,<1
+pywebview>=6.2,<7
+pillow>=13.0,<14
+imageio>=2.38,<3
+imageio-ffmpeg>=0.8,<1
+python-docx>=1.2,<2
+reportlab>=5.1,<6
+openpyxl>=3.1,<4
+python-pptx>=1.0,<2
 # Optional observability backend. Runtime loads it lazily and remains offline
 # when DOCMIND_LANGSMITH/LANGCHAIN_TRACING_V2 is not enabled.
-langsmith>=0.1
+langsmith>=0.1,<1
 # Standard component interfaces only; the Harness keeps its own Agent loop.
 langchain-core>=1.0,<2
 # Optional workflow graph backend. The harness falls back to its deterministic
@@ -76,25 +80,25 @@ websocket-client>=1.7,<2
 # dev_deps 2026-10-03：以下包被代码 import，但依赖清单里没有声明。
 # 本机恰好装过所以一直正常，干净检出时第一句 import 就 ModuleNotFoundError。
 # 版本约束留空由人定（工具刻意不猜版本），下列映射来自 dev_deps 的扫描结果。
-anyio            # api.py
-charset-normalizer   # tools.py 的编码嗅探（延迟导入，注释里写明「非硬依赖」，但代码确实调用它）
-cryptography     # secrets_store.py
-numpy            # tests/test_asset_gen.py
-psycopg-pool     # agent_runtime/game_workflow.py, tests/test_postgres_workflow_integration.py
-pydantic         # agent_runtime/retrieval.py, api.py, api_routes/agent.py 等 8 处
-PyYAML           # data_formats.py
+anyio>=4.16,<5            # api.py
+charset-normalizer>=3.5,<4   # tools.py 的编码嗅探（延迟导入，注释里写明「非硬依赖」，但代码确实调用它）
+cryptography>=50.0,<51     # secrets_store.py
+numpy>=2.5,<3            # tests/test_asset_gen.py
+psycopg-pool>=3.3,<4     # agent_runtime/game_workflow.py, tests/test_postgres_workflow_integration.py
+pydantic>=2.14,<3         # agent_runtime/retrieval.py, api.py, api_routes/agent.py 等 8 处
+PyYAML>=6.0,<7           # data_formats.py
 # sentence-transformers 已移出默认清单：它只为 `cross_encoder` 重排这一可选能力服务，
 # 却会连带把 torch（Windows CPU 轮 513 MB）＋ transformers / scipy / sklearn / sympy
 # 一并装进来（干净 venv 实测 889.5 MB / 30,514 文件）。默认重排器是 heuristic，
 # 不依赖它。要用时按 requirements-ml.txt 单独安装；缺装时 retrieval.py 会退回 heuristic。
 # 依赖对账器把它归入「可选声明」，不会报成缺依赖（agent_runtime/deps_sync.py）。
-starlette        # api.py, api_routes/agent.py, api_routes/engine.py 等 32 处
+starlette>=1.10,<2        # api.py, api_routes/agent.py, api_routes/engine.py 等 32 处
 # pywin32 是**纯 Windows** 发行包（PyPI 上没有 Linux/macOS 的 wheel）。
 # 不加环境标记的话，CI（ubuntu-latest）的 `pip install -r requirements.txt` 会以
 # "ERROR: Could not find a version that satisfies the requirement pywin32
 #  (from versions: none)" 失败 —— 整条 lane 一步都跑不到，徽章常红。
 # 实测依据：GitHub Actions run#85 起，两个 matrix lane 全断在 "Install dependencies"。
-pywin32; sys_platform == "win32"   # make_shortcut.py 的 pythoncom / win32com / win32con 三个模块（同一发行包）
+pywin32>=312,<313; sys_platform == "win32"   # make_shortcut.py 的 pythoncom / win32com / win32con 三个模块（同一发行包）
 
 # ---- 传递依赖里唯一的「无版本约束 + 只有 sdist」那个，显式钉死 ----
 #
