@@ -206,9 +206,11 @@ try {
     const metrics = await page.evaluate(measure)
     report.cases.push({ page: 'workbench', palette, width: 1440, ...metrics })
     await page.screenshot({ path: path.join(output, `product-workbench-${palette}.png`) })
-    const action = page.getByRole('button', { name: '梳理项目结构', exact: true }).first()
+    // 概览页 v2 重构后旧行动按钮「梳理项目结构」已移除，空态主 CTA 是「询问 AI」：
+    // 点击只展开对话台并聚焦输入框，不发任何请求。
+    const action = page.getByRole('button', { name: '询问 AI', exact: true }).first()
     await action.click()
-    await page.waitForFunction(() => document.querySelector('.cd-input')?.value.includes('梳理当前项目'))
+    await page.waitForFunction(() => document.activeElement === document.querySelector('.cd-input'))
     assert.equal(calls(), 0)
     const inputBox = await page.locator('.cd-input').boundingBox()
     assert(inputBox.y + inputBox.height <= 900, 'workbench composer clipped')
@@ -220,7 +222,7 @@ try {
     await viewButton.click()
     await page.locator('[data-wb-view="overview"]').click()
     assert.equal(await page.locator('.wb-view-label').textContent(), '概览')
-    report.interactions.push(`${palette} 工作台行动预填、输入框可见、素材从更多进入并回到概览`)
+    report.interactions.push(`${palette} 工作台「询问 AI」展开对话台并聚焦输入框、输入框可见、素材从更多进入并回到概览`)
     await page.close()
   }
   // 尺寸回归固定用「墨屿纸感」这一档（当前默认），与上面的四档配色采样分工：
@@ -238,6 +240,10 @@ try {
       const searchBox = await page.locator('.lb-input').boundingBox()
       const topbarBox = await page.locator('.wb-topbar').boundingBox()
       assert(searchBox.y >= 0 && searchBox.y + searchBox.height <= topbarBox.height, 'Mobile search is clipped by topbar')
+      // 窄屏首屏默认收起 AI 助手，把高度让给主区内容；用户仍可点标题栏展开。
+      assert.equal(await page.locator('.cd-head-toggle').getAttribute('aria-expanded'), 'false', 'Mobile chat dock should start collapsed')
+      await page.locator('.cd-head-toggle').click()
+      assert.equal(await page.locator('.cd-head-toggle').getAttribute('aria-expanded'), 'true')
       await page.getByRole('button', { name: '展开资源管理器', exact: true }).click()
       await page.locator('.ft-panel').waitFor()
       assert.equal(await page.locator('.wb-main').evaluate(el => el.inert), true)
