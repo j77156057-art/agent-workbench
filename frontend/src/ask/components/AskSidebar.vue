@@ -445,13 +445,16 @@ const currentSessionTitle = computed(() => {
    .ask-side 只把文字类令牌覆写成导航轨道的亮色（--ink / --text / --text-muted），
    没有覆写 --bg-raised，所以卡片背景仍解析成页面皮肤的表面色：
    浅色皮肤下是近白底 + 白色轨道字 = 白底白字；深色皮肤下则反过来变深底深字。
-   这里统一改用轨道自己的 --ui2-rail-* 令牌，让底色和文字始终同属一套配色。 */
+   这里统一改用轨道自己的 --ui2-rail-* 令牌，让底色和文字始终同属一套配色。
+   2026-12-16：三张深底描边卡片在深色轨道上比「最近对话」更抢眼，压过了真正的
+   主列表；改成与 nav-link 同语言的扁平行（透明底、无描边、hover 才起底），
+   平台助手退为次级入口。 */
 .assistant-block {
   display: flex;
   flex: 0 0 auto;
   flex-direction: column;
-  gap: 6px;
-  padding-bottom: 12px;
+  gap: 2px;
+  padding-bottom: 10px;
   border-bottom: 1px solid var(--ui2-rail-line);
 }
 
@@ -460,25 +463,26 @@ const currentSessionTitle = computed(() => {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  width: calc(100% - 20px);
-  margin: 0 10px;
-  padding: 8px 10px;
-  border: 1px solid var(--ui2-rail-line);
-  border-radius: 8px;
-  background: color-mix(in srgb, var(--ui2-rail-text) 9%, transparent);
+  width: 100%;
+  min-height: 44px;
+  margin: 0;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
   color: var(--ui2-rail-text);
   text-align: left;
+  cursor: pointer;
 }
 
 .assistant-entry:hover {
-  border-color: color-mix(in srgb, var(--ui2-rail-text) 34%, transparent);
-  background: color-mix(in srgb, var(--ui2-rail-text) 16%, transparent);
+  background: var(--bg-hover);
 }
 
 .assistant-entry-main {
   display: flex;
   flex-direction: column;
-  gap: 1px;
+  gap: 2px;
   min-width: 0;
 }
 
@@ -499,8 +503,10 @@ const currentSessionTitle = computed(() => {
 }
 
 .assistant-entry svg {
+  flex: none;
   color: var(--ui2-rail-muted);
 }
+.assistant-entry:hover svg { color: var(--ui2-rail-text); }
 
 .history-section {
   display: flex;

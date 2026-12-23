@@ -99,6 +99,7 @@ body { background: var(--ui2-canvas); font-kerning: normal; }
 }
 .welcome-title.welcome-title {
   max-width: 650px;
+  text-wrap: balance;
   margin-bottom: 18px;
   font-size: clamp(34px, 3.4vw, 48px);
   font-weight: 700;
@@ -106,13 +107,26 @@ body { background: var(--ui2-canvas); font-kerning: normal; }
   letter-spacing: -.045em;
 }
 .welcome-desc.welcome-desc { max-width: 58ch; line-height: 1.85; }
-.suggestions.suggestions { counter-reset: ui2-suggestion; gap: 0; margin-top: 34px; border-top: 1px solid var(--ui2-list-rule); }
+.suggestions.suggestions {
+  display: flex;
+  flex-direction: column;
+  counter-reset: ui2-suggestion;
+  gap: 0;
+  margin-top: 34px;
+  border-top: 1px solid var(--ui2-list-rule);
+}
+/* width:100%：button 在块级容器里默认 shrink-to-fit，改成 grid 后仍按内容收窄，
+   于是每行底线长度跟着文案长短参差（实测 238/274/238px），窄屏时 4 列放不下，
+   ↗ 箭头还会被挤到第二行。撑满容器后四列才对齐。 */
 .suggestion.suggestion {
   counter-increment: ui2-suggestion;
+  width: 100%;
   display: grid;
   grid-template-columns: 28px 20px minmax(0, 1fr) auto;
+  align-items: center;
   gap: 12px;
   padding: 16px 4px;
+  text-align: left;
   border: 0;
   border-bottom: 1px solid var(--ui2-list-rule);
   border-radius: 0;
@@ -126,7 +140,7 @@ body { background: var(--ui2-canvas); font-kerning: normal; }
   font-size: var(--fs-cap);
 }
 .suggestion:hover { border-bottom-color: var(--ui2-accent); background: var(--ui2-accent-soft); }
-.suggestion-arrow { transition: transform 160ms var(--ui2-ease); }
+.suggestion-arrow { display: inline-flex; align-items: center; justify-content: center; transition: transform 160ms var(--ui2-ease); }
 .suggestion:hover .suggestion-arrow { transform: translateX(3px); }
 .home-rail.home-rail { padding-left: 24px; border-left-color: var(--ui2-line); }
 .rail-head h3 { font-family: var(--ui2-font-mono); letter-spacing: .1em; }
@@ -271,8 +285,7 @@ body { background: var(--ui2-canvas); font-kerning: normal; }
   .home-layout.home-layout { padding: 28px 20px 8px; }
   .welcome-title.welcome-title { font-size: 32px; }
   .welcome-desc.welcome-desc { font-size: var(--fs-body); }
-  .suggestion.suggestion { grid-template-columns: 24px 18px minmax(0, 1fr); padding-block: 14px; }
-  .suggestion-arrow { display: none; }
+  .suggestion.suggestion { grid-template-columns: 24px 18px minmax(0, 1fr) auto; padding-block: 14px; }
   .chat-col.chat-col { padding-inline: 20px; }
   .process-summary,
   .cd-trace-count { text-overflow: ellipsis; }

@@ -288,7 +288,7 @@ const currentProject = computed(() =>
   projects.value.find((p) => p.project_id === currentPid.value) || null,
 )
 const workspaceLabel = computed(() =>
-  demoMode.value ? '示例游戏项目' : currentProject.value?.name || '未绑定项目',
+  demoMode.value ? '示例游戏项目' : currentProject.value?.name || '未选择项目',
 )
 const workspaceRoot = computed(() => currentProject.value?.root || '')
 const documents = computed(() => config.value?.ingested_files || [])
@@ -1011,7 +1011,9 @@ onMounted(async () => {
                     <path v-else d="M4 4h16v16H4zM8 9l3 3-3 3m5 0h3"/>
                   </svg>
                   <span class="suggestion-copy"><strong>{{ s.title }}</strong><span>{{ s.hint }}</span></span>
-                  <span class="suggestion-arrow" aria-hidden="true">↗</span>
+                  <span class="suggestion-arrow" aria-hidden="true">
+                    <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10 10 4M4.6 4H10v5.4"/></svg>
+                  </span>
                 </button>
               </div>
             </section>
@@ -1024,10 +1026,11 @@ onMounted(async () => {
                   <span v-if="workspaceRoot" class="rail-path" :title="workspaceRoot">{{ workspaceRoot }}</span>
                 </div>
                 <dl class="rail-meta">
-                  <dt>资料</dt><dd>{{ docCount }} 份</dd>
-                  <dt>模型</dt><dd>{{ modelName }}</dd>
+                  <dt>模型</dt><dd :title="modelName">{{ modelName }}</dd>
                 </dl>
-                <a class="rail-link" href="/workbench">管理工作区 <span aria-hidden="true">↗</span></a>
+                <a class="rail-link" href="/workbench">管理工作区
+                  <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.4 8.6 8.6 3.4M4 3.4h4.6V8"/></svg>
+                </a>
               </section>
 
               <section class="rail-block">
@@ -1214,11 +1217,15 @@ onMounted(async () => {
   font-size: var(--fs-sm);
   line-height: 1.6;
 }
-.banner.info { background: color-mix(in srgb, var(--accent) 10%, transparent); border-color: var(--accent-2); color: var(--accent-2); }
-.banner.warn { background: color-mix(in srgb, var(--amber) 10%, transparent); border-color: var(--amber); color: var(--amber); }
+/* 横幅文字统一用 --ink：原先直接用 --accent-2 / --amber 当文字色，在 paper
+   皮肤的黄底上只有 4.32:1（被浏览器回归门禁抓出）。语义仍由左侧色条 + 淡底承担。 */
+.banner.info { background: color-mix(in srgb, var(--accent) 10%, transparent); border-color: var(--accent-2); color: var(--ink); }
+.banner.warn { background: color-mix(in srgb, var(--amber) 10%, transparent); border-color: var(--amber); color: var(--ink); }
 
 .chat-stage { flex: 1; min-height: 0; display: flex; flex-direction: column; position: relative; }
-.chat-scroll { flex: 1; min-height: 0; overflow-y: auto; overflow-anchor: none; overscroll-behavior: contain; scrollbar-gutter: stable; }
+/* both-edges：滚动条槽位两侧对称留白，对话列中心才与 composer 中心对齐
+   （只留单侧时居中偏半个滚动条，实测消息列左缘 455 而输入框 460，差 5–13px）。 */
+.chat-scroll { flex: 1; min-height: 0; overflow-y: auto; overflow-anchor: none; overscroll-behavior: contain; scrollbar-gutter: stable both-edges; }
 .jump-latest {
   position: absolute;
   left: 50%;
@@ -1338,7 +1345,7 @@ onMounted(async () => {
 .rail-meta { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px 14px; margin: 0; font-size: var(--fs-sm); line-height: 1.6; }
 .rail-meta dt { color: var(--text-muted); }
 .rail-meta dd { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
-.rail-link { display: inline-flex; margin-top: 14px; color: var(--accent-text); font-size: var(--fs-sm); text-decoration: none; }
+.rail-link { display: inline-flex; align-items: center; gap: 4px; margin-top: 14px; color: var(--accent-text); font-size: var(--fs-sm); text-decoration: none; }
 .rail-link:hover { text-decoration: underline; text-underline-offset: 3px; }
 .composer-wrap { flex: 0 0 auto; width: min(840px, 100%); align-self: center; padding: 12px 32px 18px; }
 .is-empty .composer-wrap { width: min(1180px, 100%); margin-bottom: 0; padding: 24px 40px 40px; }
@@ -1435,13 +1442,11 @@ border-radius: var(--r-sm); }
   .home-layout { grid-template-columns: minmax(0, 1fr) 240px; gap: 32px; padding: 40px 32px 8px; }
   .home-rail { padding-left: 24px; }
   .is-empty .composer-wrap { padding: 20px 32px 40px; }
-  .suggestion-arrow { display: none; }
 }
 @media (max-width: 920px) {
   .home-layout { grid-template-columns: minmax(0, 1fr); gap: 24px; padding: 40px 32px 8px; }
   .home-rail { display: none; }
   .is-empty .composer-wrap { padding: 20px 32px 40px; }
-  .suggestion-arrow { display: none; }
 }
 @media (max-width: 920px) {
   .sidebar-toggle { display: inline-flex; }
@@ -1466,10 +1471,9 @@ border-radius: var(--r-sm); }
   .tool-btn { width: 34px; }
   .send-btn { min-height: 44px; padding: 8px 12px; }
   .jump-latest { min-height: 44px; }
-  .suggestions { grid-template-columns: 1fr; gap: 8px; margin-top: 24px; }
-  .suggestion { padding: 14px 16px; align-items: center; }
+  .suggestions { margin-top: 24px; }
+  .suggestion { padding: 14px 4px; align-items: center; }
   .suggestion-copy { gap: 2px; }
-  .suggestion-arrow { display: inline; }
   .banner { margin: 12px 16px 0; }
   .wf-orphan { margin-inline: 16px; flex-wrap: wrap; }
 }

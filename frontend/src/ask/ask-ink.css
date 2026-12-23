@@ -21,18 +21,18 @@
 
 /* ---------------------------------------------------------------- 阅读体 */
 #app .welcome-title {
-  font-family: var(--font-read, inherit);
+  font-family: var(--font-ui);
   font-weight: 700;
   letter-spacing: .01em;
 }
-#app .welcome-desc { font-family: var(--font-read, inherit); }
+#app .welcome-desc { font-family: var(--font-ui); }
 #app .answer,
 #app .answer .md-p,
 #app .answer .md-ul,
-#app .answer .md-ol { font-family: var(--font-read, inherit); }
+#app .answer .md-ol { font-family: var(--font-ui); }
 #app .answer .md-p { line-height: 1.9; }
 #app .answer .md-h {
-  font-family: var(--font-read, inherit);
+  font-family: var(--font-ui);
   letter-spacing: .01em;
   line-height: 1.5;
 }
