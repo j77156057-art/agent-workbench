@@ -1263,17 +1263,33 @@ def _tool_search(arg):
     blocks = _tool_blocks()
     if not query:
         return "请给出工具名或关键词。可查询的工具：\n" + "、".join(sorted(blocks))
-    hits = [n for n in blocks if query in n.lower()]
-    exact = [n for n in hits if n.lower() == query]
-    if not hits:
-        hits = [n for n in blocks if query in blocks[n].lower()]
-    if not hits:
-        return (f"没有匹配「{query}」的工具。请改用核心工具"
-                f"（{'、'.join(CORE_TOOL_NAMES)}）或如实说明无法完成。")
-    # 精确名排最前：靠 dict 顺序不算「精确」，而模糊命中的第一个未必是它
-    hits = exact + [n for n in hits if n not in exact]
-    parts = []
-    for n in hits[:4]:
+    # 精确工具名只看它自己：子串/说明兜底会把「查 A 返回 B」伪装成正常结果，
+    # 模型会照着别的工具的参数格式去调 A，而且看起来是检索成功了。
+    exact = [n for n in blocks if n.lower() == query]
+    header = ""
+    if exact:
+        hits = exact
+    else:
+        name_hits = [n for n in blocks if query in n.lower()]
+        if name_hits:
+            hits = name_hits[:4]
+            header = ("未精确命中工具名「%s」，按名称模糊匹配到 %d 个工具（展示前 %d 个）："
+                      % (query, len(name_hits), len(hits)))
+        else:
+            desc_hits = [n for n in blocks if query in blocks[n].lower()]
+            if not desc_hits:
+                return (f"没有匹配「{query}」的工具。请改用核心工具"
+                        f"（{'、'.join(CORE_TOOL_NAMES)}）或如实说明无法完成。")
+            # 按首次出现位置排序：短语在说明开头（或工具自己名字附近）比
+            # 出现在别人说明尾巴里更可能是目标。同位置再按命中次数降序。
+            desc_hits.sort(key=lambda n: (blocks[n].lower().find(query),
+                                          -blocks[n].lower().count(query),
+                                          len(blocks[n])))
+            hits = desc_hits[:4]
+            header = ("没有工具名包含「%s」；以下仅按说明文本匹配到 %d 个工具（展示前 %d 个），"
+                      "不代表这就是你要找的工具：" % (query, len(desc_hits), len(hits)))
+    parts = [header] if header else []
+    for n in hits:
         parts.append(blocks[n])
         rules = _guide_items_for(n)
         if rules:

@@ -189,3 +189,37 @@ def test_an_exact_name_returns_itself_first():
         text = str(agent_mod._tool_search(name))
         assert blocks[name][:40] in text, (
             "tool_search(%r) 没有返回它自己的用法" % name)
+
+
+def test_an_exact_name_returns_only_its_own_block():
+    """精确名命中后不再附带别的工具 —— 那些多是说明里提了同名词的邻居。"""
+    blocks = agent_mod._tool_blocks()
+    text = str(agent_mod._tool_search("dev_patch"))
+    assert blocks["dev_patch"][:40] in text
+    assert blocks["dev_diagnostics"][:40] not in text, (
+        "查 dev_patch 却附带了 dev_diagnostics —— 精确命中时不该再走模糊结果")
+
+
+def test_a_fuzzy_name_match_is_labelled_as_fuzzy():
+    """按名称子串匹配不是精确命中：结果必须明说这是模糊匹配。
+
+    否则格式与精确命中完全一样，模型会把它当成「找到了」。
+    """
+    blocks = agent_mod._tool_blocks()
+    text = str(agent_mod._tool_search("dev_mcp"))
+    assert "模糊匹配" in text, text[:120]
+    assert blocks["dev_mcp_call"][:40] in text, text[:200]
+
+
+def test_a_description_only_match_is_labelled_and_ranked():
+    """说明全文兜底必须标注「仅按说明文本匹配」，且最相关（更早出现）的排前。
+
+    实测：查 `unified diff` 时 dev_diagnostics 的块尾混入了 dev_patch 的旧说明，
+    按 dict 顺序会先返回 dev_diagnostics；按首次出现位置排序应先给 dev_patch。
+    """
+    blocks = agent_mod._tool_blocks()
+    text = str(agent_mod._tool_search("unified diff"))
+    assert "仅按说明文本匹配" in text, text[:160]
+    assert blocks["dev_patch"][:40] in text, "说明匹配没有返回 dev_patch"
+    assert text.find(blocks["dev_patch"][:40]) < text.find(blocks["dev_diagnostics"][:40]), (
+        "按说明匹配时更相关的 dev_patch 排在 dev_diagnostics 后面")
