@@ -401,3 +401,10 @@ html[data-layout] .wb-rail-restore-label {
   letter-spacing: .18em;
   user-select: none;
 }
+/* 窄屏收起态的视觉整理：竖排 10px 的「资源管理器」在 390px 屏上像一条噪点，
+   只保留图标并把图标放大一档；按钮的可访问名仍是「展开资源管理器」。 */
+@media (max-width: 640px) {
+  html[data-layout] .wb-rail-restore { padding: 12px 0; }
+  html[data-layout] .wb-rail-restore svg { width: 15px; height: 15px; }
+  html[data-layout] .wb-rail-restore-label { display: none; }
+}

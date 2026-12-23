@@ -76,6 +76,19 @@
   font-size: 0;           /* 「发送」两个字换成箭头图标后，宽度固定成圆 */
 }
 .cd-dock .cd-send svg { width: 15px; height: 15px; }
+/* 禁用态（空输入）：此前是整颗 accent 底 + opacity .4，浅底上变成一颗糊掉的
+   浅绿圆点，箭头几乎看不见（与问答页的「浅灰底 + 深灰箭头」不一致）。
+   改成中性底 + 实色图标，可读性对齐问答页 .send-btn:disabled。
+   style.css 里 `#app .cd-send` 用 !important 锁死了 accent 底，这里必须
+   用更高特异度 + !important 才压得住。 */
+#app .cd-dock .cd-send:disabled {
+  background: var(--bg-hover) !important;
+  border-color: var(--border-strong) !important;
+  color: var(--text-muted) !important;
+  box-shadow: none !important;
+  opacity: 1;
+  cursor: default;
+}
 /* 圆钮里只留箭头，但「发送」这个词要留给读屏 —— 视觉隐藏，不删。 */
 .cd-dock .cd-send-label {
   position: absolute;

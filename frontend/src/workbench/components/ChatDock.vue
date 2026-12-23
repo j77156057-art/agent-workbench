@@ -699,7 +699,11 @@ const dockStateKey = (part: 'collapsed' | 'expanded') => props.scope === 'defaul
   ? `docmind.chatDock${part === 'collapsed' ? 'Collapsed' : 'Expanded'}`
   : `docmind.chatDock.cockpit.${part}`
 const isReplay = computed(() => props.scope === 'replay')
-const collapsed = ref(isReplay.value ? false : window.localStorage.getItem(dockStateKey('collapsed')) === '1')
+// 窄屏默认收起对话台：390×844 下展开态占掉底部约 330px，概览/项目工具卡片会被裁掉半屏。
+// 只在没有历史偏好时按视口取默认值；用户手动展开/收起过一次后以本机记录为准。
+const storedDockCollapsed = isReplay.value ? null : window.localStorage.getItem(dockStateKey('collapsed'))
+const narrowDock = window.matchMedia('(max-width: 760px)').matches
+const collapsed = ref(isReplay.value ? false : storedDockCollapsed !== null ? storedDockCollapsed === '1' : narrowDock)
 const expanded = ref(isReplay.value ? false : window.localStorage.getItem(dockStateKey('expanded')) === '1')
 watch(collapsed, (v) => { if (!isReplay.value) window.localStorage.setItem(dockStateKey('collapsed'), v ? '1' : '0') })
 watch(expanded, (v) => { if (!isReplay.value) window.localStorage.setItem(dockStateKey('expanded'), v ? '1' : '0') })
@@ -1656,12 +1660,14 @@ function demoReply(q: string): string {
 function onFocusChat(detail: FocusChatDetail) {
   if ((detail?.target || 'default') !== props.scope) return
   const q = detail?.q
-  collapsed.value = false
+  // reload 只用于启动对齐项目 / 切换项目后回灌历史，不代表用户要打开对话台；
+  // 否则窄屏「默认收起」会被启动时的项目同步强行展开。收起态也不把焦点塞进看不见的输入框。
   if (detail?.reload) {
     resetChatContext()
-    void nextTick(focusComposer)
+    if (!collapsed.value) void nextTick(focusComposer)
     return
   }
+  collapsed.value = false
   nextTick(() => {
     if (q) input.value = q
     else if (detail?.qIfEmpty && !input.value.trim()) input.value = detail.qIfEmpty

@@ -93,7 +93,11 @@ function focus() { inputEl.value?.focus() }
 defineExpose({ focus })
 
 function onKeydown(ev: KeyboardEvent) {
-  if (ev.key === 'Enter' && (ev.ctrlKey || ev.metaKey)) {
+  // 与问答页统一键位：Enter 发送、Shift+Enter 换行；Ctrl/Cmd+Enter 继续支持
+  // （老习惯与自动化脚本仍可用）。输入法组词中的回车不拦截。
+  if (ev.isComposing) return
+  if (ev.key !== 'Enter') return
+  if (ev.ctrlKey || ev.metaKey || !ev.shiftKey) {
     ev.preventDefault()
     emit('submit')
   }
@@ -239,15 +243,15 @@ function onVideoPick(ev: Event) {
         @drop="onDrop"
         @dragover="onDragover"
       />
-      <!-- 墨屿质感层：框内左下的按键提示。写实际生效的键位（Ctrl+Enter 发送），
-           不写「Enter 发送」——Enter 在这里是换行，写错了等于教错人。 -->
+      <!-- 框内左下的按键提示：与问答页同一套键位（Enter 发送、Shift+Enter 换行），
+           Ctrl+Enter 仍兼容但不再作为主提示。 -->
       <span class="cd-hint" aria-hidden="true">
-        <b>Ctrl+Enter</b> 发送 · Enter 换行
+        <b>Enter</b> 发送 · Shift+Enter 换行
       </span>
       <button v-if="sending" class="cd-send cd-stop" title="停止当前请求" aria-label="停止当前请求" @click="emit('stop')">停止</button>
       <!-- 2026-10-20：aria-busy —— 全站 451 个按钮此前 0 个有 aria-busy，
            屏幕阅读器无法知道"正在发送"。 -->
-      <button class="cd-send" :aria-busy="sending" :disabled="(!canSendText && !pendingImages.length)" :title="canSendText || pendingImages.length ? '发送消息（Ctrl+Enter）；运行中发送＝打断当前轮并重定向' : '请描述你的问题（至少包含文字或数字）'" @click="emit('submit')">
+      <button class="cd-send" :aria-busy="sending" :disabled="(!canSendText && !pendingImages.length)" :title="canSendText || pendingImages.length ? '发送消息（Enter）；运行中发送＝打断当前轮并重定向' : '请描述你的问题（至少包含文字或数字）'" @click="emit('submit')">
         <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="M8 13V3.6" />
           <path d="M3.9 7.7 8 3.6l4.1 4.1" />
