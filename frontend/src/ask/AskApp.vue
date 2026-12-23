@@ -1102,7 +1102,7 @@ onMounted(async () => {
             </div>
           </div>
           <div class="composer-input">
-            <span v-show="!draft && !inputFocus" class="ghost-text" aria-hidden="true">描述你的问题，或从下面的建议开始…</span>
+            <span v-show="!draft && !inputFocus" class="ghost-text" aria-hidden="true">{{ messages.length ? '继续追问，或补充更多细节…' : '描述你的问题，或从下面的建议开始…' }}</span>
             <textarea
               ref="textareaEl"
               v-model="draft"
