@@ -1463,9 +1463,17 @@ async function save() {
 .ms-preset-item:hover { background: var(--bg-hover); transform: none; }
 .ms-preset-actions { flex-direction: row; }
 .ms-mini { min-height: 28px; }
+/* 弹窗内容较长、在 .ms-box 内部滚动：把操作栏贴在滚动视口底部，
+   否则桌面端要滚到最底才能看到「保存并切换」。 */
 .ms-actions {
-  margin-top: 20px; padding-top: 14px;
+  position: sticky;
+  bottom: -20px;
+  z-index: 2;
+  margin-top: 20px;
+  padding-top: 14px;
+  padding-bottom: 12px;
   border-top: 1px solid var(--border);
+  background: linear-gradient(180deg, transparent, var(--surface) 26%);
 }
 .ms-btn { min-height: 38px; }
 @media (max-width: 560px) {
