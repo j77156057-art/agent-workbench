@@ -114,31 +114,21 @@ def test_a_dead_port_is_not_owned():
     assert ok is False, why
 
 
-def test_it_still_has_no_production_caller():
-    """**记录一个未接线的状态**：本模块至今**没有生产调用点**。
+def test_it_is_wired_into_preview_ownership():
+    """守卫：`owns_port` 必须真的接在预览链路上，而不是躺在模块里。
 
-    这不是「忘了接线」，是**接不了** —— `owns_port` 的判据是「页面上有没有
-    markers 里的字串」，而实测三个候选指纹全部不可用：
+    它曾经没有生产调用点 —— 不是忘了接线，而是页面里没有只属于本项目的
+    指纹（`docs/known-defect-port-ownership-has-no-fingerprint.md`）。
+    前端 `frontend/projectIdentity.ts` 在 dev 注入 `<meta name="docmind-project">`
+    后，由 `visual_acceptance.verify_preview_ownership()` 接入。
 
-    * `<title>` —— 三个入口都以 `Agent 工作台` 开头，而另一个 worktree 跑的是
-      **同一份代码**，标题完全相同
-    * 项目名注入页面 —— `git grep "APP_ID|PROJECT_NAME|VITE_APP" -- frontend`
-      **零命中**
-    * dev URL / 路径 —— `http://127.0.0.1:5173/` 不含项目路径
-
-    而那个假绿灯事故恰恰是 worktree 撞端口。
-
-    真正的修法是**前端在 dev 时注入项目身份**
-    （`docs/frontend-task-project-identity.md`），注入落地后本模块直接接上即可。
-
-    这条守卫的作用：一旦有人接线，它会红并提醒「记得同步更新
-    `docs/known-defect-port-ownership-has-no-fingerprint.md` 的状态」——
-    免得文档继续说「未接线」而代码已接。
+    用 **AST** 判断而不是正则/逐行：只有 `Call` 节点算调用，注释与散文里的
+    `owns_port()` 不会造成误判。
     """
     import pathlib
 
     root = pathlib.Path(__file__).resolve().parents[1]
-    callers = []
+    found = []
     # 用 **AST** 而不是正则或逐行形态判断。
     #
     # 前两版都栽在同一个地方：
@@ -152,22 +142,58 @@ def test_it_still_has_no_production_caller():
     # AST 没有这些歧义：只有 `Call` 节点是调用，字符串里的散文根本不是。
     import ast as _ast
 
-    for path in list(root.glob("*.py")) + list((root / "agent_runtime").glob("*.py")):
-        try:
-            tree = _ast.parse(path.read_text(encoding="utf-8"))
-        except SyntaxError:
+    path = root / "agent_runtime" / "visual_acceptance.py"
+    tree = _ast.parse(path.read_text(encoding="utf-8"))
+    for node in _ast.walk(tree):
+        if not isinstance(node, _ast.Call):
             continue
-        for node in _ast.walk(tree):
-            if not isinstance(node, _ast.Call):
-                continue
-            func = node.func
-            name = getattr(func, "attr", None) or getattr(func, "id", None)
-            if name == "owns_port":
-                callers.append("%s:%d  %s" % (path.name, node.lineno, name))
-    assert not callers, (
-        "owns_port 现在有生产调用点了：\n  " + "\n  ".join(callers) +
-        "\n若这是有意的，请更新 docs/known-defect-port-ownership-has-no-fingerprint.md"
-        " 的状态，并确认前端是否已注入项目身份")
+        func = node.func
+        name = getattr(func, "attr", None) or getattr(func, "id", None)
+        if name == "owns_port":
+            found.append("%s:%d" % (path.name, node.lineno))
+    assert found, (
+        "owns_port 没有生产调用点 —— 归属校验又断线了："
+        "地址通、但不是本项目时仍会拍到别人的画面并报成功（假绿灯）")
+
+
+def test_project_fingerprint_matches_the_frontend_contract():
+    """指纹必须与前端用同一套归一化：正斜杠 + Windows 小写。"""
+    import hashlib
+    import pathlib
+
+    root = pathlib.Path(__file__).resolve().parents[1]
+    raw = str(root.resolve()).replace("\\", "/")
+    if sys.platform == "win32":
+        raw = raw.lower()
+    expected = hashlib.sha256(raw.encode("utf-8")).hexdigest()[:12]
+    assert D.project_fingerprint(root) == expected
+    assert len(expected) == 12
+    if sys.platform == "win32":
+        variant = str(root).replace("\\", "/").lower()
+        assert D.project_fingerprint(variant) == expected, "大小写/斜杠写法不该改变指纹"
+    assert D.project_fingerprint(root) != D.project_fingerprint(root / "sub")
+
+
+def test_page_project_marker_reads_the_meta_tag():
+    digest = "0123456789ab"
+    port, stop = _serve(
+        '<html><head><meta name="docmind-project" content="%s"></head></html>' % digest)
+    try:
+        marker, err = D.page_project_marker(port)
+    finally:
+        stop()
+    assert err == "", err
+    assert marker == digest
+
+
+def test_page_project_marker_is_empty_when_page_has_no_marker():
+    port, stop = _serve("<html><head><title>plain project</title></head></html>")
+    try:
+        marker, err = D.page_project_marker(port)
+    finally:
+        stop()
+    assert err == "", err
+    assert marker == ""
 
 
 def test_probe_still_only_answers_reachability():

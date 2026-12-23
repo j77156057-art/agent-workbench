@@ -10,6 +10,7 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs'
+import { projectIdentity } from './projectIdentity'
 
 /**
  * 构建前清掉 web/assets。
@@ -120,6 +121,7 @@ export default defineConfig({
     cleanAssets(),
     buildManifest(),
     serveSessionScript(),
+    projectIdentity(resolve(__dirname, '..')),
   ],
   build: {
     outDir: resolve(__dirname, '../web'),

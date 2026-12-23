@@ -23,6 +23,7 @@ import subprocess
 import tempfile
 import threading
 import time
+import urllib.parse
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Callable
 
@@ -1031,7 +1032,9 @@ def resolve_live_url(url: str = "", *, candidates=(5173, 5174, 5175, 4173, 3000)
     让调用方/用户自己认领，不替它选。
 
     边界要说清：本函数只判「通不通」，**不判「是谁在服务」** —— 归属判断是
-    `dev_server.owns_port()` 的事，它需要项目指纹。这里不做猜测。
+    `dev_server.owns_port()` 的事，它需要项目指纹（dev 页面由前端注入
+    `docmind-project` meta），由 `verify_preview_ownership()` 在拿到地址后完成。
+    这里不做猜测。
     """
     probe = probe or dev_server.probe
     if not str(url or "").strip():
@@ -1061,6 +1064,46 @@ def resolve_live_url(url: str = "", *, candidates=(5173, 5174, 5175, 4173, 3000)
             % "、".join(alive)) if alive else ""
     lead = "没找到在跑的本机预览服务" if not alive else "给定地址不通"
     return "", "%s。%s%s" % (lead, "；".join(notes), tail)
+
+
+def project_identity(root: str | Path) -> str:
+    """项目 root 的稳定指纹，与前端 `projectIdentityDigest` 同源。"""
+    return dev_server.project_fingerprint(root)
+
+
+def verify_preview_ownership(root: str | Path, url: str, *,
+                             timeout: float = dev_server.PROBE_TIMEOUT,
+                             ) -> tuple[bool, str]:
+    """给定本机预览地址时，确认页面属于当前项目（项目指纹判归属）。
+
+    * 页面命中本项目指纹 -> 认领（`dev_server.owns_port`）
+    * 页面带的是**另一个项目**的 `docmind-project` 指纹 -> 拒绝：地址通、
+      画面真、但不是本项目，正是 worktree 撞端口的假绿灯事故
+    * 页面没有 `docmind-project` 指纹（普通项目 / 生产构建不注入）-> 不猜，
+      维持可达性判断并注明「无法判归属」，不误杀普通项目预览
+    """
+    parsed = urllib.parse.urlsplit(url)
+    port = parsed.port
+    if not port:
+        return True, "地址没有显式端口，跳过项目指纹校验。"
+    host = parsed.hostname or "127.0.0.1"
+    if ":" in host:
+        host = "[%s]" % host
+    identity = project_identity(root)
+    owned, why = dev_server.owns_port(
+        port, host=host, markers=[identity], timeout=timeout)
+    if owned:
+        return True, "项目指纹一致（%s）：%s" % (identity, why)
+    marker, err = dev_server.page_project_marker(port, host=host, timeout=timeout)
+    if err:
+        return False, err
+    if not marker:
+        return True, "页面未声明 docmind-project 指纹，无法判归属（普通项目或生产构建）"
+    return False, (
+        "端口 %d 上的服务属于另一个项目（页面指纹 %s，本项目 %s）—— "
+        "可能是别的 worktree 的 dev server 占了这个端口；"
+        "请确认 dev_serve 返回的实际端口，不要默认这个地址。"
+        % (port, marker, identity))
 
 
 def preview_target(root: str | Path, entry: str = "",
@@ -1107,6 +1150,10 @@ def capture_project_preview(root: str | Path, *, entry: str = "", evidence_dir: 
         live, url_resolution = resolve_live_url(url)
         if not live:
             raise VisualAcceptanceError(url_resolution)
+        owned, ownership_note = verify_preview_ownership(root_path, live)
+        if not owned:
+            raise VisualAcceptanceError(ownership_note)
+        url_resolution = "%s；%s" % (url_resolution, ownership_note)
     target, entry_path = preview_target(root_path, entry, url)
     width = max(320, min(1920, int(width)))
     height = max(220, min(1200, int(height)))
@@ -1211,6 +1258,6 @@ def capture_project_preview(root: str | Path, *, entry: str = "", evidence_dir: 
 
 
 __all__ = ["BrowserSpawnError", "VisualAcceptanceError", "browser_session",
-           "capture_project_preview", "preview_target", "sanitize_flags",
-           "serve_static", "spawn_browser_in_job", "stop_static",
-           "sweep_stale_profiles"]
+           "capture_project_preview", "preview_target", "project_identity",
+           "sanitize_flags", "serve_static", "spawn_browser_in_job",
+           "stop_static", "sweep_stale_profiles", "verify_preview_ownership"]

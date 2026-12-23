@@ -11,6 +11,7 @@ vibecoding 的主循环是「改代码 → 跑起来 → 看真实页面」。ha
 """
 from __future__ import annotations
 
+import hashlib
 import os
 import re
 import socket
@@ -18,6 +19,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from pathlib import Path
 from typing import Any, Iterable
 
 from . import loopback_http, process_runner
@@ -99,6 +101,62 @@ def port_taken(port: int, host: str = "127.0.0.1") -> bool:
         return False
 
 
+def _fetch_page_text(port: int, *, host: str = "127.0.0.1",
+                     timeout: float = PROBE_TIMEOUT) -> tuple[str, str]:
+    """取端口首页 HTML 文本，返回 (text, 错误说明)。"""
+    url, err = loopback_url("http://%s:%d/" % (host, port))
+    if err:
+        return "", err
+    try:
+        with loopback_http.urlopen(url, timeout=timeout) as response:
+            body = response.read(20000)
+            charset = "utf-8"
+            ctype = (getattr(response, "headers", {}) or {}).get("Content-Type", "")
+            if "charset=" in str(ctype):
+                charset = str(ctype).split("charset=", 1)[1].split(";")[0].strip()
+            return body.decode(charset, "replace"), ""
+    except urllib.error.HTTPError:
+        return "", ""
+    except (OSError, ValueError) as exc:
+        return "", "端口 %d 上取不到页面（%s）" % (port, exc)
+
+
+def project_fingerprint(root: str | Path) -> str:
+    """项目 root 绝对路径的稳定指纹（sha256 前 12 位十六进制）。
+
+    必须与前端 `frontend/projectIdentity.ts` 的 `projectIdentityDigest` 一致：
+    dev 页面里的 `<meta name="docmind-project" content="<指纹>">` 就是它。
+    归一化用正斜杠、Windows 下转小写 —— 否则同一项目在不同进程/盘符大小写
+    下会算出不同指纹，归属校验必然失败。明文路径不进入页面：避免泄露本机目录。
+    """
+    raw = str(Path(root).resolve()).replace("\\", "/")
+    if os.name == "nt":
+        raw = raw.lower()
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:12]
+
+
+_PROJECT_META = re.compile(
+    r"<meta\b[^>]*\bname\s*=\s*[\"']docmind-project[\"'][^>]*>", re.I)
+_CONTENT_ATTR = re.compile(r"\bcontent\s*=\s*[\"']([^\"']*)[\"']", re.I)
+
+
+def page_project_marker(port: int, *, host: str = "127.0.0.1",
+                        timeout: float = PROBE_TIMEOUT) -> tuple[str, str]:
+    """读取端口页面里的 `docmind-project` 指纹，返回 (指纹, 错误说明)。
+
+    页面没有该 meta 时返回 ("", "") —— 调用方据此区分「没注入指纹的普通项目」
+    与「另一个 worktree 的指纹」，不能把两者混为一谈。
+    """
+    text, err = _fetch_page_text(port, host=host, timeout=timeout)
+    if err:
+        return "", err
+    tag = _PROJECT_META.search(text)
+    if not tag:
+        return "", ""
+    content = _CONTENT_ATTR.search(tag.group(0))
+    return (content.group(1).strip() if content else ""), ""
+
+
 def owns_port(port: int, *, host: str = "127.0.0.1",
               markers: Iterable[str] = (), timeout: float = PROBE_TIMEOUT,
              ) -> tuple[bool, str]:
@@ -126,21 +184,9 @@ def owns_port(port: int, *, host: str = "127.0.0.1",
             return False, "无法探测 %s:%d：%s" % (host, port, exc)
         return False, ("端口 %d 有服务应答（%s），但没给项目标记，无法判归属 —— "
                        "请传 markers（项目名等指纹）再判" % (port, why))
-    url, err = loopback_url("http://%s:%d/" % (host, port))
+    text, err = _fetch_page_text(port, host=host, timeout=timeout)
     if err:
         return False, err
-    try:
-        with loopback_http.urlopen(url, timeout=timeout) as response:
-            body = response.read(20000)
-            charset = "utf-8"
-            ctype = (getattr(response, "headers", {}) or {}).get("Content-Type", "")
-            if "charset=" in str(ctype):
-                charset = str(ctype).split("charset=", 1)[1].split(";")[0].strip()
-            text = body.decode(charset, "replace")
-    except urllib.error.HTTPError:
-        text = ""
-    except (OSError, ValueError) as exc:
-        return False, "端口 %d 上取不到页面（%s）" % (port, exc)
     wanted = [str(m) for m in markers if str(m)]
     for marker in wanted:
         if marker in text:
