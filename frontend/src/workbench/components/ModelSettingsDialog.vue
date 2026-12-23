@@ -770,8 +770,9 @@ async function save() {
       <p v-if="presetError" class="ms-hint ms-hint-err">{{ presetError }}</p>
 
       <div class="ms-sep"></div>
-      <label class="ms-label">当前模型（固定模式 / 自动模式的本地模型）</label>
+      <label class="ms-label">模型提供方（固定模式 / 自动模式的本地模型）</label>
       <select v-model="provider" class="ms-input" :disabled="saving">
+        <option v-if="!(props.config?.providers || []).length" value="" disabled>暂无可用提供方</option>
         <option v-for="p in props.config?.providers || []" :key="p" :value="p">
           {{ props.config?.provider_meta?.[p]?.label || p }}
         </option>
@@ -1246,15 +1247,15 @@ async function save() {
   backdrop-filter: blur(2px); animation: ms-fade .18s ease-out both;
 }
 .ms-box {
-  width: 460px; max-width: min(460px, calc(100vw - 24px));
+  width: 480px; max-width: min(480px, calc(100vw - 24px));
   max-height: min(88vh, calc(100vh - 24px));
   box-sizing: border-box;
   background: var(--bg);
   border: 1px solid var(--border);
   border-radius: 12px;
   box-shadow: var(--mi-shadow-pop);
-  padding: 18px 20px 16px;
-  display: flex; flex-direction: column; gap: 6px; animation: ms-rise .2s cubic-bezier(.2,.8,.2,1) both; scrollbar-gutter: stable;
+  padding: 20px 22px 18px;
+  display: flex; flex-direction: column; gap: 8px; animation: ms-rise .2s cubic-bezier(.2,.8,.2,1) both; scrollbar-gutter: stable;
 }
 .ms-title { margin: 0 0 6px; font-size: var(--fs-h3); font-weight: 600; display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .ms-x {
@@ -1286,7 +1287,7 @@ async function save() {
 .ms-pref-select { width: 108px; }
 .ms-label-note { color: var(--text-faint); font-size: var(--fs-cap); font-weight: 400; }
 .ms-label {
-  font-size: var(--fs-sm); color: var(--text-muted); margin-top: 8px;
+  font-size: var(--fs-sm); color: var(--text-muted); margin-top: 12px;
   display: flex; justify-content: space-between; align-items: center;
 }
 .ms-key-toggle { color: var(--accent); cursor: pointer; user-select: none; }
@@ -1300,7 +1301,7 @@ async function save() {
 }
 .ms-input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 10%, transparent); }
 .ms-endpoint {
-  font-size: var(--fs-cap); color: var(--text-faint);
+  font-size: var(--fs-cap); color: var(--text-muted);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   padding: 2px 2px 0;
 }
@@ -1310,7 +1311,7 @@ async function save() {
 .ms-ctx-row { display: flex; align-items: center; gap: 8px; }
 .ms-ctx-input { flex: 1; }
 .ms-ctx-k {
-  font-size: var(--fs-cap); color: var(--text-faint); white-space: nowrap;
+  font-size: var(--fs-cap); color: var(--text-muted); white-space: nowrap;
   min-width: 42px; text-align: right;
 }
 .ms-ctx-btns { display: flex; align-items: center; gap: 6px; margin-top: 6px; flex-wrap: wrap; }
@@ -1321,7 +1322,7 @@ async function save() {
 }
 .ms-mini:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); background: var(--bg-selected); transform: translateY(-1px); box-shadow: var(--mi-shadow-control); }
 .ms-mini:disabled { opacity: .5; cursor: default; }
-.ms-ctx-note { font-size: var(--fs-cap); color: var(--text-faint); }
+.ms-ctx-note { font-size: var(--fs-cap); color: var(--text-muted); line-height: 1.6; }
 .ms-lookup {
   margin-top: 6px; border: 1px solid var(--border); border-radius: 8px;
   padding: 8px 10px; display: flex; flex-direction: column; gap: 6px;
