@@ -71,6 +71,9 @@ const taskStatusLabel = (status: string) => TASK_STATUS_LABELS[status] || status
 function focusChat(q?: string) {
   appEvents.emit('docmind:focus-chat', { q })
 }
+function openProjectMenu() {
+  appEvents.emit('docmind:open-project-menu')
+}
 function showSymbolMap() {
   if (demoMode.value || noProject.value) return
   openSymbolMap()
@@ -82,12 +85,13 @@ function showChanges() {
 </script>
 
 <template>
-  <div class="ov">
+  <div class="ov" :class="{ 'ov-blank': noProject }">
     <div class="ov-inner">
       <header class="ov-page-head">
-        <div>
-          <h1>{{ noProject ? '开始工作' : hasRecentWork ? '继续工作' : currentProjectName }}</h1>
-          <p v-if="!noProject && !hasRecentWork">从文件树打开代码，或在下方直接描述目标。</p>
+        <div class="ov-page-head-copy">
+          <p v-if="!noProject" class="ov-eyebrow">{{ currentProjectName }}</p>
+          <h1>{{ !noProject && hasRecentWork ? '继续工作' : '开始工作' }}</h1>
+          <p class="ov-sub">{{ noProject ? '选择本地目录作为工作区，或直接在下方描述目标让 AI 帮你分析。' : '从文件树打开代码，或在下方直接描述目标。' }}</p>
         </div>
         <button type="button" class="ov-primary" @click="focusChat()">
           询问 AI
@@ -119,7 +123,13 @@ function showChanges() {
                 </svg>
               </span>
               <h2>先打开一个项目</h2>
-              <p>使用顶部项目菜单选择本地目录，即可浏览文件、理解代码并继续开发。</p>
+              <p>选择本地目录，即可浏览文件、理解代码并继续开发。也可以从顶部项目菜单打开（Alt+P）。</p>
+              <button type="button" class="ov-cta" @click="openProjectMenu">
+                选择项目文件夹
+                <svg width="13" height="13" viewBox="0 0 13 13" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M2.5 6.5h8M7 3l3.5 3.5L7 10"/>
+                </svg>
+              </button>
             </div>
           </template>
           <template v-else-if="!hasRecentWork">
@@ -163,14 +173,26 @@ function showChanges() {
             <h2>项目工具</h2>
           </header>
           <button type="button" class="ov-tool" :disabled="demoMode || noProject" @click="showSymbolMap">
-            <span class="ov-tool-glyph" aria-hidden="true">{ }</span>
+            <span class="ov-tool-glyph" aria-hidden="true">
+              <svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M5 3 2 7.5 5 12M10 3l3 4.5-3 4.5M8.2 2.5 6.8 12.5"/>
+              </svg>
+            </span>
             <span class="ov-tool-copy"><b>代码地图</b><small>查看符号与调用关系</small></span>
-            <span class="ov-tool-arrow" aria-hidden="true">→</span>
+            <span class="ov-tool-arrow" aria-hidden="true">
+              <svg width="13" height="13" viewBox="0 0 13 13" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 6.5h8M7 3l3.5 3.5L7 10"/></svg>
+            </span>
           </button>
           <button type="button" class="ov-tool" :disabled="demoMode || noProject" @click="showChanges">
-            <span class="ov-tool-glyph" aria-hidden="true">±</span>
+            <span class="ov-tool-glyph" aria-hidden="true">
+              <svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M2.5 4.5h4M4.5 2.5v4M9 10.5h3.5"/>
+              </svg>
+            </span>
             <span class="ov-tool-copy"><b>查看改动</b><small>检查未提交的修改</small></span>
-            <span class="ov-tool-arrow" aria-hidden="true">→</span>
+            <span class="ov-tool-arrow" aria-hidden="true">
+              <svg width="13" height="13" viewBox="0 0 13 13" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 6.5h8M7 3l3.5 3.5L7 10"/></svg>
+            </span>
           </button>
           <button type="button" class="ov-tool" :disabled="noProject" @click="openRegionMap">
             <span class="ov-tool-glyph" aria-hidden="true">
@@ -182,7 +204,9 @@ function showChanges() {
               </svg>
             </span>
             <span class="ov-tool-copy"><b>分区管理</b><small>约定 AI 的修改范围</small></span>
-            <span class="ov-tool-arrow" aria-hidden="true">→</span>
+            <span class="ov-tool-arrow" aria-hidden="true">
+              <svg width="13" height="13" viewBox="0 0 13 13" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 6.5h8M7 3l3.5 3.5L7 10"/></svg>
+            </span>
           </button>
         </aside>
       </div>
@@ -201,6 +225,8 @@ function showChanges() {
   background: var(--bg);
   color: var(--text);
   container-type: inline-size;
+  display: flex;
+  flex-direction: column;
 }
 .ov-inner {
   width: min(100%, 1120px);
@@ -210,9 +236,25 @@ function showChanges() {
   flex-direction: column;
   gap: 18px;
 }
+/* 空态（未选项目）：内容很短，顶对齐会在下方留出 60% 的纯空白；
+   垂直居中让「开始工作」成为视觉重心。有内容时仍顶对齐。 */
+.ov-blank .ov-inner { margin-top: auto; margin-bottom: auto; }
 .ov-page-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.ov-page-head-copy { min-width: 0; }
+.ov-eyebrow {
+  margin: 0 0 4px;
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: var(--fs-cap);
+  letter-spacing: .08em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .ov-page-head h1 { margin: 0; font-size: var(--fs-h1); font-weight: 650; line-height: 1.35; letter-spacing: -.02em; }
 .ov-page-head p { margin: 4px 0 0; color: var(--text-muted); font-size: var(--fs-md); line-height: 1.6; }
+/* 主 CTA 用 --accent 底 + --accent-ink 字（标准搭配）：--accent-deep 在
+   墨屿夜航下与 --accent-ink 只有 3.11:1（实测被对比度门禁抓出）。 */
 .ov-primary {
   flex: none;
   display: inline-flex;
@@ -221,16 +263,16 @@ function showChanges() {
   gap: 10px;
   min-height: 36px;
   padding: 8px 14px;
-  border: 1px solid var(--accent-deep);
+  border: 1px solid var(--accent);
   border-radius: var(--r-md);
-  background: var(--accent-deep);
+  background: var(--accent);
   color: var(--accent-ink);
   font-size: var(--fs-md);
   font-weight: 600;
   cursor: pointer;
-  --btn-fill: var(--accent-deep);
+  --btn-fill: var(--accent);
 }
-.ov-primary:hover { background: color-mix(in srgb, var(--accent-deep) 88%, var(--ink)); --btn-fill: color-mix(in srgb, var(--accent-deep) 88%, var(--ink)); }
+.ov-primary:hover { background: color-mix(in srgb, var(--accent) 86%, var(--ink)); --btn-fill: color-mix(in srgb, var(--accent) 86%, var(--ink)); }
 .ov-alert {
   margin: 0;
   padding: 8px 12px;
@@ -241,9 +283,11 @@ function showChanges() {
   line-height: 1.6;
 }
 .ov-alert-warning { border-left-color: var(--amber); background: color-mix(in srgb, var(--amber) 7%, var(--bg-raised)); }
-.ov-grid { display: grid; grid-template-columns: minmax(0, 1fr) 290px; align-items: start; gap: 18px; }
+/* stretch：两列卡片底边对齐（此前 align-items:start 时左卡 176px、右卡 234px，
+   底边一高一低）；右栏内部用纵向 flex 让工具行均分多出来的高度。 */
+.ov-grid { display: grid; grid-template-columns: minmax(0, 1fr) 290px; align-items: stretch; gap: 18px; }
 .ov-panel { min-width: 0; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--bg-raised); }
-.ov-work { min-height: 176px; padding: 18px 20px; }
+.ov-work { min-height: 176px; padding: 18px 20px; display: flex; flex-direction: column; justify-content: center; }
 .ov-section + .ov-section { margin-top: 22px; padding-top: 18px; border-top: 1px solid var(--border); }
 .ov-section-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
 .ov-section-head h2 { margin: 0; font-size: var(--fs-md); font-weight: 600; line-height: 1.5; }
@@ -252,6 +296,24 @@ function showChanges() {
 .ov-empty-mark { display: grid; place-items: center; width: 38px; height: 38px; margin-bottom: 12px; border: 1px solid var(--border); color: var(--text-muted); }
 .ov-empty h2 { margin: 0; font-size: var(--fs-h3); font-weight: 600; line-height: 1.5; }
 .ov-empty p { max-width: 520px; margin: 8px 0 0; color: var(--text-muted); font-size: var(--fs-md); line-height: 1.7; }
+.ov-cta {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  margin-top: 16px;
+  padding: 8px 14px;
+  border: 1px solid var(--accent);
+  border-radius: var(--r-md);
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-size: var(--fs-md);
+  font-weight: 600;
+  cursor: pointer;
+  transition: background .15s ease;
+}
+.ov-cta:hover { background: color-mix(in srgb, var(--accent) 86%, var(--ink)); }
+.ov-cta:focus-visible { outline: 2px solid var(--accent-text); outline-offset: 2px; }
 .ov-task-list, .ov-recent-list { list-style: none; margin: 0; padding: 0; }
 .ov-task { display: flex; align-items: center; gap: 10px; min-height: 40px; border-bottom: 1px solid var(--border); font-size: var(--fs-md); line-height: 1.5; }
 .ov-task:last-child { border-bottom: 0; }
@@ -262,13 +324,14 @@ function showChanges() {
 .ov-recent-item:hover { background: var(--bg-hover); }
 .ov-recent-name { font-size: var(--fs-md); line-height: 1.5; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ov-recent-dir { color: var(--text-muted); font: var(--fs-cap)/1.5 var(--font-mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ov-tools { padding: 12px; }
+.ov-tools { padding: 12px; display: flex; flex-direction: column; }
 .ov-tools .ov-section-head { padding: 4px 6px 8px; margin-bottom: 2px; }
 .ov-tool {
   width: 100%;
   display: flex;
   align-items: center;
   gap: 10px;
+  flex: 1 1 0;
   min-height: 58px;
   padding: 8px 8px;
   text-align: left;
@@ -280,14 +343,15 @@ function showChanges() {
 }
 .ov-tool + .ov-tool { border-top: 1px solid var(--border); }
 .ov-tool:hover:not(:disabled) { background: var(--bg-hover); }
-.ov-tool:disabled { opacity: .45; cursor: not-allowed; }
+.ov-tool:disabled { opacity: .5; cursor: not-allowed; }
 .ov-tool-glyph { flex: 0 0 24px; display: grid; place-items: center; color: var(--text-muted); font: 14px/1 var(--font-mono); }
 .ov-tool-copy { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .ov-tool-copy b { font-size: var(--fs-md); font-weight: 500; line-height: 1.5; }
 .ov-tool-copy small { color: var(--text-muted); font-size: var(--fs-sm); line-height: 1.5; }
-.ov-tool-arrow { color: var(--text-faint); }
+.ov-tool-arrow { display: inline-flex; align-items: center; color: var(--text-faint); transition: transform .16s ease, color .16s ease; }
+.ov-tool:hover:not(:disabled) .ov-tool-arrow { color: var(--accent-text); transform: translateX(2px); }
 .ov button:focus-visible { outline: 2px solid var(--accent-text); outline-offset: 2px; }
-.ov-primary, .ov-recent-item, .ov-tool { transition: background .15s ease, color .15s ease; }
+.ov-primary, .ov-recent-item, .ov-tool, .ov-cta { transition: background .15s ease, color .15s ease; }
 @container (max-width: 760px) {
   .ov-grid { grid-template-columns: minmax(0, 1fr); }
   .ov-tools { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); padding: 8px; }
@@ -306,6 +370,6 @@ function showChanges() {
   .ov-tool + .ov-tool { border-left: 0; border-top: 1px solid var(--border); }
 }
 @media (prefers-reduced-motion: reduce) {
-  .ov-primary, .ov-recent-item, .ov-tool { transition: none; }
+  .ov-primary, .ov-recent-item, .ov-tool, .ov-cta, .ov-tool-arrow { transition: none; }
 }
 </style>

@@ -1135,12 +1135,12 @@ html[data-material='glass'] .wb-proj-notice {
 }
 
 /* ---------- 树头部按钮 ---------- */
-.ft-head-actions { display: flex; align-items: center; gap: 2px; }
+.ft-head-actions { display: flex; align-items: center; gap: 4px; }
 .ft-iconbtn {
   border: var(--edge-w-strong) solid var(--edge-ink-soft);
   background: transparent;
   color: var(--text-muted);
-  width: 25px; height: 25px;
+  width: 28px; height: 28px;
   border-radius: var(--r-sm);
   box-shadow: var(--shadow-control);
   display: inline-flex;

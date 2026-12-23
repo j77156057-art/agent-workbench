@@ -28,6 +28,8 @@ export interface AppEventMap {
   'docmind:focus-chat': FocusChatDetail
   /** 顶栏按需打开高级对话记录（对话 / 原始输出 / 时间线） */
   'docmind:open-right-chat': void
+  /** 概览空态主 CTA → 打开顶栏项目菜单并展开「打开项目」表单 */
+  'docmind:open-project-menu': void
   /** 更多菜单请求打开系统资源详情，坐标用于把弹层放在菜单项下方 */
   'docmind:open-system-resources': { right: number; bottom: number }
   /** 自主开发舱「管理预设」→ 切回概览并打开对话台模型设置弹窗 */

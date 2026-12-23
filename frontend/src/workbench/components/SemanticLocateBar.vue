@@ -3,7 +3,7 @@
 // 输入「玩家数值 / 敌人 AI / 伤害计算」这类业务词，混合检索业务标签、文件名、
 // 函数名与向量语义，下拉直接跳到对应文件/行；也能直接命中整个分区文件夹。
 // 离线演示模式用 demo 数据，点击不跳转（没有真实文件树）。
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useWorkbench } from '../composables/workbench'
 import { demoMode, demoLocateFiles, demoLocateRegions } from '../composables/demo'
 import { regionColor, regionTextColor, cat, catAlpha } from '../theme'
@@ -110,6 +110,8 @@ const popRef = ref<HTMLElement | null>(null)
    顺带躲开 fixed 定位的包含块问题：玻璃模式顶栏的 backdrop-filter
    会让祖先成为 fixed 的包含块（同「更多」菜单那个坑）。 */
 const popStyle = ref<Record<string, string>>({})
+// 窄顶栏（≤1024）搜索框只剩 170px：完整占位符会被硬裁成半句话，切短文案。
+const compact = ref(false)
 function syncPopPosition() {
   // 按**可见的输入框**（.lb-box）定位，不是根节点 .lb ——
   // 根节点被 .wb-locate-slot 的 flex:1 1 auto 撑开成整条顶栏那么宽（实测 841px），
@@ -117,6 +119,7 @@ function syncPopPosition() {
   const box = boxEl.value
   if (!box) { popStyle.value = {}; return }
   const r = box.getBoundingClientRect()
+  compact.value = r.width < 240
   const w = Math.max(240, Math.round(r.width))
   const left = Math.max(8, Math.min(Math.round(r.left), window.innerWidth - w - 8))
   popStyle.value = { top: `${Math.round(r.bottom + 6)}px`, left: `${left}px`, width: `${w}px` }
@@ -129,12 +132,25 @@ watch(open, (v) => { if (v) syncPopPosition() })
 window.addEventListener('resize', syncPopPosition)
 window.addEventListener('scroll', syncPopPosition, true)
 
+// 首次挂载即量一次（占位符文案按真实宽度切换，不必等用户展开面板）；
+// 容器随布局模式 / 侧栏收放改变宽度时同步跟随。
+let boxObserver: ResizeObserver | null = null
+onMounted(() => {
+  syncPopPosition()
+  if (boxEl.value && typeof ResizeObserver !== 'undefined') {
+    boxObserver = new ResizeObserver(() => syncPopPosition())
+    boxObserver.observe(boxEl.value)
+  }
+})
+
 document.addEventListener('click', onDocClick)
 onBeforeUnmount(() => {
   document.removeEventListener('click', onDocClick)
   window.clearTimeout(debounce)
   window.removeEventListener('resize', syncPopPosition)
   window.removeEventListener('scroll', syncPopPosition, true)
+  boxObserver?.disconnect()
+  boxObserver = null
 })
 </script>
 
@@ -149,7 +165,7 @@ onBeforeUnmount(() => {
         v-model="q"
         class="lb-input"
         type="text"
-        placeholder="用大白话找代码：玩家数值、敌人AI、伤害计算…"
+        :placeholder="compact ? '找代码…' : '用大白话找代码：玩家数值、敌人AI、伤害计算…'"
         @input="scheduleSearch"
         @keydown="onKeydown"
         @focus="hasQuery ? openPop() : (open = false)"
@@ -250,9 +266,13 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-.lb { position: relative; width: 340px; }
+.lb { position: relative; width: 340px; display: flex; justify-content: center; }
+/* .lb 作为 .wb-locate-slot 会被 flex-grow 拉满整条顶栏（实测 822px），但内部
+   .lb-box 默认 shrink-to-fit，搜索框实际只有约 190px 宽（输入区 152px），
+   占位符在桌面端也被裁断。让盒子吃满容器并封顶，居中放置。 */
 .lb-box {
   display: flex; align-items: center; gap: 8px;
+  width: 100%; max-width: 420px;
   height: 32px; padding: 0 10px;
   background: var(--bg-raised);
   border: 1px solid var(--border-graphic);
@@ -260,7 +280,7 @@ onBeforeUnmount(() => {
   transition: border-color .15s, box-shadow .15s;
 }
 .lb-box.lb-open, .lb-box:focus-within {
-  border-color: #9dbdf4;
+  border-color: var(--accent-text);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 12%, transparent);
 }
 .lb-icon { color: var(--text-faint); flex: 0 0 auto; }
@@ -268,7 +288,7 @@ onBeforeUnmount(() => {
   flex: 1; min-width: 0; border: 0; outline: none; background: transparent;
   font-size: var(--fs-sm); color: var(--text); font-family: var(--font-ui);
 }
-.lb-input::placeholder { color: var(--text-faint); }
+.lb-input::placeholder { color: var(--text-faint); text-overflow: ellipsis; }
 .lb-clear {
   border: 0; background: transparent; color: var(--text-faint);
   font-size: var(--fs-h3); line-height: 1; cursor: pointer; padding: 0 2px;

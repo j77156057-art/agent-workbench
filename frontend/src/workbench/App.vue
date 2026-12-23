@@ -623,6 +623,17 @@ function closeProjectMenu() {
   projectMenuOpen.value = false
 }
 
+/** 概览空态主 CTA：打开项目菜单并直接展开「打开项目」表单，聚焦路径输入框。 */
+function openProjectMenuForNew() {
+  if (!projectMenuOpen.value) toggleProjectMenu()
+  projectError.value = ''
+  openFormVisible.value = true
+  void nextTick(() => {
+    const input = document.querySelector<HTMLInputElement>('.wb-proj-input')
+    input?.focus()
+  })
+}
+
 function beforeUnload(e: BeforeUnloadEvent) {
   if (dirtyCount.value > 0) e.preventDefault()
 }
@@ -664,6 +675,7 @@ onMounted(() => {
   window.addEventListener('beforeunload', beforeUnload)
   window.addEventListener('keydown', onWorkspaceHotkey)
   window.addEventListener('docmind:open-settings', onOpenSettings)
+  window.addEventListener('docmind:open-project-menu', openProjectMenuForNew)
   // fixed 菜单坐标基于打开瞬间的布局：视口尺寸变化后直接收起，避免错位
   window.addEventListener('resize', closeTopMenus)
   window.addEventListener('docmind:appearance-changed', onAppearanceChanged)
@@ -674,6 +686,7 @@ onBeforeUnmount(() => {
   window.removeEventListener('beforeunload', beforeUnload)
   window.removeEventListener('keydown', onWorkspaceHotkey)
   window.removeEventListener('docmind:open-settings', onOpenSettings)
+  window.removeEventListener('docmind:open-project-menu', openProjectMenuForNew)
   window.removeEventListener('resize', closeTopMenus)
   window.removeEventListener('docmind:appearance-changed', onAppearanceChanged)
   offLayoutChange?.()
@@ -1151,7 +1164,7 @@ onBeforeUnmount(() => {
               <SelectionAiPanel v-if="aiPanelOpen && workspace === 'code'" />
               <SymbolOutline v-if="workspace === 'code'" />
             </div>
-            <footer class="wb-statusbar">
+            <footer v-if="workspace !== 'overview'" class="wb-statusbar">
               <span v-if="selectedPath" class="wb-status-path">{{ selectedPath }}</span>
               <span v-else class="wb-status-faint">未选择文件</span>
               <span v-if="dirtyCount" class="wb-status-dirty">● {{ dirtyCount}} 个文件未保存</span>
