@@ -3490,6 +3490,16 @@ def check_ollama(force: bool = False):
         present = [m.get("name") for m in data.get("models", []) if isinstance(m, dict)]
     except Exception:  # noqa: BLE001
         reachable = False
+    # 把可达性结论同步给 llm 的上下文窗口探测：同一轮 /api/config 里
+    # `_live_capability` 会构造 LLMClient 并探 /api/show，Ollama 不可达时不必再付一次 ~2s。
+    try:
+        from llm import clear_ollama_unreachable, note_ollama_unreachable
+        if reachable:
+            clear_ollama_unreachable(base)
+        else:
+            note_ollama_unreachable(base, ttl=_OLLAMA_CHECK_TTL)
+    except Exception:  # noqa: BLE001 - 同步失败不影响状态返回
+        pass
 
     if reachable:
         present_variants = set()

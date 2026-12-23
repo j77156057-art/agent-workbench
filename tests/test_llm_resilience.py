@@ -559,16 +559,68 @@ class OllamaContextProbeTests(unittest.TestCase):
         from unittest.mock import patch
         import llm
 
+        calls = []
+
         class _BadOpener:
             def open(self, req, timeout=None):
+                calls.append(1)
                 raise OSError("connection refused")
 
+        llm._OLLAMA_CTX_CACHE.clear()
+        llm._OLLAMA_CTX_FAIL_CACHE.clear()
+        llm._OLLAMA_UNREACHABLE.clear()
+        self.addCleanup(llm._OLLAMA_CTX_CACHE.clear)
+        self.addCleanup(llm._OLLAMA_CTX_FAIL_CACHE.clear)
+        self.addCleanup(llm._OLLAMA_UNREACHABLE.clear)
         with patch("llm.urllib.request.build_opener", return_value=_BadOpener()):
             self.assertIsNone(llm.probe_ollama_context("zz-missing:1b", force=True))
-        # 失败结果同样缓存：切模型等路径重复构造客户端时不会反复等待超时
-        with patch("llm.urllib.request.build_opener",
-                   side_effect=AssertionError("失败结果应缓存")):
-            self.assertIsNone(llm.probe_ollama_context("zz-missing:1b"))
+            # 失败短缓存：紧接着换一个模型名也不再付一次连接超时
+            self.assertIsNone(llm.probe_ollama_context("zz-another:1b"))
+        self.assertEqual(len(calls), 1,
+                         "失败短缓存没生效：第二次探测又打了网络（旧守卫把异常吞掉，是假绿）")
+
+    def test_a_failed_probe_expires_so_recovery_is_seen(self):
+        """失败只做短 TTL 缓存：过期后必须重新探测，不能把窗口钉死在默认画像上。"""
+        import json as _json
+        from unittest.mock import patch
+        import llm
+
+        base = "http://127.0.0.1:11434"
+        key = (base, "zz-recover:1b")
+        llm._OLLAMA_CTX_CACHE.clear()
+        llm._OLLAMA_CTX_FAIL_CACHE.clear()
+        llm._OLLAMA_UNREACHABLE.clear()
+        self.addCleanup(llm._OLLAMA_CTX_CACHE.clear)
+        self.addCleanup(llm._OLLAMA_CTX_FAIL_CACHE.clear)
+        self.addCleanup(llm._OLLAMA_UNREACHABLE.clear)
+
+        class _Down:
+            def open(self, req, timeout=None):
+                raise OSError("refused")
+
+        class _Resp:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+            def read(self):
+                return _json.dumps({"model_info": {"llama.context_length": 65536}}).encode()
+
+        class _Up:
+            def open(self, req, timeout=None):
+                return _Resp()
+
+        with patch("llm.urllib.request.build_opener", return_value=_Down()):
+            self.assertIsNone(llm.probe_ollama_context(
+                "zz-recover:1b", base + "/v1", force=True))
+        # 模拟 TTL 过期（不真等 30 秒）
+        llm._OLLAMA_UNREACHABLE[base] = 0.0
+        with patch("llm.urllib.request.build_opener", return_value=_Up()):
+            self.assertEqual(llm.probe_ollama_context(
+                "zz-recover:1b", base + "/v1"), 65536)
+        self.assertEqual(llm._OLLAMA_CTX_CACHE.get(key), 65536)
 
     def test_client_adopts_probed_window_and_custom_override_wins(self):
         import os as _os

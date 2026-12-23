@@ -440,6 +440,32 @@ class _OllamaStream:
 # 模型未拉取/服务不可达时静默返回 None，由画像兜底；env DOCMIND_OLLAMA_PROBE=0 可关。
 _OLLAMA_CTX_CACHE = {}
 
+#: 探测失败短缓存：Ollama 未运行时一次连接拒绝本机要 ~2s（见 api._OLLAMA_CHECK_TTL
+#: 注释），不能让每次构造 LLMClient 都重付。只缓存短 TTL —— Ollama 可能稍后启动，
+#: 过期后必须能重新探到真实窗口，不能像旧注释担心的那样缓存整个进程生命周期。
+_OLLAMA_PROBE_FAIL_TTL = 30.0
+_OLLAMA_CTX_FAIL_CACHE: dict = {}     # (native_base, model) -> monotonic 到期时刻
+_OLLAMA_UNREACHABLE: dict = {}        # native_base -> monotonic 到期时刻
+
+
+def note_ollama_unreachable(base_url: str = "", *, ttl: float | None = None) -> None:
+    """记录该 Ollama 地址当前不可达，供紧随其后的 `probe_ollama_context` 跳过重复超时。
+
+    `api.check_ollama()` 已探测过 `/api/tags` 判定不可达时调用，避免同一轮
+    `/api/config` 里 `_live_capability` 再付一次 `/api/show` 的 ~2s 连接拒绝。
+    """
+    base = _ollama_native_base(base_url)
+    seconds = _OLLAMA_PROBE_FAIL_TTL if ttl is None else max(0.0, float(ttl))
+    if seconds <= 0:
+        _OLLAMA_UNREACHABLE.pop(base, None)
+        return
+    _OLLAMA_UNREACHABLE[base] = time.monotonic() + seconds
+
+
+def clear_ollama_unreachable(base_url: str = "") -> None:
+    """清除「当前不可达」标记（探活成功 / 强制刷新时调用）。"""
+    _OLLAMA_UNREACHABLE.pop(_ollama_native_base(base_url), None)
+
 
 def _ollama_native_base(base_url: str = "") -> str:
     """OpenAI 兼容地址（.../v1）还原成 Ollama 原生地址（去掉末尾 /v1）。
@@ -506,8 +532,14 @@ def probe_ollama_context(model: str, base_url: str = "", timeout: float = 3.0,
     if not name:
         return None
     key = (_ollama_native_base(base_url), name.lower())
-    if not force and key in _OLLAMA_CTX_CACHE:
-        return _OLLAMA_CTX_CACHE[key]
+    now = time.monotonic()
+    if not force:
+        if key in _OLLAMA_CTX_CACHE:
+            return _OLLAMA_CTX_CACHE[key]
+        if _OLLAMA_CTX_FAIL_CACHE.get(key, 0.0) > now:
+            return None
+        if _OLLAMA_UNREACHABLE.get(key[0], 0.0) > now:
+            return None
     win = None
     try:
         payload = json.dumps({"name": name}).encode("utf-8")
@@ -519,13 +551,16 @@ def probe_ollama_context(model: str, base_url: str = "", timeout: float = 3.0,
         with opener.open(req, timeout=timeout) as r:
             data = json.loads(r.read().decode("utf-8", "replace"))
         win = parse_ollama_show_context(data)
+    except urllib.error.HTTPError:
+        # 服务可达，只是没有这个模型/端点：按模型记一次短失败，别在切模型时反复问
+        _OLLAMA_CTX_FAIL_CACHE[key] = time.monotonic() + _OLLAMA_PROBE_FAIL_TTL
     except Exception:  # noqa: BLE001 —— 探测只做锦上添花，任何失败都退回画像
-        win = None
-    # 只缓存成功结果：失败（Ollama 暂时不可达 / 模型冷启动）若也缓存 None，
-    # 之后新建的会话 Agent 在整个进程生命周期内都只能拿到画像默认窗口（十几 k），
-    # 即使 Ollama 已恢复——正是「上下文一直按小窗口算」的来源之一。
+        # 连不上服务：按 base 记短失败，同一轮里换模型也不必再重付一次连接拒绝
+        _OLLAMA_UNREACHABLE[key[0]] = time.monotonic() + _OLLAMA_PROBE_FAIL_TTL
     if win is not None:
         _OLLAMA_CTX_CACHE[key] = win
+        _OLLAMA_CTX_FAIL_CACHE.pop(key, None)
+        _OLLAMA_UNREACHABLE.pop(key[0], None)
     return win
 
 

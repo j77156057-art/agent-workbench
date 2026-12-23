@@ -29,6 +29,9 @@ class ProbeCacheTtlTests(unittest.TestCase):
     def setUp(self):
         self._prev = dict(api._ollama_check_cache)
         self.addCleanup(lambda: api._ollama_check_cache.update(self._prev))
+        import llm
+        llm._OLLAMA_UNREACHABLE.clear()
+        self.addCleanup(llm._OLLAMA_UNREACHABLE.clear)
 
     def test_the_ttl_outlives_a_single_probe(self):
         """TTL 必须比一次探活（含 3s HTTP 超时）长——这是原值 2.0 的病根。"""
@@ -84,6 +87,41 @@ class ProbeCacheTtlTests(unittest.TestCase):
             got = api.check_ollama()
         self.assertEqual(len(calls), 1, "过期的缓存没有被重算")
         self.assertNotIn("stale", got)
+
+
+    def test_unreachable_probe_is_shared_with_llm_context_probe(self):
+        """`check_ollama` 已判定不可达时，LLMClient 的 /api/show 探测应跳过。
+
+        根因同源：Ollama 未运行时一次回环连接拒绝在本机 ~2s；同一轮 `/api/config`
+        里 `check_ollama` 探 `/api/tags`、`_live_capability` 构造 LLMClient 又探
+        `/api/show`，于是冷启动白付两次。
+        """
+        import llm
+        api._ollama_check_cache.update({"ts": 0.0, "value": None})
+        llm._OLLAMA_CTX_CACHE.clear()
+        llm._OLLAMA_CTX_FAIL_CACHE.clear()
+        llm._OLLAMA_UNREACHABLE.clear()
+        self.addCleanup(llm._OLLAMA_CTX_CACHE.clear)
+        self.addCleanup(llm._OLLAMA_CTX_FAIL_CACHE.clear)
+
+        class _Down:
+            def open(self, *_a, **_k):
+                raise OSError("refused")
+
+        with patch.object(api, "_ollama_no_proxy", _Down()):
+            api.check_ollama(force=True)
+        calls = []
+
+        class _Boom:
+            def open(self, *_a, **_k):
+                calls.append(1)
+                raise OSError("不该再探")
+
+        with patch("llm.urllib.request.build_opener", return_value=_Boom()):
+            got = llm.probe_ollama_context("zz-shared:1b", api.OLLAMA_BASE)
+        self.assertIsNone(got)
+        self.assertEqual(calls, [],
+                         "check_ollama 已判定不可达，LLMClient 又重付了一次 /api/show 超时")
 
 
 if __name__ == "__main__":
