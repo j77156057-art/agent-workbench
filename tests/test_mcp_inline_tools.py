@@ -464,5 +464,44 @@ class AgentIntegrationCases(_BridgeCase):
         self.assertEqual(instance.mcp_inline["added"], [])
 
 
+class InlineToolsUiWiringTests(unittest.TestCase):
+    """Wave10 留下的 UI 缺口：设置页要能直接勾选 inline_tools。
+
+    后端 `mcp_bridge` 早就会把打了 `inline_tools: true` 且启用的连接器工具
+    投影进助手工具表，但设置页此前没有这个开关，用户只能手改项目状态配置文件。
+    """
+
+    def test_settings_view_exposes_the_inline_tools_toggle(self):
+        path = os.path.join(ROOT, "frontend", "src", "workbench", "components", "SettingsView.vue")
+        with open(path, encoding="utf-8") as handle:
+            source = handle.read()
+        self.assertIn("inline_tools", source, "设置页没有 inline_tools 开关")
+        self.assertIn("toggleInlineTools", source, "设置页缺少切换 inline_tools 的处理函数")
+        self.assertIn("mcpApi.save(", source, "切换后必须调保存接口落盘")
+
+    def test_api_type_declares_inline_tools(self):
+        path = os.path.join(ROOT, "frontend", "src", "workbench", "api", "mcp.ts")
+        with open(path, encoding="utf-8") as handle:
+            source = handle.read()
+        self.assertIn("inline_tools?: boolean", source, "McpServer 类型缺 inline_tools 字段")
+
+    def test_saving_inline_tools_round_trips_through_server_configs(self):
+        import mcp_client
+        tmp = tempfile.mkdtemp(prefix="docmind_inline_ui_")
+        try:
+            mcp_client.save_server(tmp, "demo", {
+                "transport": "http", "url": "http://127.0.0.1:1/mcp",
+                "enabled": True, "inline_tools": True,
+            })
+            cfg = {s["key"]: s for s in mcp_client.server_configs(tmp)}["demo"]
+            self.assertIs(cfg.get("inline_tools"), True)
+            # 再关掉同样要落盘（UI 取消勾选走同一条 save 路径）
+            mcp_client.save_server(tmp, "demo", {**cfg, "inline_tools": False})
+            cfg = {s["key"]: s for s in mcp_client.server_configs(tmp)}["demo"]
+            self.assertIs(cfg.get("inline_tools"), False)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+
 if __name__ == "__main__":
     unittest.main()

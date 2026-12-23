@@ -605,6 +605,7 @@ const mcpForm = ref({ key: '', label: '', transport: 'stdio' as 'stdio' | 'http'
 const mcpAdding = ref(false)
 const mcpCapabilities = ref<{ active: Record<string, McpCapabilityCandidate>; pending: Record<string, McpCapabilityCandidate> }>({ active: {}, pending: {} })
 const mcpDiscovering = ref('')
+const mcpInlineBusy = ref('')
 const mcpWebLearn = ref(true)
 const mcpSearch = ref('')
 const mcpSearching = ref(false)
@@ -950,6 +951,30 @@ async function loadMcp() {
     mcpError.value = (e as { message?: string }).message || '读取 MCP 失败'
   } finally {
     mcpLoading.value = false
+  }
+}
+
+async function toggleInlineTools(s: McpServer, on: boolean) {
+  if (mcpInlineBusy.value) return
+  mcpInlineBusy.value = s.key
+  mcpError.value = ''
+  try {
+    // 以现有配置为底只改 inline_tools：save 是全量覆盖，漏字段会丢掉 command/env 等。
+    const config: Record<string, unknown> = { ...(s as unknown as Record<string, unknown>) }
+    delete config.key
+    delete config.label
+    delete config.help
+    delete config.config_error
+    config.inline_tools = on
+    const r = await mcpApi.save(s.key, config)
+    if (!r.ok) { mcpError.value = r.error || '保存工具内联设置失败'; return }
+    await loadMcp()
+    notifyMcp(on ? `已开启「${s.label || s.key}」的工具内联`
+      : `已关闭「${s.label || s.key}」的工具内联`)
+  } catch (e) {
+    mcpError.value = (e as { message?: string }).message || '保存工具内联设置失败'
+  } finally {
+    mcpInlineBusy.value = ''
   }
 }
 
@@ -2107,6 +2132,17 @@ async function powerAction(action: 'on' | 'off') {
                 <div class="sv-list-main">
                   <span class="sv-list-name">{{ s.label || s.key }}</span>
                   <span class="sv-list-sub">{{ s.transport }}{{ s.enabled ? ' · 已启用' : ' · 未启用' }} · {{ (mcpCapabilities.active[s.key]?.domain || s.engine || '未发现能力') }}</span>
+                  <label class="sv-inline-toggle" :title="s.inline_tools
+                    ? '已把该连接器的工具直接挂给助手；取消勾选则退回 dev_mcp_call 间接调用'
+                    : '勾选后把该连接器的工具直接挂给助手（内联工具），助手无需先查再猜参数'">
+                    <input
+                      type="checkbox"
+                      :checked="!!s.inline_tools"
+                      :disabled="mcpInlineBusy === s.key"
+                      @change="toggleInlineTools(s, ($event.target as HTMLInputElement).checked)"
+                    />
+                    <span>工具内联（直接挂给助手）</span>
+                  </label>
                 </div>
                 <div class="sv-row-actions">
                   <button class="sv-mini" :disabled="mcpDiscovering === s.key || !s.enabled" @click="discoverMcp(s.key)">{{ mcpDiscovering === s.key ? '发现中…' : '发现能力' }}</button>
@@ -2831,6 +2867,8 @@ async function powerAction(action: 'on' | 'off') {
 .sv-source-list { display: flex; flex-direction: column; gap: 4px; overflow-wrap: anywhere; }
 .sv-source-list a { color: var(--accent); }
 .sv-list-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.sv-inline-toggle { display: inline-flex; align-items: center; gap: 6px; margin-top: 2px; font-size: var(--fs-cap); color: var(--text-muted); cursor: pointer; }
+.sv-inline-toggle input { width: 14px; height: 14px; flex: none; }
 .sv-list-name { font-size: var(--fs-md); font-weight: 600; }
 .sv-list-sub { font-size: var(--fs-cap); color: var(--text-faint); }
 .sv-memory-list { margin-top: 12px; border-top: 1px solid var(--border); }

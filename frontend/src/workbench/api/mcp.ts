@@ -11,6 +11,8 @@ export interface McpServer {
   args?: string[]
   url?: string
   enabled: boolean
+  /** 把该连接器的工具直接投影进助手工具表（mcp_bridge），默认关闭。 */
+  inline_tools?: boolean
   help?: string
   config_error?: string
 }
