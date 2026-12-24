@@ -20,6 +20,8 @@ import './memory-inspector-tokens.css'
 // 放在最后 import：同名规则下后者胜（要盖过 shared/markdown.css 的答案排版）。
 import './chat-ink.css'
 import './skins-moyu.css'
+// Workbench polish aligned with the refreshed ask surface.
+import './workbench-redesign.css'
 import { applyPalette, loadPalette } from './palette'
 // 用户自备字体（2026-11-20）：偏好同步落到 :root（首帧就对），字体文件异步注册。
 import { applyFontPrefs, restoreUserFonts } from './userFonts'

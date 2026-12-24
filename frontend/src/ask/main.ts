@@ -34,6 +34,8 @@ import '../shared/ui-v2.css'
 // 必须放在最后 import：问答页组件的 scoped 样式是运行时注入的，晚于这里的
 // 静态 CSS —— 靠 #app 前缀的特异度（1,1,0）压过 scoped（0,2,0），不靠顺序。
 import './ask-ink.css'
+// Ask home visual refresh. Kept last so its layout rules win over legacy theme layers.
+import './ask-redesign.css'
 import { applyStoredSkin, applySkin, onSkinChange } from '../workbench/skins'
 // 用户自备字体（与工作台共用同一份偏好与字体库，2026-11-20）
 import { applyFontPrefs, restoreUserFonts } from '../workbench/userFonts'

@@ -231,6 +231,7 @@ function deriveFollowups(text: string): string[] {
 const guidance = computed(() => config.value?.ollama_status?.guidance || '')
 // 后端已把「挡住对话」和「仅检索降级」分开；这里据此选横幅语气。
 const guidanceBlocks = computed(() => config.value?.ollama_status?.blocks_conversation === true)
+const backendOnline = ref<boolean | null>(null)
 const canSend = computed(() => !historyLoading.value && !gateBlocking.value
   && (draft.value.trim().length > 0 || pendingImages.value.length > 0))
 
@@ -288,7 +289,7 @@ const currentProject = computed(() =>
   projects.value.find((p) => p.project_id === currentPid.value) || null,
 )
 const workspaceLabel = computed(() =>
-  demoMode.value ? '示例游戏项目' : currentProject.value?.name || '未选择项目',
+  demoMode.value ? '示例游戏项目' : currentProject.value?.name || (currentPid.value ? '本地项目' : '未选择项目'),
 )
 const workspaceRoot = computed(() => currentProject.value?.root || '')
 const documents = computed(() => config.value?.ingested_files || [])
@@ -474,6 +475,14 @@ async function reloadAll() {
 }
 
 function setupDemoSidebar() {
+  // Sample project/model values are only valid in the explicitly requested demo mode.
+  // A disconnected service must remain an honest empty/offline state.
+  if (!demoMode.value) {
+    currentPid.value = getProjectId()
+    projects.value = []
+    config.value = null
+    return
+  }
   currentPid.value = 'demo'
   projects.value = [{ project_id: 'demo', root: 'D:/Games/MyGame', name: '示例游戏项目' }]
   config.value = {
@@ -898,6 +907,7 @@ onMounted(async () => {
   // 问答页不再展示显存，该轮询与可见性恢复钩子一并删掉。
 
   const online = await probeBackend()
+  backendOnline.value = online
   if (demoMode.value || !online) {
     setupDemoSidebar()
     return
@@ -985,7 +995,10 @@ onMounted(async () => {
       </header>
 
       <div v-if="demoMode" class="banner info">
-        示例演示模式：当前未连接本地 Agent 工作台 服务，以下回答为演示数据。启动本机服务后刷新即可使用真实问答。
+        当前为明确启用的演示模式，示例项目与回答不代表你的本地工作区。
+      </div>
+      <div v-else-if="backendOnline === false" class="banner warn" role="status">
+        未连接到 DocMind 本地服务。工作区数据、知识检索和模型问答暂不可用，启动服务后刷新此页即可恢复。
       </div>
       <!-- 只有「对话模型」不可用才用告警语气。仅检索不可用时用 info：
            embedding_provider 默认就是 ollama，若一律弹黄色横幅，云端对话用户
@@ -998,12 +1011,64 @@ onMounted(async () => {
       <div class="chat-stage">
         <div ref="scrollEl" class="chat-scroll" @scroll="onScroll">
           <div class="chat-col" :class="{ 'is-welcome': !messages.length }">
-          <div v-if="!messages.length" class="home-layout">
+          <div v-if="!messages.length" class="home-layout home-dashboard">
             <section class="welcome" aria-labelledby="welcome-title">
-              <div class="welcome-eyebrow">项目知识问答</div>
-              <h2 id="welcome-title" class="welcome-title">把问题，变成可核验的答案。</h2>
-              <p class="welcome-desc">基于当前项目的代码与资料作答，推理轨迹和最终答案分区呈现，让每个结论都有迹可循。</p>
-              <div class="suggestions">
+              <div class="dashboard-header">
+                <div class="dashboard-heading">
+                  <div class="dashboard-breadcrumb"><span>工作区</span><span aria-hidden="true">/</span><span>{{ workspaceLabel }}</span></div>
+                  <h2 id="welcome-title" class="welcome-title">项目问答</h2>
+                  <p class="welcome-desc" :title="workspaceRoot">{{ workspaceRoot || '尚未关联本地项目目录' }}</p>
+                </div>
+                <div class="dashboard-actions">
+                  <span class="dashboard-state" :class="{ 'is-demo': demoMode, 'is-offline': backendOnline === false, 'is-alert': !!guidance, 'is-ready': backendOnline && !guidance && docCount > 0 }">
+                    <span class="project-state-dot" aria-hidden="true"></span>
+                    {{ demoMode ? '演示环境' : backendOnline === null ? '正在检查服务' : backendOnline === false ? '服务未连接' : guidanceBlocks ? '对话服务需检查' : guidance ? '检索需检查' : docCount ? '资料可用' : '等待资料' }}
+                  </span>
+                  <button class="dashboard-new" type="button" @click="textareaEl?.focus()">
+                    <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M10 4v12M4 10h12"/></svg>
+                    新建提问
+                  </button>
+                </div>
+              </div>
+              <div class="workspace-stats" aria-label="当前项目状态">
+                <div class="workspace-stat">
+                  <span class="stat-label">知识资料</span>
+                  <strong>{{ docCount }}</strong>
+                  <span class="stat-note">{{ docCount ? '份资料可用于问答' : '等待添加资料' }}</span>
+                </div>
+                <div class="workspace-stat">
+                  <span class="stat-label">历史会话</span>
+                  <strong>{{ sessionItems.length }}</strong>
+                  <span class="stat-note">可继续之前的工作</span>
+                </div>
+                <div class="workspace-stat">
+                  <span class="stat-label">当前模型</span>
+                  <strong class="stat-model" :title="modelName">{{ modelName }}</strong>
+                  <span class="stat-note">{{ demoMode ? '演示环境' : backendOnline === null ? '正在检查' : backendOnline === false ? '服务未连接' : guidanceBlocks ? '连接状态需检查' : guidance ? '检索状态需检查' : '对话服务' }}</span>
+                </div>
+              </div>
+
+              <section class="recent-work" aria-labelledby="recent-work-title">
+                <header class="dashboard-section-head">
+                  <div><h3 id="recent-work-title">最近的对话</h3><p>回到项目里正在推进的事情</p></div>
+                  <button v-if="sessionItems.length" class="text-action" type="button" @click="sidebarOpen = true">查看全部 <span aria-hidden="true">→</span></button>
+                </header>
+                <div v-if="sessionItems.length" class="recent-session-list">
+                  <button v-for="s in sessionItems.slice(0, 3)" :key="s.session_id" class="recent-session" type="button" @click="selectSidebarSession(s.session_id)">
+                    <span class="session-file-icon" aria-hidden="true"><svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 2.5h6l4 4v11H5zM11 2.5v4h4M7.5 11h5M7.5 14h3"/></svg></span>
+                    <span class="recent-session-copy"><strong>{{ s.title || s.preview || '未命名对话' }}</strong><small>{{ s.preview || '继续查看这段项目问答' }}</small></span>
+                    <span class="session-turns">{{ s.turns || 0 }} 轮</span>
+                    <svg class="recent-session-arrow" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8h9M8 4l4 4-4 4"/></svg>
+                  </button>
+                </div>
+                <div v-else class="recent-empty">
+                  <span class="empty-mark" aria-hidden="true"><svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11.5a8 8 0 0 1-8 8H5l-3 2 1.8-5A8 8 0 1 1 20 11.5Z"/><path d="M8 10h8M8 14h5"/></svg></span>
+                  <div><strong>还没有项目对话</strong><p>从下方输入问题，第一轮对话会保存在这里。</p></div>
+                </div>
+              </section>
+
+              <div class="capability-heading"><span>开始一个常见任务</span><span>也可以直接在下方输入问题</span></div>
+              <div class="suggestions capability-grid">
                 <button v-for="s in SUGGESTIONS" :key="s.title" class="suggestion" type="button" @click="useCapability(s.prompt)">
                   <svg class="suggestion-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                     <path v-if="s.icon === 'code'" d="m8 7-5 5 5 5m8-10 5 5-5 5m-3-13-2 16"/>
@@ -1011,9 +1076,7 @@ onMounted(async () => {
                     <path v-else d="M4 4h16v16H4zM8 9l3 3-3 3m5 0h3"/>
                   </svg>
                   <span class="suggestion-copy"><strong>{{ s.title }}</strong><span>{{ s.hint }}</span></span>
-                  <span class="suggestion-arrow" aria-hidden="true">
-                    <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10 10 4M4.6 4H10v5.4"/></svg>
-                  </span>
+                  <span class="suggestion-arrow" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8h9M8 4l4 4-4 4"/></svg></span>
                 </button>
               </div>
             </section>

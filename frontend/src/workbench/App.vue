@@ -1072,13 +1072,13 @@ onBeforeUnmount(() => {
       <!-- 收起态窄条（仅固定布局）：整条都是按钮，点一下展开。
            FileTree 用 v-show 保持挂载，目录展开状态不会因收起而丢。 -->
       <button
-        v-if="tree && railCollapsedActive"
+        v-if="(tree || demoMode) && railCollapsedActive"
         ref="railRestoreBtn"
         class="wb-rail-restore"
         type="button"
-        title="展开资源管理器"
-        aria-label="展开资源管理器"
-        aria-expanded="false"
+        title="打开资源管理器"
+        aria-label="打开资源管理器"
+        :aria-expanded="mobileWorkbench ? mobileRailOpen : false"
         @click="toggleRailCollapsed"
       >
         <svg width="13" height="13" viewBox="0 0 13 13" aria-hidden="true">
@@ -1109,7 +1109,7 @@ onBeforeUnmount(() => {
         @keydown.right.prevent="nudgeRail(16)"
       />
 
-      <aside v-else-if="demoMode" class="wb-sidebar wb-demo-side">
+      <aside v-else-if="demoMode" v-show="!runtimeResident && !railCollapsedActive" class="wb-sidebar wb-demo-side" :aria-hidden="railCollapsedActive">
         <div class="wb-demo-side-note">项目文件（示例）</div>
         <ul>
           <li class="wb-demo-dir">📁 assets</li>

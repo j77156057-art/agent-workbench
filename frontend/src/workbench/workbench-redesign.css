@@ -1,0 +1,257 @@
+/* Shared visual language with the ask page, applied to the dense workbench. */
+#app {
+  --wb-accent: #3b8a76;
+  --wb-soft-line: color-mix(in srgb, var(--ink) 10%, transparent);
+  --sh-hard: var(--mi-shadow-control);
+  --sh-hard-sm: var(--mi-shadow-control);
+  --sh-hard-lg: var(--mi-shadow-pop);
+}
+#app .wb-topbar {
+  min-height: 68px;
+  padding-inline: 22px;
+  border-bottom: 1px solid var(--wb-soft-line);
+  background: var(--bg-raised);
+  box-shadow: 0 5px 20px color-mix(in srgb, var(--ink) 5%, transparent);
+}
+#app .wb-brand-name { font-size: 15px; letter-spacing: -.025em; }
+#app .wb-proj-btn,
+#app .wb-region-pill {
+  border-radius: 9px;
+  box-shadow: none;
+}
+#app .wb-proj-btn:hover,
+#app .wb-region-pill:hover { transform: translateY(-1px); box-shadow: var(--sh-hard-sm); }
+#app .wb-main { background: var(--bg); }
+#app .ft-panel {
+  background: color-mix(in srgb, var(--bg-raised) 90%, var(--bg));
+  border-right: 1px solid var(--wb-soft-line);
+}
+#app .ft-head {
+  min-height: 74px;
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--wb-soft-line);
+}
+#app .ft-head-label { font-size: 10px; letter-spacing: .1em; }
+#app .ft-head-root { font-size: 14px; letter-spacing: -.02em; }
+#app .ft-body { padding: 10px 10px 18px; }
+#app .ft-row {
+  height: 34px;
+  border-radius: 7px;
+  transition: background 140ms ease, color 140ms ease;
+}
+#app .ft-row:hover {
+  border-color: transparent;
+  box-shadow: none;
+  transform: none;
+  background: color-mix(in srgb, var(--accent) 9%, var(--bg-raised));
+}
+#app .ft-row.ft-selected {
+  border-color: color-mix(in srgb, var(--accent) 18%, transparent);
+  box-shadow: inset 2px 0 var(--accent);
+}
+#app .ft-refresh { border-width: 1px; border-radius: 7px; }
+#app .cd-dock {
+  border-top: 1px solid var(--wb-soft-line);
+  box-shadow: 0 -8px 28px color-mix(in srgb, var(--ink) 6%, transparent);
+}
+#app .cd-head { min-height: 42px; }
+#app .cd-inputbar { border-top-color: var(--wb-soft-line); }
+#app :is(.wb-topbar, .ft-panel, .cd-dock) button { transition-duration: 140ms; }
+
+@media (max-width: 820px) {
+  /* Match layout-modes' two-row mobile toolbar. The earlier 60px override
+     collapsed the search row back into the project controls. */
+  #app .wb-topbar { min-height: 108px; padding: 8px 12px; gap: 8px; flex-wrap: wrap; }
+  #app .wb-topbar .lb.wb-locate-slot { order: 3; width: 100%; flex: 1 0 100%; }
+  #app .wb-topbar .wb-proj-btn { max-width: 112px; }
+  #app .wb-topbar .wb-brand-name em { display: none; }
+  #app .wb-topbar .wb-topbar-right { gap: 4px; }
+  #app .wb-topbar .wb-ask-link { display: none; }
+  #app .ft-panel { border-right: 1px solid var(--wb-soft-line); }
+}
+
+@media (max-width: 640px) {
+  #app .wb-shell > .wb-demo-banner {
+    align-items: flex-start;
+    justify-content: flex-start;
+    gap: 4px 8px;
+    padding: 8px 12px;
+    font-size: 11px;
+  }
+  #app .wb-shell > .wb-demo-banner b { flex: 0 0 auto; white-space: nowrap; }
+  #app .wb-shell > .wb-demo-banner span { min-width: 0; flex: 1 1 240px; }
+  /* Demo tree is a separate branch from FileTree, so give it the same drawer
+     geometry while App.vue controls whether it is mounted in the rail or hidden. */
+  html[data-layout] #app .wb-body > .wb-demo-side {
+    position: absolute;
+    inset: 0 auto 0 0;
+    width: min(300px, calc(100vw - 48px));
+    max-width: none;
+    z-index: 32;
+    box-shadow: var(--modal-shadow);
+  }
+  html[data-layout] #app .wb-body > .wb-rail-restore {
+    flex: 0 0 36px;
+    width: 36px;
+    z-index: 2;
+  }
+}
+
+/* Compact overview labels stay readable on laptop and phone. */
+#app .ov-page-head h1 { font-size: clamp(22px, 2.1vw, 29px); }
+#app .ov-page-head p { font-size: 13px; }
+#app .ov-section-head h2,
+#app .ov-tool-copy b { font-size: 13px; }
+#app .ov-section-head > span,
+#app .ov-tool-copy small,
+#app .ov-recent-dir,
+#app .ov-task-status { font-size: 11px; }
+#app .ov-task-title,
+#app .ov-recent-name { font-size: 12px; }
+@media (prefers-reduced-motion: reduce) {
+  #app .ft-row,
+  #app .wb-proj-btn,
+  #app .wb-region-pill { transition: none; }
+}
+
+/* Project overview */
+#app .ov {
+  background: color-mix(in srgb, var(--bg) 91%, var(--ink));
+}
+#app .ov-inner { width: min(100%, 1240px); padding: 32px clamp(22px, 3.1vw, 42px) 40px; gap: 18px; }
+#app .ov-page-head { align-items: flex-end; padding-bottom: 6px; }
+#app .ov-eyebrow { margin-bottom: 7px; font-size: 10px; letter-spacing: .06em; }
+#app .ov-page-head h1 { font-size: clamp(26px, 2.5vw, 34px); font-weight: 680; letter-spacing: -.045em; }
+#app .ov-page-head p { margin-top: 6px; font-size: 12px; }
+#app .ov-primary {
+  min-height: 38px;
+  padding-inline: 15px;
+  border: 1px solid color-mix(in srgb, var(--accent) 75%, var(--ink));
+  border-radius: 8px;
+  box-shadow: var(--mi-shadow-control);
+  font-size: 11px;
+  font-weight: 650;
+}
+#app .ov-alert { border-radius: 8px; padding: 11px 14px; font-size: 11px; }
+#app .ov-grid { grid-template-columns: minmax(0, 1fr) 300px; gap: 14px; }
+#app .ov-panel {
+  border-color: color-mix(in srgb, var(--ink) 10%, transparent);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--bg-raised) 94%, var(--bg));
+  box-shadow: 0 6px 20px color-mix(in srgb, var(--ink) 5%, transparent);
+}
+#app .ov-work { padding: 21px 22px; }
+#app .ov-section + .ov-section { margin-top: 19px; padding-top: 16px; border-top-color: var(--wb-soft-line); }
+#app .ov-section-head { margin-bottom: 7px; }
+#app .ov-section-head h2 { font-size: 11px; font-weight: 700; letter-spacing: .01em; }
+#app .ov-section-head > span { font-size: 9px; }
+#app .ov-empty { min-height: 145px; }
+#app .ov-empty-mark { width: 38px; height: 38px; border-radius: 9px; background: color-mix(in srgb, var(--accent) 6%, var(--bg-raised)); }
+#app .ov-empty h2 { font-size: 16px; font-weight: 650; letter-spacing: -.025em; }
+#app .ov-empty p { max-width: 460px; font-size: 11px; line-height: 1.8; }
+#app .ov-cta { min-height: 36px; border-radius: 8px; font-size: 11px; font-weight: 650; }
+#app .ov-task { min-height: 39px; border-bottom-color: var(--wb-soft-line); font-size: 11px; }
+#app .ov-task-dot { width: 6px; height: 6px; background: var(--accent); }
+#app .ov-task-status { font-size: 9px; }
+#app .ov-recent-item { min-height: 48px; border-radius: 7px; padding-inline: 9px; }
+#app .ov-recent-name { font-size: 11px; font-weight: 550; }
+#app .ov-recent-dir { font-size: 9px; opacity: .8; }
+#app .ov-tools { padding: 14px; }
+#app .ov-tools .ov-section-head { padding: 5px 8px 8px; }
+#app .ov-tool { min-height: 63px; border-radius: 8px; padding-inline: 9px; }
+#app .ov-tool + .ov-tool { border-top-color: var(--wb-soft-line); }
+#app .ov-tool:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 6%, var(--bg-raised)); }
+#app .ov-tool-glyph { color: var(--accent-text); }
+#app .ov-tool-copy b { font-size: 11px; font-weight: 600; }
+#app .ov-tool-copy small { font-size: 9px; }
+
+/* Docked assistant and settings share the same restrained surfaces. */
+#app .cd-dock {
+  border-top: 1px solid color-mix(in srgb, var(--ink) 12%, transparent);
+  border-radius: 14px 14px 0 0;
+  background: color-mix(in srgb, var(--bg-raised) 96%, var(--bg));
+  box-shadow: 0 -10px 32px color-mix(in srgb, var(--ink) 6%, transparent);
+}
+#app .cd-head {
+  height: 44px;
+  border-bottom-color: color-mix(in srgb, var(--ink) 8%, transparent);
+  background: transparent;
+}
+#app .cd-head-toggle { min-height: 42px; border-radius: 8px; }
+#app .cd-title { font-size: 11px; font-weight: 650; letter-spacing: -.01em; }
+#app .cd-statusbar { min-height: 27px; border-bottom-color: color-mix(in srgb, var(--ink) 7%, transparent); }
+#app .cd-body { padding: 12px 18px 8px; }
+#app .cd-empty { padding: 14px 8px; }
+#app .cd-empty-hint { font-size: 11px; }
+#app .cd-msg { margin-bottom: 15px; }
+#app .cd-user-bubble { border-radius: 11px 11px 3px 11px; }
+#app .cd-inputbar {
+  border-top: 1px solid color-mix(in srgb, var(--ink) 9%, transparent);
+  background: color-mix(in srgb, var(--bg-raised) 97%, var(--bg));
+}
+#app .cd-send { border-radius: 8px; box-shadow: var(--mi-shadow-control); }
+#app .sv-box {
+  width: min(920px, calc(100vw - 40px));
+  height: min(790px, 84vh);
+  border-color: color-mix(in srgb, var(--ink) 12%, transparent);
+  border-radius: 15px;
+  box-shadow: var(--mi-shadow-pop);
+}
+#app .sv-head { min-height: 60px; padding: 15px 20px; }
+#app .sv-title { font-size: 16px; font-weight: 650; letter-spacing: -.025em; }
+#app .sv-nav { width: 190px; padding: 14px 10px; background: color-mix(in srgb, var(--bg-selected) 48%, var(--bg)); }
+#app .sv-nav-item { min-height: 39px; border-radius: 7px; padding-inline: 12px; font-size: 11px; }
+#app .sv-nav-item.on { border-color: transparent; box-shadow: inset 2px 0 var(--accent); }
+#app .sv-content { padding: 22px 25px; }
+#app .sv-h4 { font-size: 14px; font-weight: 650; letter-spacing: -.02em; }
+#app .sv-sub,
+#app .sv-field-sub { font-size: 10px; line-height: 1.65; }
+#app .sv-btn,
+#app .sv-input,
+#app .sv-layout,
+#app .sv-mat,
+#app .sv-list-item { border-radius: 8px; }
+#app .sv-btn { min-height: 35px; font-size: 10px; }
+#app .sv-input { min-height: 37px; font-size: 11px; }
+
+@media (max-width: 920px) {
+  #app .ov-inner { padding-inline: 22px; }
+  #app .ov-grid { grid-template-columns: minmax(0, 1fr); }
+  #app .ov-tools { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); padding: 9px; }
+  #app .ov-tools .ov-section-head { grid-column: 1 / -1; }
+  #app .ov-tool { align-items: flex-start; padding: 10px 8px; }
+  #app .ov-tool + .ov-tool { border-top: 0; border-left: 1px solid var(--wb-soft-line); }
+  #app .ov-tool-arrow { display: none; }
+}
+@media (max-width: 600px) {
+  #app .ov-inner { padding: 18px 14px 28px; gap: 14px; }
+  #app .ov-page-head { align-items: flex-start; }
+  #app .ov-work { padding: 16px; }
+  #app .ov-tools { grid-template-columns: minmax(0, 1fr); }
+  #app .ov-tool + .ov-tool { border-left: 0; border-top: 1px solid var(--wb-soft-line); }
+  #app .sv-box { width: calc(100vw - 20px); height: min(86vh, 800px); }
+  #app .sv-body { flex-direction: column; }
+  #app .sv-nav { width: 100%; flex-direction: row; overflow-x: auto; border-right: 0; border-bottom: 1px solid var(--border); }
+  #app .sv-nav-item { flex: 0 0 auto; width: auto; }
+  #app .sv-content { padding: 16px; }
+}
+
+/* The explorer takes part of the viewport, so adapt the overview to its own
+   width instead of relying only on window breakpoints. */
+@container (max-width: 760px) {
+  #app .ov-inner { padding-inline: 18px; }
+  #app .ov-grid { grid-template-columns: minmax(0, 1fr); }
+  #app .ov-tools { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); padding: 9px; }
+  #app .ov-tools .ov-section-head { grid-column: 1 / -1; }
+  #app .ov-tool { align-items: flex-start; flex: none; min-width: 0; padding: 10px 8px; }
+  #app .ov-tool + .ov-tool { border-top: 0; border-left: 1px solid var(--wb-soft-line); }
+  #app .ov-tool-arrow { display: none; }
+  #app .ov-tool-copy { overflow-wrap: anywhere; }
+  #app .ov-tool-copy b { font-size: 12px; }
+  #app .ov-tool-copy small { font-size: 10px; }
+}
+@container (max-width: 520px) {
+  #app .ov-tools { grid-template-columns: minmax(0, 1fr); }
+  #app .ov-tool { align-items: center; min-height: 52px; }
+  #app .ov-tool + .ov-tool { border-top: 1px solid var(--wb-soft-line); border-left: 0; }
+}

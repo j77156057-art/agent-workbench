@@ -111,6 +111,7 @@ onLayoutChange((k) => { layout.value = k })
 
 const loading = ref(false)
 const errorMsg = ref('')
+const configLoadError = ref('')
 const savedMsg = ref('')
 
 // ---------------- 长期记忆与用户画像 ----------------
@@ -354,12 +355,20 @@ async function resetUsageSpent() {
 // ---------------- 网络搜索 / URL 获取 ----------------
 const cfg = ref<SettingsConfigInfo & ModelConfigInfo | null>(null)
 const currentModelSummary = computed(() => {
-  if (!cfg.value) return '正在读取配置'
+  if (!cfg.value) {
+    if (loading.value) return '正在读取配置'
+    if (configLoadError.value) return '配置暂不可用'
+    return '尚未加载配置'
+  }
   const provider = cfg.value.provider_meta?.[cfg.value.llm_provider]?.label || cfg.value.llm_provider
   return `${provider} · ${cfg.value.llm_model || '默认模型'}`
 })
 const currentModelStatus = computed(() => {
-  if (!cfg.value) return { label: '读取中', tone: 'muted' }
+  if (!cfg.value) {
+    if (loading.value) return { label: '读取中', tone: 'muted' }
+    if (configLoadError.value) return { label: '读取失败', tone: 'bad' }
+    return { label: '未加载', tone: 'muted' }
+  }
   const meta = cfg.value.provider_meta?.[cfg.value.llm_provider]
   if (meta?.needs_key && !cfg.value.has_key) return { label: '缺少凭证', tone: 'bad' }
   if (cfg.value.ollama_status?.blocks_conversation) return { label: '对话不可用', tone: 'bad' }
@@ -686,6 +695,7 @@ function removeAgent(id: string) {
 async function loadConfig() {
   if (!props.visible) return
   loading.value = true
+  configLoadError.value = ''
   errorMsg.value = ''
   try {
     const c = await settingsApi.get()
@@ -705,7 +715,8 @@ async function loadConfig() {
     memorySemantic.value = !!mem.memory_semantic
     memoryCheckInterval.value = Number(mem.memory_check_interval_minutes || 0)
   } catch (e) {
-    errorMsg.value = (e as { message?: string }).message || '读取配置失败'
+    configLoadError.value = (e as { message?: string }).message || '读取配置失败'
+    errorMsg.value = configLoadError.value
   } finally {
     loading.value = false
   }
@@ -1666,6 +1677,7 @@ async function powerAction(action: 'on' | 'off') {
           <span class="sv-context-label">当前对话模型</span>
           <strong>{{ currentModelSummary }}</strong>
           <span class="sv-context-status" :class="currentModelStatus.tone">{{ currentModelStatus.label }}</span>
+          <button v-if="configLoadError" type="button" class="sv-mini" :disabled="loading" @click="loadConfig">重试</button>
         </div>
         <button class="sv-x" @click="close" title="关闭">×</button>
       </div>

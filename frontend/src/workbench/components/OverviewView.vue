@@ -134,8 +134,34 @@ function showChanges() {
           </template>
           <template v-else-if="!hasRecentWork">
             <div class="ov-empty">
-              <h2>还没有最近工作</h2>
-              <p>打开的文件和最近任务会出现在这里，方便你快速回到上次的位置。</p>
+              <div class="ov-first-copy">
+                <span class="ov-first-mark" aria-hidden="true">
+                  <svg width="19" height="19" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M4 3.5h8l4 4v9H4zM12 3.5v4h4M7 11h6M7 14h4" />
+                  </svg>
+                </span>
+                <div>
+                  <h2>从项目上下文开始</h2>
+                  <p>最近工作会自动保存在这里。先选一个方向，AI 会结合当前项目代码回答并附上文件依据。</p>
+                </div>
+              </div>
+              <div class="ov-first-actions" aria-label="开始项目分析">
+                <button type="button" class="ov-first-action" @click="focusChat('请梳理当前项目的目录结构，指出入口文件、核心模块和主要依赖，并引用对应文件。')">
+                  <span class="ov-first-index">01</span>
+                  <span class="ov-first-label"><strong>了解项目结构</strong><small>入口、目录与核心模块</small></span>
+                  <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8h9M8 4l4 4-4 4" /></svg>
+                </button>
+                <button type="button" class="ov-first-action" @click="focusChat('请从当前项目中找到主要运行流程，按调用顺序解释它如何工作，并引用关键文件和行号。')">
+                  <span class="ov-first-index">02</span>
+                  <span class="ov-first-label"><strong>追踪关键流程</strong><small>从入口到主要调用链</small></span>
+                  <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8h9M8 4l4 4-4 4" /></svg>
+                </button>
+                <button type="button" class="ov-first-action" @click="focusChat('请基于当前项目代码找出最值得优先检查的三个风险点，说明影响并引用文件位置。')">
+                  <span class="ov-first-index">03</span>
+                  <span class="ov-first-label"><strong>检查潜在风险</strong><small>结合代码依据说明影响</small></span>
+                  <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8h9M8 4l4 4-4 4" /></svg>
+                </button>
+              </div>
             </div>
           </template>
           <template v-else>
@@ -296,6 +322,20 @@ function showChanges() {
 .ov-empty-mark { display: grid; place-items: center; width: 38px; height: 38px; margin-bottom: 12px; border: 1px solid var(--border); color: var(--text-muted); }
 .ov-empty h2 { margin: 0; font-size: var(--fs-h3); font-weight: 600; line-height: 1.5; }
 .ov-empty p { max-width: 520px; margin: 8px 0 0; color: var(--text-muted); font-size: var(--fs-md); line-height: 1.7; }
+.ov-first-copy { display: flex; align-items: flex-start; gap: 12px; }
+.ov-first-mark { display: grid; place-items: center; flex: 0 0 auto; width: 34px; height: 34px; border: 1px solid color-mix(in srgb, var(--accent) 22%, var(--border)); border-radius: 8px; background: color-mix(in srgb, var(--accent) 7%, var(--bg-raised)); color: var(--accent-text); }
+.ov-first-copy h2 { font-size: 14px; letter-spacing: -.015em; }
+.ov-first-copy p { max-width: 650px; margin-top: 3px; font-size: 11px; line-height: 1.65; }
+.ov-first-actions { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-top: 17px; }
+.ov-first-action { min-width: 0; min-height: 57px; display: grid; grid-template-columns: 24px minmax(0, 1fr) 14px; align-items: center; gap: 8px; padding: 9px 10px; border: 1px solid var(--border); border-radius: 8px; background: color-mix(in srgb, var(--bg-raised) 70%, var(--bg)); color: var(--text); text-align: left; cursor: pointer; transition: border-color .15s ease, background .15s ease, transform .15s ease; }
+.ov-first-action:hover { border-color: color-mix(in srgb, var(--accent) 32%, var(--border)); background: color-mix(in srgb, var(--accent) 5%, var(--bg-raised)); transform: translateY(-1px); }
+.ov-first-action:focus-visible { outline: 2px solid var(--accent-text); outline-offset: 2px; }
+.ov-first-index { color: var(--accent-text); font: 10px/1 var(--font-mono); }
+.ov-first-label { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.ov-first-label strong { overflow: hidden; font-size: 10px; font-weight: 650; text-overflow: ellipsis; white-space: nowrap; }
+.ov-first-label small { overflow: hidden; color: var(--text-muted); font-size: 9px; text-overflow: ellipsis; white-space: nowrap; }
+.ov-first-action > svg { color: var(--text-faint); transition: transform .15s ease, color .15s ease; }
+.ov-first-action:hover > svg { color: var(--accent-text); transform: translateX(2px); }
 .ov-cta {
   display: inline-flex;
   align-items: center;
@@ -354,6 +394,7 @@ function showChanges() {
 .ov-primary, .ov-recent-item, .ov-tool, .ov-cta { transition: background .15s ease, color .15s ease; }
 @container (max-width: 760px) {
   .ov-grid { grid-template-columns: minmax(0, 1fr); }
+  .ov-first-action { min-height: 48px; }
   .ov-tools { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); padding: 8px; }
   .ov-tools .ov-section-head { grid-column: 1 / -1; }
   .ov-tool { align-items: flex-start; padding: 10px 8px; }
@@ -362,6 +403,7 @@ function showChanges() {
 }
 @container (max-width: 520px) {
   .ov-inner { padding: 18px 14px 28px; gap: 14px; }
+  .ov-first-actions { grid-template-columns: minmax(0, 1fr); }
   .ov-page-head { align-items: flex-start; }
   .ov-page-head h1 { font-size: var(--fs-h2); }
   .ov-page-head p { max-width: 240px; }
@@ -370,6 +412,6 @@ function showChanges() {
   .ov-tool + .ov-tool { border-left: 0; border-top: 1px solid var(--border); }
 }
 @media (prefers-reduced-motion: reduce) {
-  .ov-primary, .ov-recent-item, .ov-tool, .ov-cta, .ov-tool-arrow { transition: none; }
+  .ov-primary, .ov-recent-item, .ov-tool, .ov-cta, .ov-tool-arrow, .ov-first-action, .ov-first-action > svg { transition: none; }
 }
 </style>
