@@ -1691,14 +1691,14 @@ async function powerAction(action: 'on' | 'off') {
         <nav class="sv-nav" aria-label="设置分组">
           <span class="sv-nav-group">概览</span>
           <button type="button" class="sv-nav-item" :class="{ on: tab === 'usage' }" :aria-current="tab === 'usage' ? 'page' : undefined" @click.stop="selectTab('usage')">用量与费用</button>
-          <span class="sv-nav-group">连接</span>
-          <button type="button" class="sv-nav-item" :class="{ on: tab === 'search' }" :aria-current="tab === 'search' ? 'page' : undefined" @click.stop="selectTab('search')">网络搜索</button>
-          <button type="button" class="sv-nav-item" :class="{ on: tab === 'mcp' }" :aria-current="tab === 'mcp' ? 'page' : undefined" @click.stop="selectTab('mcp')">MCP</button>
-          <span class="sv-nav-group">模型与检索</span>
+          <span class="sv-nav-group">模型与智能体</span>
           <button type="button" class="sv-nav-item" :class="{ on: tab === 'model' }" :aria-current="tab === 'model' ? 'page' : undefined" @click.stop="selectTab('model')">模型</button>
           <button type="button" class="sv-nav-item" :class="{ on: tab === 'agent' }" :aria-current="tab === 'agent' ? 'page' : undefined" @click.stop="selectTab('agent')">智能体</button>
           <button type="button" class="sv-nav-item" :class="{ on: tab === 'memory' }" :aria-current="tab === 'memory' ? 'page' : undefined" @click.stop="selectTab('memory')">记忆</button>
-          <span class="sv-nav-group">运行时</span>
+          <span class="sv-nav-group">连接与工具</span>
+          <button type="button" class="sv-nav-item" :class="{ on: tab === 'search' }" :aria-current="tab === 'search' ? 'page' : undefined" @click.stop="selectTab('search')">网络搜索</button>
+          <button type="button" class="sv-nav-item" :class="{ on: tab === 'mcp' }" :aria-current="tab === 'mcp' ? 'page' : undefined" @click.stop="selectTab('mcp')">MCP</button>
+          <span class="sv-nav-group">运行环境</span>
           <button type="button" class="sv-nav-item" :class="{ on: tab === 'runtime' }" :aria-current="tab === 'runtime' ? 'page' : undefined" @click.stop="selectTab('runtime')">运行与引擎</button>
           <span class="sv-nav-group">个性化</span>
           <button type="button" class="sv-nav-item" :class="{ on: tab === 'appearance' }" :aria-current="tab === 'appearance' ? 'page' : undefined" @click.stop="selectTab('appearance')">外观</button>
@@ -3073,8 +3073,15 @@ async function powerAction(action: 'on' | 'off') {
 .sv-context-status.warn { color: var(--amber); }
 .sv-context-status.bad { color: var(--danger); }
 .sv-context-status.muted { color: var(--text-muted); }
-.sv-nav-group { margin: 14px 12px 4px; color: var(--text-faint); font-family: var(--ui2-font-mono, var(--font-mono)); font-size: var(--fs-cap); letter-spacing: .1em; }
-.sv-nav-group:first-child { margin-top: 0; }
+.sv-nav-group {
+  display: flex; align-items: center; gap: 6px;
+  margin: 14px 12px 3px; padding-top: 11px;
+  border-top: 1px solid color-mix(in srgb, var(--border) 75%, transparent);
+  color: var(--text-faint); font-family: var(--ui2-font-mono, var(--font-mono));
+  font-size: 10px; font-weight: 600; letter-spacing: .1em; line-height: 1.5;
+  user-select: none; cursor: default;
+}
+.sv-nav-group:first-child { margin-top: 0; padding-top: 0; border-top: 0; }
 .sv-nav-item.on { border-left: 2px solid var(--accent); box-shadow: none; }
 .sv-panel :is(h4, .sv-h4) { letter-spacing: -.01em; }
 .sv-panel .sv-section-head { padding-bottom: 8px; border-bottom: 1px solid var(--border); }

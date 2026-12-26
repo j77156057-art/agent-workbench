@@ -552,6 +552,9 @@ try {
     await page.locator('.tnav-settings').click()
     await page.locator('.sv-box').waitFor()
     assert.equal((await page.locator('.sv-nav-item.on').innerText()).trim(), '外观', 'topbar gear should open full settings on the appearance tab')
+    assert.deepEqual((await page.locator('.sv-nav-group').allInnerTexts()).map(t => t.trim()), ['概览', '模型与智能体', '连接与工具', '运行环境', '个性化'], 'settings nav should expose distinct grouped sections')
+    assert.deepEqual((await page.locator('.sv-nav-item').allInnerTexts()).map(t => t.trim()), ['用量与费用', '模型', '智能体', '记忆', '网络搜索', 'MCP', '运行与引擎', '外观'], 'settings items should stay under their own groups without duplicate section names')
+    assert.equal(await page.locator('.sv-nav-group[role="button"], .sv-nav-group[tabindex]').count(), 0, 'settings group captions should not pretend to be clickable buttons')
     await page.getByRole('button', { name: '记忆', exact: true }).click()
     const memoryLink = page.locator('.sv-hint a', { hasText: '打开上下文洞察' })
     await memoryLink.waitFor()
@@ -719,9 +722,20 @@ try {
     await page.locator('.ask-subtab', { hasText: '编队' }).click()
     await page.locator('.ins-conv-fleet').waitFor()
     assert.ok((await page.locator('.ins-head-embed h2').innerText()).includes('当前对话的编队'))
-    assert.equal(await page.locator('.ins-net-main').count(), 1)
+    assert.equal(await page.locator('.ins-solo-panel').count(), 1, 'solo current conversation should use the compact main-agent summary')
+    assert.equal(await page.locator('.ins-solo-facts .ins-solo-fact').count(), 4, 'solo summary should surface the four conversation facts')
+    const soloText = await page.locator('.ins-solo-panel').innerText()
+    assert.ok(soloText.includes('平台助手') && soloText.includes('独立完成 3 轮 / 4 条消息'), 'solo summary should explain who completed the current conversation and its size')
+    assert.ok(soloText.includes('0 子 Agent · 独立完成'), 'solo summary should state there are no subagents')
+    assert.equal(await page.locator('.ins-net-main').count(), 0, 'solo current conversation should not draw an oversized one-node network')
     assert.equal(await page.locator('.ins-net-node').count(), 0, 'current conversation fleet must not include archived project subagents')
-    assert.equal(await page.locator('.ins-member-row').count(), 1, 'current conversation roster should only list its own member')
+    assert.equal(await page.locator('.ins-member-row').count(), 0, 'solo current conversation should fold the single-member roster into the summary instead of repeating it')
+    assert.equal(await page.locator('.ins-agent-detail').count(), 0, 'solo current conversation should not repeat the same main agent in a third card')
+    const soloCompose = await page.locator('.ins-compose-card').innerText()
+    assert.ok(soloCompose.includes('当前对话委派与协作') && soloCompose.includes('当前会话委派树'), 'solo right card should focus on delegation and collaboration')
+    const soloDelegation = (await page.locator('.ins-delegation-chips .ins-mini-stat').allInnerTexts()).map(t => t.replace(/\s+/g, ' ').trim())
+    assert.equal(soloDelegation.length, 3, 'solo right card should keep three compact delegation stats')
+    assert.ok(soloDelegation.some(t => t.includes('节点 1')) && soloDelegation.some(t => t.includes('待处理 0')) && soloDelegation.some(t => t.includes('告警 0')), `solo delegation stats should read node 1 / pending 0 / alerts 0: ${JSON.stringify(soloDelegation)}`)
     assert.equal(await page.locator('.ins-instance').count(), 0, 'history subagent instances must not show in current conversation scope')
     const convNote = await page.locator('.ins-conv-note').innerText()
     assert.ok(convNote.includes('不在本页指标里') && convNote.includes('项目档案里另有 3 个已归档子 Agent'), 'current fleet should explicitly park archive outside current conversation')
@@ -785,6 +799,89 @@ try {
     assert.equal(await page.locator('.ins-error-panel').count(), 0)
     report.interactions.push('运行洞察读取失败显示错误与重试，不用假数据兜底；恢复后重新加载当前对话上下文')
     await page.close()
+  }
+  // 2026-12 第七轮收尾：/trace 轨迹总览表头遮挡修复 + 窄屏卡片化 + 设置导航分组。
+  {
+    const completedRows = Array.from({ length: 13 }, (_, i) => ({
+      ts: `2026-12-26T15:${String(10 + i).padStart(2, '0')}:02`, session_id: `web-demo-${String(i + 1).padStart(2, '0')}aabbccddeeff0011`, turn_id: `turn-demo-${i + 1}`,
+      provider: 'fake', model: 'x', steps: [{ action: 'web_search', latency_ms: 60 + i, ok: true }, { action: 'read_file', latency_ms: 30 + i, ok: true }],
+      prompt_tokens: 310 + i * 10, completion_tokens: 90 + i * 4, total_tokens: 400 + i * 14, elapsed_ms: 640 + i * 20, llm_ms: 420 + i * 10, llm_calls: 1, outcome: 'completed',
+    }))
+    const traceFixture = {
+      ok: true,
+      summary: { turns: completedRows.length + 1, total_tokens: 18640, avg_elapsed_ms: 4820, aborted: 0, errors: 1 },
+      // /trace 用 slice().reverse() 展示（最新在前）；最新一条故意放末尾并带长错误，验证手机错误卡占满整行。
+      items: [
+        ...completedRows,
+        { ts: '2026-12-26T15:54:23', session_id: 'web-demo-fedcba9876543210', turn_id: 'turn-demo-error', provider: 'opencode', model: 'deepseek-v4.1-flash', steps: [], prompt_tokens: 0, completion_tokens: 0, total_tokens: 0, elapsed_ms: 82534, llm_ms: 0, llm_calls: 0, outcome: 'error', error: 'AuthenticationError: Error code: 401 - This API key has expired. Create a new API key in 0' },
+      ],
+    }
+    const routeTrace = async (page) => {
+      await page.route('**/api/trace**', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(traceFixture) }))
+    }
+    const watchTrace = (page) => page.on('pageerror', e => report.errors.push(e.message))
+    // 桌面：表头相对 .table-scroll 正常吸附，绝不压到首行
+    const td = await browser.newPage({ viewport: { width: 1600, height: 1000 }, reducedMotion: 'reduce' })
+    watchTrace(td); await routeTrace(td)
+    await td.goto(base + '/trace'); await td.locator('#tablewrap table tbody tr').first().waitFor(); await td.waitForTimeout(250)
+    let geo = await td.evaluate(() => {
+      const ts = document.querySelector('.table-scroll'); const th = document.querySelector('table thead th'); const tr = document.querySelector('table tbody tr')
+      const r = (el) => { const b = el.getBoundingClientRect(); return { top: b.top, bottom: b.bottom, left: b.left, right: b.right } }
+      return { ts: r(ts), th: r(th), tr: r(tr), thPosition: getComputedStyle(th).position, scrollH: ts.scrollHeight, clientH: ts.clientHeight, overflow: document.documentElement.scrollWidth > innerWidth }
+    })
+    assert.ok(Math.abs(geo.th.top - geo.ts.top) <= 2, `trace table header must sit at the top of its own scroll container, not 70px lower: ${JSON.stringify(geo)}`)
+    assert.ok(geo.th.bottom <= geo.tr.top + 1, `trace table header must not overlap the first row: ${JSON.stringify(geo)}`)
+    assert.equal(geo.thPosition, 'sticky')
+    assert.ok(geo.scrollH > geo.clientH + 40, 'trace table body should scroll inside its own viewport instead of growing the whole page to 200 rows tall')
+    assert.equal(geo.overflow, false)
+    const topBefore = geo.th.top
+    await td.evaluate(() => { document.querySelector('.table-scroll').scrollTop = 160 })
+    await td.waitForTimeout(160)
+    const pinned = await td.evaluate(() => {
+      const ts = document.querySelector('.table-scroll'); const th = document.querySelector('table thead th'); const r = (el) => el.getBoundingClientRect().top
+      return { scrollTop: ts.scrollTop, tsTop: r(ts), thTop: r(th) }
+    })
+    assert.ok(pinned.scrollTop > 100, 'trace table should be scrollable internally')
+    assert.ok(Math.abs(pinned.thTop - pinned.tsTop) <= 2 && Math.abs(pinned.thTop - topBefore) <= 2, `trace table header must stay pinned while body scrolls: ${JSON.stringify(pinned)}`)
+    await td.screenshot({ path: path.join(output, 'trace-overview-desktop.png') })
+    await td.close()
+
+    // 平板：提示可横向滑动看完整列；页面本身不出现横向溢出
+    const tb = await browser.newPage({ viewport: { width: 1024, height: 768 }, reducedMotion: 'reduce' })
+    watchTrace(tb); await routeTrace(tb)
+    await tb.goto(base + '/trace'); await tb.locator('#tablewrap table tbody tr').first().waitFor(); await tb.waitForTimeout(250)
+    assert.equal(await tb.locator('.table-hint').isVisible(), true, 'tablet should show the horizontal-scroll hint')
+    const tab = await tb.evaluate(() => {
+      const ts = document.querySelector('.table-scroll'); const th = document.querySelector('table thead th'); const tr = document.querySelector('table tbody tr')
+      return { overflow: document.documentElement.scrollWidth > innerWidth, scrollW: ts.scrollWidth, clientW: ts.clientWidth, thBottom: th.getBoundingClientRect().bottom, trTop: tr.getBoundingClientRect().top }
+    })
+    assert.equal(tab.overflow, false)
+    assert.ok(tab.scrollW > tab.clientW + 100, 'tablet trace table should scroll horizontally rather than crush columns')
+    assert.ok(tab.thBottom <= tab.trTop + 1, 'tablet header must not overlap the first row')
+    await tb.screenshot({ path: path.join(output, 'trace-overview-tablet.png') })
+    await tb.close()
+
+    // 手机：表头隐藏，每行变卡片；字段标签通过 data-label 呈现，页面无横向溢出
+    const mb = await browser.newPage({ viewport: { width: 390, height: 844 }, reducedMotion: 'reduce' })
+    watchTrace(mb); await routeTrace(mb)
+    await mb.goto(base + '/trace'); await mb.locator('#tablewrap table tbody tr').first().waitFor(); await mb.waitForTimeout(250)
+    assert.equal(await mb.locator('.table-hint').isVisible(), false, 'mobile uses cards, so the horizontal-scroll hint stays hidden')
+    const mob = await mb.evaluate(() => {
+      const trs = [...document.querySelectorAll('table tbody tr')]; const first = trs[0]; const res = first.querySelector('td.c-result'); const r = (el) => { const b = el.getBoundingClientRect(); return { top: b.top, left: b.left, right: b.right, width: b.width } }
+      const labels = [...first.querySelectorAll('td')].map(td => getComputedStyle(td, '::before').content)
+      return { overflow: document.documentElement.scrollWidth > innerWidth, thead: getComputedStyle(document.querySelector('table thead')).display, rowDisplay: getComputedStyle(first).display, headerPos: getComputedStyle(document.querySelector('header')).position, row: r(first), result: r(res), rowWidth: r(first).width, labels, hasErrorClass: first.classList.contains('has-error'), errorRows: document.querySelectorAll('tbody tr.has-error').length, rows: trs.length }
+    })
+    assert.equal(mob.overflow, false, 'mobile trace cards must not cause page-level horizontal overflow')
+    assert.equal(mob.thead, 'none', 'mobile trace table should hide the desktop thead')
+    assert.equal(mob.rowDisplay, 'grid', 'mobile trace rows should become labelled cards')
+    assert.equal(mob.headerPos, 'static', 'mobile trace page header should scroll away instead of eating the viewport')
+    assert.ok(mob.row.left >= 0 && mob.row.right <= 391, `mobile trace card must fit inside 390px viewport: ${JSON.stringify(mob.row)}`)
+    assert.ok(mob.result.width > mob.rowWidth * 0.85 && mob.result.left <= mob.row.left + 16, `rows with a long error should give 结果 a full-width row instead of squeezing it into a narrow column: ${JSON.stringify({ result: mob.result, rowWidth: mob.rowWidth, rowLeft: mob.row.left })}`)
+    assert.equal(mob.hasErrorClass, true); assert.equal(mob.errorRows, 1)
+    for (const label of ['"时间"', '"结果"', '"AI 做了哪些动作（耗时）"', '"会话 / 轮次编号"', '"模型"', '"总耗时"', '"token：提问 / 回答"']) assert.ok(mob.labels.includes(label), `mobile trace field label missing: ${label} in ${JSON.stringify(mob.labels)}`)
+    await mb.screenshot({ path: path.join(output, 'trace-overview-mobile.png') })
+    await mb.close()
+    report.interactions.push('/trace 轨迹总览：表头在独立滚动容器内吸附不遮首行、平板提示横滑、手机行转字段卡片且长错误占满整行')
   }
   assert.equal(report.errors.length, 0, JSON.stringify(report.errors))
   assert.equal(report.writes.length, 0, `Unexpected writes: ${report.writes}`)

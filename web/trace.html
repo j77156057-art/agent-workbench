@@ -56,13 +56,30 @@
   .card .v{font-size:22px;font-weight:700;margin-top:3px;font-variant-numeric:tabular-nums;color:var(--text)}
   .card.acc .v{color:var(--accent-strong)} .card.tok .v{color:var(--green)}
   .card.warn .v{color:var(--amber)} .card.bad .v{color:var(--red)}
-  .table-scroll{overflow-x:auto;border:1px solid var(--border);border-radius:14px;background:var(--bg-raised)}
-  table{width:100%;border-collapse:collapse;font-size:12px;background:var(--bg-raised)}
-  th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--border);vertical-align:top}
-  th{color:var(--muted);font-weight:600;position:sticky;top:70px;background:#f7faf9;z-index:2;white-space:nowrap}
+  /* 表格在该卡片内独立纵向滚动：表头 sticky 相对 .table-scroll 生效，
+     不再被外层滚动容器 offset 到首行上面。窄屏下改为卡片行（见文件末尾媒体查询）。 */
+  .table-scroll{
+    overflow:auto;max-height:calc(100vh - 214px);min-height:320px;
+    border:1px solid var(--border);border-radius:14px;background:var(--bg-raised);
+    box-shadow:0 1px 2px rgba(11,52,47,.04),0 6px 16px color-mix(in srgb,var(--accent) 4%,transparent);
+    scrollbar-width:thin;overscroll-behavior:contain;
+  }
+  table{width:100%;min-width:1220px;border-collapse:separate;border-spacing:0;font-size:12px;background:var(--bg-raised)}
+  th,td{text-align:left;padding:11px 12px;border-bottom:1px solid var(--border);vertical-align:top}
+  th{position:sticky;top:0;z-index:2;color:var(--muted);font-size:11px;font-weight:650;letter-spacing:.02em;line-height:1.5;white-space:nowrap;background:#f7faf9;box-shadow:inset 0 -1px 0 var(--border-strong)}
   tbody tr:last-child td{border-bottom:none}
   tbody tr:hover{background:#f7faf9}
   td.mono,.mono{font-family:var(--mono);font-size:11px}
+  td.c-time,td.c-token,td.c-total{white-space:nowrap}
+  .c-time{width:150px}
+  .c-session{width:224px;overflow-wrap:anywhere}
+  .c-model{width:170px;overflow-wrap:anywhere}
+  .c-actions{min-width:250px}
+  .c-token{width:130px}
+  .c-total{width:200px}
+  .c-result{width:250px;min-width:220px}
+  .cell-sub{color:var(--dim);font-family:var(--mono);font-size:10px;line-height:1.55;margin-top:2px;white-space:normal}
+  .err-line{color:var(--red);font-family:var(--mono);font-size:10px;line-height:1.55;margin-top:4px;overflow-wrap:anywhere}
   .pill{display:inline-block;padding:1px 9px;border-radius:999px;font-size:11px;font-weight:700;border:1px solid;white-space:nowrap}
   .pill.ok{color:#116340;border-color:#9fd8c4;background:#e8f6f0}
   .pill.warn{color:#7a5000;border-color:#ecd3a0;background:#fdf2e0}
@@ -72,15 +89,47 @@
     border-radius:5px;padding:1px 6px;background:var(--accent-soft);white-space:nowrap}
   .foot{color:var(--muted);margin-top:14px;font-size:11px;line-height:1.7}
   .empty{color:var(--muted);padding:26px;text-align:center;border:1px dashed var(--border-strong);border-radius:14px;background:var(--bg-raised)}
+  .table-hint{display:none;margin:0 0 8px;text-align:right;font-size:10.5px;line-height:1.6;color:var(--muted)}
   a{color:var(--accent-strong);text-decoration:none}
   a:hover{text-decoration:underline}
+  @media (min-width:761px) and (max-width:1240px){
+    .table-hint:not([hidden]){display:block}
+  }
   @media (max-width:760px){
-    header{padding:10px 12px;gap:8px}
+    header{position:static;padding:11px 12px;gap:8px;align-items:center}
     .head-divider,.head-title .sub{display:none}
     header h1{font-size:13.5px}
     .head-nav{border-left:0;padding-left:0;margin-left:0}
+    header .sp{display:none}
+    input[type=text]{flex:1 1 130px;width:auto !important;min-width:110px}
     main{padding:14px 12px 32px}
-    th{top:92px}
+    .cards{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-bottom:12px}
+    .card{padding:11px 12px;border-radius:12px}
+    .card .v{font-size:20px}
+    .card:last-child:nth-child(odd){grid-column:1 / -1}
+    .table-scroll{max-height:none;min-height:0;overflow:visible;border:0;border-radius:0;background:transparent;box-shadow:none}
+    table{display:block;width:100%;min-width:0;font-size:12px;background:transparent}
+    thead{display:none}
+    tbody{display:flex;flex-direction:column;gap:10px}
+    tbody tr{
+      display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px 14px;
+      padding:12px 13px;border:1px solid var(--border);border-radius:14px;background:var(--bg-raised);
+      box-shadow:0 1px 2px rgba(11,52,47,.035);
+    }
+    tbody tr:hover{background:var(--bg-raised);border-color:color-mix(in srgb,var(--accent) 24%,var(--border))}
+    tbody td{display:block;width:auto !important;min-width:0 !important;padding:0;border:0;white-space:normal;overflow-wrap:anywhere}
+    tbody td::before{content:attr(data-label);display:block;margin-bottom:3px;color:var(--muted);font-family:inherit;font-size:9.5px;font-weight:600;letter-spacing:.05em;line-height:1.4}
+    td.c-time{order:1}
+    td.c-result{order:2}
+    tbody tr.has-error td.c-result{grid-column:1 / -1}
+    td.c-actions{order:3;grid-column:1 / -1}
+    td.c-session{order:4;grid-column:1 / -1}
+    td.c-model{order:5}
+    td.c-total{order:6}
+    td.c-token{order:7;grid-column:1 / -1}
+    td.c-result .err-line{margin-top:4px}
+    .chip{padding:2px 6px;line-height:1.5}
+    .foot{margin-top:16px}
   }
 </style>
 </head>
@@ -113,6 +162,7 @@
 <main>
   <div class="demo-note" id="demoNote"></div>
   <div class="cards" id="cards"></div>
+  <p class="table-hint" id="tableHint" hidden>表格可左右滑动，查看完整列（含「结果」）</p>
   <div id="tablewrap"></div>
   <p class="foot">隐私说明：这里只记操作元数据（问题/回答的长度、用了什么工具、耗时与 token 数），不保存你的提问内容和回答正文。</p>
 </main>
@@ -167,6 +217,7 @@ function toolName(a){ return TOOL_CN[a] || a || '—'; }
 
 function renderTrace(data, isDemo){
   const note = document.getElementById('demoNote');
+  const hint = document.getElementById('tableHint');
   note.classList.toggle('show', !!isDemo);
   note.innerHTML = isDemo
     ? '🧪 <b>示例演示数据</b>：当前页面没有连接到本机 DocMind 本地服务（比如正在看静态预览）。在本机启动服务后，这里会显示真实的 AI 操作记录。'
@@ -179,6 +230,7 @@ function renderTrace(data, isDemo){
   }).join('');
 
   const rows = (data.items || []).slice().reverse();
+  if (hint) hint.hidden = !rows.length;
   if (!rows.length){
     document.getElementById('tablewrap').innerHTML =
       `<div class="empty">还没有记录。去<a href="/">AI 问答</a>问一次，AI 每次「翻代码、查资料」的过程都会自动记在这里。</div>`;
@@ -188,14 +240,14 @@ function renderTrace(data, isDemo){
     const steps = (r.steps||[]).map(st=>
       `<span class="chip" title="${esc(st.action)}（${st.latency_ms}毫秒${st.ok?'':' · 这一步失败了'}）">${esc(toolName(st.action))} ${st.latency_ms}ms</span>`
     ).join('');
-    return `<tr>
-      <td class="mono">${esc((r.ts||'').replace('T',' '))}</td>
-      <td class="mono">${esc(r.session_id)}<div style="color:var(--dim)">${esc(r.turn_id)}</div></td>
-      <td class="mono">${esc(r.provider)}<div style="color:var(--dim)">${esc(r.model)}</div></td>
-      <td><div class="chips">${steps || '<span style="color:var(--dim)">—</span>'}</div></td>
-      <td class="mono">${r.prompt_tokens} / ${r.completion_tokens}<div style="color:var(--dim)">合计 ${r.total_tokens}</div></td>
-      <td class="mono">${r.elapsed_ms}ms<div style="color:var(--dim)">模型思考 ${r.llm_ms}ms · 调用 ${r.llm_calls} 次</div></td>
-      <td>${outcomePill(r.outcome)}${r.error?'<div class="mono" style="color:var(--red)">'+esc(r.error).slice(0,90)+'</div>':''}</td>
+    return `<tr${r.error ? ' class="has-error"' : ''}>
+      <td data-label="时间" class="mono c-time">${esc((r.ts||'').replace('T',' '))}</td>
+      <td data-label="会话 / 轮次编号" class="mono c-session">${esc(r.session_id)}<div class="cell-sub">${esc(r.turn_id)}</div></td>
+      <td data-label="模型" class="mono c-model">${esc(r.provider)}<div class="cell-sub">${esc(r.model)}</div></td>
+      <td data-label="AI 做了哪些动作（耗时）" class="c-actions"><div class="chips">${steps || '<span style="color:var(--dim)">—</span>'}</div></td>
+      <td data-label="token：提问 / 回答" class="mono c-token">${r.prompt_tokens ?? 0} / ${r.completion_tokens ?? 0}<div class="cell-sub">合计 ${r.total_tokens ?? 0}</div></td>
+      <td data-label="总耗时" class="mono c-total">${r.elapsed_ms ?? 0}ms<div class="cell-sub">模型思考 ${r.llm_ms ?? 0}ms · 调用 ${r.llm_calls ?? 0} 次</div></td>
+      <td data-label="结果" class="c-result">${outcomePill(r.outcome)}${r.error?'<div class="err-line">'+esc(r.error).slice(0,90)+'</div>':''}</td>
     </tr>`;
   }).join('');
   document.getElementById('tablewrap').innerHTML = `<div class="table-scroll"><table>
@@ -215,6 +267,7 @@ async function load(){
   }
   if (!data || data.ok === false){
     document.getElementById('demoNote').classList.remove('show');
+    const hint = document.getElementById('tableHint'); if (hint) hint.hidden = true;
     document.getElementById('tablewrap').innerHTML =
       `<div class="empty">读取失败：${esc(data && data.error || '未知错误')}${tok()?'':'（如果服务设置了访问令牌，请在右上角填写）'}</div>`;
     return;

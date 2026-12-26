@@ -1312,6 +1312,13 @@ function jumpToLatest() {
   stick.value = true
   scrollToBottom()
 }
+// 「回到最新回答」改为独立占位条（不再 absolute 压在正文上）：按钮收起会让
+// .chat-scroll 变高；若用户已回到底部附近（stick=true），补一次滚底保持锚定。
+watch(showJumpToLatest, async (visible) => {
+  if (visible || !stick.value) return
+  await nextTick()
+  scrollToBottom()
+})
 
 // ---------------- 生命周期 ----------------
 onMounted(async () => {
@@ -1545,9 +1552,11 @@ onMounted(async () => {
               </div>
             </div>
           </div>
-          <button v-if="showJumpToLatest" class="jump-latest" type="button" @click="jumpToLatest">
-            回到最新回答 <span aria-hidden="true">↓</span>
-          </button>
+          <div v-if="showJumpToLatest" class="jump-dock">
+            <button class="jump-latest" type="button" @click="jumpToLatest">
+              回到最新回答 <span aria-hidden="true">↓</span>
+            </button>
+          </div>
         </div>
 
         <footer v-if="messages.length" class="composer-wrap">

@@ -579,6 +579,43 @@
 .ins-net-current-svg { display: block; width: 100%; height: auto; max-height: 344px; flex: none; }
 .ins-solo-note { display: flex; align-items: flex-start; gap: 6px; margin: 7px 0 0; font-size: 10.5px; line-height: 1.65; color: var(--muted); }
 .ins-solo-note svg { flex: none; margin-top: 2px; color: var(--accent-text); }
+/* 单人态：主控独立完成时不再撑一张等高的单节点网络，改为紧凑摘要卡。 */
+.ins-solo-panel {
+  display: flex; flex-direction: column; gap: 12px; padding: 14px;
+  border: 1px dashed color-mix(in srgb, var(--accent) 28%, var(--border)); border-radius: 13px;
+  background: linear-gradient(135deg, color-mix(in srgb, var(--accent-soft) 62%, var(--surface)), var(--surface) 72%);
+}
+.ins-solo-hero { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.ins-solo-ring {
+  flex: none; width: 58px; height: 58px; border-radius: 50%; display: grid; place-items: center;
+  border: 1px solid color-mix(in srgb, var(--accent) 26%, transparent); background: var(--surface);
+  box-shadow: 0 0 0 6px color-mix(in srgb, var(--accent-soft) 56%, transparent);
+}
+.ins-solo-core { width: 42px; height: 42px; border-radius: 50%; display: grid; place-items: center; background: var(--accent); color: #fff; font-size: 15px; font-weight: 700; line-height: 1; }
+.ins-solo-copy { flex: 1 1 170px; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.ins-solo-name { display: flex; align-items: center; flex-wrap: wrap; gap: 5px 7px; }
+.ins-solo-name strong { font-size: 15px; line-height: 1.35; font-weight: 700; color: var(--ink); }
+.ins-solo-copy p { margin: 0; font-size: 10.5px; line-height: 1.55; color: var(--muted); }
+.ins-solo-copy small { font-size: 9.5px; line-height: 1.5; color: var(--muted); }
+.ins-solo-badge {
+  flex: none; align-self: flex-start; margin-left: auto; display: inline-flex; align-items: center;
+  height: 24px; padding: 0 8px; border: 1px solid color-mix(in srgb, var(--accent) 20%, var(--border)); border-radius: 999px;
+  background: color-mix(in srgb, var(--surface) 82%, var(--accent-soft)); color: var(--accent-text);
+  font-size: 9.5px; font-weight: 600; line-height: 1; white-space: nowrap;
+}
+.ins-solo-facts {
+  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
+  border: 1px solid var(--border); border-radius: 11px; background: var(--surface); overflow: hidden;
+}
+.ins-solo-fact { display: flex; flex-direction: column; gap: 1px; min-width: 0; padding: 8px 10px; border-left: 1px solid var(--border); }
+.ins-solo-fact:first-child { border-left: 0; }
+.ins-solo-fact span { font-size: 9.5px; line-height: 1.4; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ins-solo-fact strong { font-size: 17px; line-height: 1.25; font-weight: 700; color: var(--ink); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ins-solo-fact strong small { margin-left: 2px; font-size: 9.5px; font-weight: 500; color: var(--muted); }
+.ins-solo-panel .ins-solo-note {
+  margin: 0; padding-top: 10px;
+  border-top: 1px dashed color-mix(in srgb, var(--accent) 16%, var(--border));
+}
 .ins-member-list { display: flex; flex-direction: column; gap: 5px; }
 .ins-member-row {
   display: flex; align-items: center; gap: 8px; width: 100%; padding: 6px 7px; min-width: 0;
@@ -628,6 +665,13 @@
   .ins-conv-note .ins-link-btn { margin-left: 0; }
   .ins-conv-net-wrap { justify-content: flex-start; }
   .ins-net-current-svg { min-width: 520px; }
+  .ins-solo-panel { padding: 12px; gap: 10px; }
+  .ins-solo-ring { width: 52px; height: 52px; box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent-soft) 56%, transparent); }
+  .ins-solo-core { width: 38px; height: 38px; font-size: 14px; }
+  .ins-solo-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .ins-solo-fact:nth-child(3) { border-left: 0; }
+  .ins-solo-fact:nth-child(n+3) { border-top: 1px solid var(--border); }
+  .ins-solo-badge { margin-left: 64px; }
   .ins-conv-rhythm .ins-rhythm-bars { gap: 6px; }
   .ins-boundary-list li { font-size: 10px; }
   .ins-boundary-list b { font-size: 9px; height: 19px; padding: 0 5px; }

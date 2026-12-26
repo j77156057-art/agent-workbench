@@ -2,7 +2,7 @@
 // 运行洞察 · 当前对话的编队页。
 // 口径：当前对话只列 include_restored=False 的花名册（主控 + 本会话委派树里的 Agent）与当前 session 委派树；
 // 项目历史归档子 Agent / 459 次历史子运行不属于当前对话，仅在「历史账本」或本页的提示条里出现。
-import { computed, onMounted, ref } from 'vue'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import type { InsightOverview, InsightAgent } from '../../workbench/api/insights'
 import {
   INSIGHT_PALETTE, fmtCompact, fmtDuration, fmtInt, fmtTs, roleColor, roleLabel, snippet,
@@ -16,6 +16,7 @@ const current = computed(() => props.data.fleet.current_roster)
 const agents = computed<InsightAgent[]>(() => current.value.items || [])
 const mainAgent = computed<InsightAgent | null>(() => agents.value.find(a => a.is_main) || agents.value[0] || null)
 const subs = computed<InsightAgent[]>(() => agents.value.filter(a => !a.is_main))
+const isSolo = computed(() => !!mainAgent.value && subs.value.length === 0)
 const delegation = computed(() => props.data.fleet.delegation)
 const conv = computed(() => props.data.conversation)
 const history = computed(() => props.data.fleet.trace)
@@ -65,6 +66,7 @@ function centerNet() {
   if (el && el.scrollWidth > el.clientWidth) el.scrollLeft = Math.round((el.scrollWidth - el.clientWidth) / 2)
 }
 onMounted(() => { requestAnimationFrame(centerNet) })
+watch(() => subs.value.length, () => { void nextTick(() => requestAnimationFrame(centerNet)) })
 const networkNodes = computed(() => {
   const list = subs.value
   const n = list.length
@@ -121,18 +123,47 @@ const lastActiveText = computed(() => {
       </article>
     </div>
 
-    <div class="ins-grid ins-grid-fleet">
+    <div class="ins-grid ins-grid-fleet" :class="{ 'is-solo': isSolo }">
       <section class="ins-card ins-network-card" aria-labelledby="conv-net-title">
         <header class="ins-card-head">
           <div class="ins-card-title">
             <span class="ins-card-ico tone-teal" aria-hidden="true">
               <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="5" r="2.3" /><circle cx="5" cy="18" r="2.3" /><circle cx="19" cy="18" r="2.3" /><path d="m10.5 6.8-4 9M13.5 6.8l4 9M7.3 18h9.4" /></svg>
             </span>
-            <div><h3 id="conv-net-title">当前对话的 Agent 网络</h3><p>只画本会话成员：平台助手（主控）与当前会话委派出的子 Agent；不含项目归档</p></div>
+            <div>
+              <h3 id="conv-net-title">当前对话的 Agent 网络</h3>
+              <p v-if="isSolo">本会话只有主控一个成员，没有子 Agent 与协作分支；其它会话归档不画在这里</p>
+              <p v-else>只画本会话成员：平台助手（主控）与当前会话委派出的子 Agent；不含项目归档</p>
+            </div>
           </div>
           <span class="ins-chip">{{ fmtInt(subs.length) }} 个子 Agent</span>
         </header>
-        <div v-if="mainAgent" ref="netScroll" class="ins-conv-net-wrap">
+        <!-- 单人态：不画一张只有一个主控的大空网络，改为紧凑的主控摘要卡。 -->
+        <div v-if="mainAgent && isSolo" class="ins-solo-panel">
+          <div class="ins-solo-hero">
+            <span class="ins-solo-ring" aria-hidden="true"><span class="ins-solo-core">主</span></span>
+            <div class="ins-solo-copy">
+              <div class="ins-solo-name">
+                <strong>{{ mainAgent.name }}</strong>
+                <span class="ins-pill" :class="'tone-' + statusTone(mainAgent.status)">{{ statusText(mainAgent) }}</span>
+              </div>
+              <p>本会话唯一成员 · 主控 · {{ fmtInt(mainAgent.message_count) }} 条消息</p>
+              <small>最近活动 {{ fmtTs(mainAgent.last_active) }} · 当前对话主控</small>
+            </div>
+            <span class="ins-solo-badge">0 子 Agent · 独立完成</span>
+          </div>
+          <div class="ins-solo-facts" role="list" aria-label="当前对话单主控摘要">
+            <div class="ins-solo-fact" role="listitem"><span>对话轮次</span><strong>{{ fmtInt(conv.turns) }}<small>轮</small></strong></div>
+            <div class="ins-solo-fact" role="listitem"><span>对话消息</span><strong>{{ fmtInt(mainAgent.message_count) }}<small>条</small></strong></div>
+            <div class="ins-solo-fact" role="listitem"><span>子 Agent</span><strong>0<small>个</small></strong></div>
+            <div class="ins-solo-fact" role="listitem"><span>委派调用</span><strong>{{ fmtInt(conv.delegation_calls) }}<small>次</small></strong></div>
+          </div>
+          <p class="ins-solo-note">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M8 12h8" /></svg>
+            <span>当前对话没有子 Agent 参与；平台助手独立完成 {{ fmtInt(conv.turns) }} 轮 / {{ fmtInt(mainAgent.message_count) }} 条消息，因此这里没有协作分支。{{ archiveCount ? '项目档案里另有 ' + fmtInt(archiveCount) + ' 个其它会话的归档子 Agent，不在本页画入。' : '' }}</span>
+          </p>
+        </div>
+        <div v-else-if="mainAgent" ref="netScroll" class="ins-conv-net-wrap">
           <svg class="ins-net-svg ins-net-current-svg" :viewBox="'0 0 760 ' + netH" role="img" :aria-label="'当前对话 Agent 网络：平台助手与 ' + subs.length + ' 个本会话子 Agent'">
             <g>
               <path v-for="e in edges" :key="e.id" :d="e.d" fill="none" :stroke="e.color" stroke-opacity=".36" stroke-width="1.6" stroke-dasharray="3 5" stroke-linecap="round" />
@@ -157,11 +188,7 @@ const lastActiveText = computed(() => {
           </svg>
         </div>
         <p v-else class="ins-empty ins-empty-panel">当前对话没有可读取的成员记录。</p>
-        <p v-if="mainAgent && !subs.length" class="ins-solo-note">
-          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M8 12h8" /></svg>
-          当前对话没有子 Agent 参与；平台助手独立完成 {{ fmtInt(conv.turns) }} 轮 / {{ fmtInt(mainAgent.message_count) }} 条消息。项目里其它会话的归档子 Agent 不画在这里。
-        </p>
-        <div v-if="selected" class="ins-agent-detail">
+        <div v-if="selected && !isSolo" class="ins-agent-detail">
           <div class="ins-agent-avatar" :style="{ background: roleColor(selected.role) }">{{ roleGlyph(selected.role) }}</div>
           <div class="ins-agent-copy">
             <div class="ins-agent-title">
@@ -179,11 +206,15 @@ const lastActiveText = computed(() => {
             <span class="ins-card-ico tone-violet" aria-hidden="true">
               <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3" /><path d="M3 20c.4-3.5 2.5-5.5 6-5.5s5.6 2 6 5.5" /><path d="M16 5.5a2.8 2.8 0 0 1 0 5M18 14.5c2 .7 3 2.6 3.3 5.5" /></svg>
             </span>
-            <div><h3 id="conv-members-title">当前对话成员与委派</h3><p>成员取本会话花名册（include_restored=false）；委派树只读本会话</p></div>
+            <div>
+              <h3 id="conv-members-title">{{ isSolo ? '当前对话委派与协作' : '当前对话成员与委派' }}</h3>
+              <p v-if="isSolo">当前对话只有主控，没有子 Agent；委派树与限制只读当前会话</p>
+              <p v-else>成员取本会话花名册（include_restored=false）；委派树只读本会话</p>
+            </div>
           </div>
-          <span class="ins-chip">{{ fmtInt(agents.length) }} 个成员</span>
+          <span class="ins-chip">{{ isSolo ? '1 个主控' : fmtInt(agents.length) + ' 个成员' }}</span>
         </header>
-        <div class="ins-subblock ins-subblock-first">
+        <div v-if="!isSolo" class="ins-subblock ins-subblock-first">
           <div class="ins-subhead"><span>当前对话成员</span><span>消息数</span></div>
           <div v-if="agents.length" class="ins-member-list">
             <button v-for="a in agents" :key="a.agent_id" type="button" class="ins-member-row" :class="{ on: !!selected && selected.agent_id === a.agent_id }" :aria-pressed="!!selected && selected.agent_id === a.agent_id" @click="selectedId = a.agent_id">
@@ -200,7 +231,7 @@ const lastActiveText = computed(() => {
             项目档案里另有 {{ fmtInt(archiveCount) }} 个已归档子 Agent（来自其它会话）{{ history.totals.turns ? ' 与 ' + fmtInt(history.totals.turns) + ' 次历史子运行' : '' }}，不计入本页成员与消息数。
           </p>
         </div>
-        <div class="ins-subblock">
+        <div class="ins-subblock" :class="{ 'ins-subblock-first': isSolo }">
           <div class="ins-subhead"><span>当前会话委派树</span><span>{{ fmtInt((delegation.nodes || []).length) }} 节点</span></div>
           <div class="ins-delegation-chips">
             <span class="ins-mini-stat"><i class="ins-dot" :style="{ background: delegation.nodes.length ? INSIGHT_PALETTE.teal : INSIGHT_PALETTE.slate }"></i>节点 <b>{{ fmtInt((delegation.nodes || []).length) }}</b></span>

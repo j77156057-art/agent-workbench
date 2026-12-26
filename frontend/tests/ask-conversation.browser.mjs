@@ -563,10 +563,21 @@ async function send(page, text) {
   await page.waitForTimeout(80)
   const after = await page.evaluate(() => document.querySelector('.chat-scroll').scrollTop)
   assert(Math.abs(after - top) <= 2, `scroll jumped ${top} -> ${after}`)
+  const jumpDock = await page.evaluate(() => {
+    const btn = document.querySelector('.jump-latest'); const dock = document.querySelector('.jump-dock')
+    const scroll = document.querySelector('.chat-scroll'); const foot = document.querySelector('.composer-wrap')
+    if (!btn || !dock || !scroll || !foot) return null
+    const b = btn.getBoundingClientRect(); const s = scroll.getBoundingClientRect(); const d = dock.getBoundingClientRect(); const f = foot.getBoundingClientRect()
+    return { btnTop: b.top, btnBottom: b.bottom, scrollBottom: s.bottom, dockTop: d.top, dockBottom: d.bottom, footTop: f.top }
+  })
+  assert.ok(jumpDock, 'jump-to-latest dock should render when scrolled away from the latest answer')
+  assert.ok(jumpDock.btnTop >= jumpDock.scrollBottom - 1, `jump control must sit below the scroll viewport instead of covering message text: ${JSON.stringify(jumpDock)}`)
+  assert.ok(jumpDock.btnBottom <= jumpDock.footTop + 1, `jump control must stay above the composer: ${JSON.stringify(jumpDock)}`)
   await page.locator('.jump-latest').click()
   await page.waitForTimeout(80)
   const bottom = await page.evaluate(() => { const el = document.querySelector('.chat-scroll'); return el.scrollHeight - el.scrollTop - el.clientHeight })
-  assert(bottom < 90, `jump to latest did not reach bottom: ${bottom}`)
+  assert(bottom < 24, `jump to latest did not reach bottom after the dock collapsed: ${bottom}`)
+  assert.equal(await page.locator('.jump-dock').count(), 0, 'jump dock should disappear once the latest answer is in view')
   report.interactions.push('用户上滚后追加内容不抢视口，回到最新回答可恢复跟随')
 
   await page.locator('.send-btn.stop').click()

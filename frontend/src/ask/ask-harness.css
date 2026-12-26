@@ -925,7 +925,8 @@ html[data-skin] #app .composer .img-preview { display: flex; flex-wrap: wrap; ga
 html[data-skin] #app .composer .img-thumb { position: relative; }
 html[data-skin] #app .composer .img-thumb img { width: 58px; height: 58px; object-fit: cover; border: 1px solid var(--border); border-radius: 10px; }
 html[data-skin] #app .composer .img-x { position: absolute; top: -6px; right: -6px; display: grid; place-items: center; width: 18px; height: 18px; padding: 0; border: 1px solid var(--border); border-radius: 50%; background: var(--ink); color: var(--surface); font-size: 12px; line-height: 1; cursor: pointer; }
-html[data-skin] #app .jump-latest { position: absolute; left: 50%; bottom: 14px; z-index: 6; transform: translateX(-50%); display: inline-flex; align-items: center; gap: 6px; min-height: 34px; padding: 6px 14px; border: 1px solid var(--border); border-radius: 999px; background: var(--surface); color: var(--text); font-family: var(--font-ui); font-size: 12px; cursor: pointer; box-shadow: 0 6px 18px rgba(15, 23, 42, .1); }
+html[data-skin] #app .jump-dock { flex: none; display: flex; justify-content: center; padding: 6px 14px 8px; }
+html[data-skin] #app .jump-latest { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 5px 13px; border: 1px solid var(--border); border-radius: 999px; background: var(--surface); color: var(--text); font-family: var(--font-ui); font-size: 12px; cursor: pointer; box-shadow: 0 2px 8px rgba(15, 23, 42, .06); }
 html[data-skin] #app .jump-latest:hover { background: var(--bg-hover); }
 html[data-skin] #app .followups { display: flex; flex-direction: column; gap: 8px; margin-top: -8px; padding: 0 2px; }
 html[data-skin] #app .followups-label { color: var(--text-muted); font-size: 12px; font-weight: 500; }
