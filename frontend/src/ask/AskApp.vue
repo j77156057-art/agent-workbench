@@ -110,6 +110,26 @@ function selectTab(key: AskTabKey) {
   activeTab.value = key
   if (key === 'chat') void nextTick(followScroll)
 }
+/** WAI-ARIA tabs 键盘约定：左右/上下方向键、Home、End 在六个页签间移动并激活；Tab 仅停当前项。 */
+function onSubtabKeydown(e: KeyboardEvent) {
+  const keys = ['ArrowRight', 'ArrowDown', 'ArrowLeft', 'ArrowUp', 'Home', 'End']
+  if (!keys.includes(e.key)) return
+  const navEl = e.currentTarget as HTMLElement | null
+  if (!navEl) return
+  const btns = Array.from(navEl.querySelectorAll<HTMLButtonElement>('button[role="tab"][data-tab]'))
+  if (!btns.length) return
+  const current = btns.indexOf(document.activeElement as HTMLButtonElement)
+  if (current < 0) return
+  let next = current
+  if (e.key === 'ArrowRight' || e.key === 'ArrowDown') next = (current + 1) % btns.length
+  else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') next = (current - 1 + btns.length) % btns.length
+  else if (e.key === 'Home') next = 0
+  else if (e.key === 'End') next = btns.length - 1
+  e.preventDefault()
+  btns[next].focus()
+  const key = btns[next].dataset.tab
+  if (key) selectTab(key as AskTabKey)
+}
 
 const draft = ref('')
 const attachmentError = ref('')
@@ -475,8 +495,11 @@ const TRACE_TOOL_NAMES: Record<string, string> = {
 const TRACE_STATE_LABEL: Record<string, string> = {
   streaming: '进行中', done: '已完成', stopped: '已停止', error: '失败',
 }
-interface TraceRow { key: string; type: string; label: string; title: string; text: string; elapsed: string; at: string }
-interface TraceTurn { index: number; question: string; status: string; stateLabel: string; rows: TraceRow[] }
+interface TraceRow { key: string; type: string; label: string; title: string; text: string; elapsed: string; at: string; failed: boolean }
+interface TraceTurn { index: number; question: string; status: string; stateLabel: string; rows: TraceRow[]; totalRows: number; issueCount: number; toolCount: number }
+type TraceModeFilter = 'all' | 'issues' | 'tools'
+const traceFilter = ref<TraceModeFilter>('all')
+const traceTurnOverrides = ref<Record<number, boolean>>({})
 function fmtTraceElapsed(ms?: number): string {
   if (!ms || ms <= 0) return ''
   return ms < 1000 ? `${ms}ms` : `${(ms / 1000).toFixed(1)}s`
@@ -491,18 +514,39 @@ function traceToolTitle(item: ChatTraceItem): string {
   const tool = /^([\w.-]+)\s*\(/.exec((item.text || '').trim())?.[1]
   return tool ? (TRACE_TOOL_NAMES[tool] || tool) : ''
 }
+/**
+ * 单步是否失败：与消息流展示同一口径。
+ * observation 只信后端结构化 ok；缺省才看回包行首的失败签名（绝不从日志正文 grep「失败」）。
+ * 其余步骤复用消息渲染的判断，并忽略计数短语。仅把 error 级步骤计为「失败」；
+ * 重复调用拦截、反思里的「重试/换思路」只是需关注提示，不混入失败筛选。
+ */
+function traceItemFailed(item: ChatTraceItem): boolean {
+  const raw = (item.text || '').trim()
+  if (/重复调用|重复空转/.test(raw)) return false
+  if (item.type === 'observation') {
+    if (item.ok === true) return false
+    if (item.ok === false) return true
+    return /^\s*(\[[^\]]*\]|参数缺失|工具执行失败|工具调用已|试做区|幂等保护|搜索结果相关性不足)/.test(raw)
+  }
+  const counterless = raw
+    .replace(/失败请求\s*[+:：]?\s*\+?\d+/g, '')
+    .replace(/console\s*错误\s*[+:：]?\s*\+?\d+/g, '')
+  // observation 已在上面按结构化 ok / 行首签名判断并返回；其余步骤只扫短摘要，
+  // 不从工具日志正文里 grep「失败」。计数短语（失败请求 +1）先剔除。
+  return /失败|错误|超时|拦截|阻断|未执行|不可用|exception/i.test(counterless)
+}
 const traceTurns = computed<TraceTurn[]>(() => {
   const turns: TraceTurn[] = []
   let current: TraceTurn | null = null
   for (const m of messages.value) {
     if (m.role === 'user') {
-      current = { index: turns.length + 1, question: (m.text || '').trim() || '（图片提问）', status: '', stateLabel: '', rows: [] }
+      current = { index: turns.length + 1, question: (m.text || '').trim() || '（图片提问）', status: '', stateLabel: '', rows: [], totalRows: 0, issueCount: 0, toolCount: 0 }
       turns.push(current)
       continue
     }
     if (m.role !== 'assistant') continue
     if (!current) {
-      current = { index: turns.length + 1, question: '', status: '', stateLabel: '', rows: [] }
+      current = { index: turns.length + 1, question: '', status: '', stateLabel: '', rows: [], totalRows: 0, issueCount: 0, toolCount: 0 }
       turns.push(current)
     }
     current.status = m.status
@@ -512,20 +556,59 @@ const traceTurns = computed<TraceTurn[]>(() => {
       current!.rows.push({
         key: `${m.id}-t${i}`, type: item.type, label: TRACE_KIND_LABEL[item.type] || item.type,
         title: traceToolTitle(item), text, elapsed: fmtTraceElapsed(item.elapsedMs), at: traceTime(item.at),
+        failed: traceItemFailed(item),
       })
     })
     // 深度思考整块（reasoning）在没有逐条 trace 的历史回合里补成第一步。
     if (m.reasoning && m.reasoning.trim() && !m.trace.some(t => t.type === 'reasoning' || t.type === 'thought')) {
       current.rows.unshift({
         key: `${m.id}-r`, type: 'reasoning', label: TRACE_KIND_LABEL.reasoning,
-        title: '', text: m.reasoning.trim(), elapsed: '', at: '',
+        title: '', text: m.reasoning.trim(), elapsed: '', at: '', failed: false,
       })
     }
   }
-  for (const t of turns) t.stateLabel = t.status ? (TRACE_STATE_LABEL[t.status] || t.status) : (t.rows.length ? '已记录过程' : '等待回答')
+  for (const t of turns) {
+    t.stateLabel = t.status ? (TRACE_STATE_LABEL[t.status] || t.status) : (t.rows.length ? '已记录过程' : '等待回答')
+    t.totalRows = t.rows.length
+    t.issueCount = t.rows.filter(r => r.failed).length
+    t.toolCount = t.rows.filter(r => r.type === 'action' || r.type === 'observation').length
+  }
   return turns
 })
-const traceRowCount = computed(() => traceTurns.value.reduce((n, t) => n + t.rows.length, 0))
+const traceRowCount = computed(() => traceTurns.value.reduce((n, t) => n + t.totalRows, 0))
+const traceIssueCount = computed(() => traceTurns.value.reduce((n, t) => n + t.issueCount, 0))
+const traceToolCount = computed(() => traceTurns.value.reduce((n, t) => n + t.toolCount, 0))
+const traceLatestIndex = computed(() => traceTurns.value.length ? traceTurns.value[traceTurns.value.length - 1].index : 0)
+const visibleTraceTurns = computed<TraceTurn[]>(() => {
+  if (traceFilter.value === 'all') return traceTurns.value
+  const out: TraceTurn[] = []
+  for (const t of traceTurns.value) {
+    const rows = traceFilter.value === 'issues' ? t.rows.filter(r => r.failed) : t.rows.filter(r => r.type === 'action' || r.type === 'observation')
+    if (rows.length) out.push({ ...t, rows })
+  }
+  return out
+})
+function isTraceTurnOpen(t: TraceTurn): boolean {
+  return traceTurnOverrides.value[t.index] ?? (traceFilter.value !== 'all' || t.index === traceLatestIndex.value)
+}
+function traceTurnCountLabel(t: TraceTurn): string {
+  return t.rows.length === t.totalRows ? String(t.rows.length) : `${t.rows.length}/${t.totalRows}`
+}
+function setTraceFilter(mode: TraceModeFilter) {
+  if (traceFilter.value === mode) return
+  traceFilter.value = mode
+  traceTurnOverrides.value = {}
+}
+function toggleTraceTurn(t: TraceTurn) {
+  traceTurnOverrides.value = { ...traceTurnOverrides.value, [t.index]: !isTraceTurnOpen(t) }
+}
+function setAllTraceTurns(open: boolean) {
+  const next: Record<number, boolean> = { ...traceTurnOverrides.value }
+  for (const t of visibleTraceTurns.value) next[t.index] = open
+  traceTurnOverrides.value = next
+}
+// 轮次变化时回到默认：只展开最近一轮；筛选后只保留匹配轮，默认展开匹配步骤。
+watch(() => traceTurns.value.length, (n, o) => { if (n !== o) traceTurnOverrides.value = {} })
 
 // ---------------- 出处视图（回答引用的文件位置与产物） ----------------
 // 复用 AskMessage 同一份 extractFileRefs：从最终答案正文里提取「文件路径:行号」，
@@ -600,6 +683,25 @@ const evidenceTurnsWithRefs = computed(() => evidenceTurns.value
 // 计数只算已核验的出处（与列表同源），避免把不存在的路径算进「N 处出处」。
 const evidenceRefCount = computed(() => evidenceTurnsWithRefs.value.reduce((n, t) => n + t.refs.length, 0))
 const evidenceArtifactCount = computed(() => evidenceTurnsWithRefs.value.reduce((n, t) => n + t.artifacts.length, 0))
+// 空态要说明「检查了几轮、为什么为空」，而不是只放一句泛泛的还没有出处。
+// 只统计明确未通过 /api/fs/exists 的路径；请求失败保守放行，不计作被拒。
+const evidenceNoRefTurns = computed(() => evidenceTurns.value.filter(t => !t.refs.length && !t.artifacts.length).length)
+const evidenceRejectedRefCount = computed(() => evidenceTurns.value.reduce((n, t) => n + t.refs.filter(r => refVerdicts.value[r.path] === false).length, 0))
+const evidenceEmptyHeadline = computed(() => {
+  if (evidenceRejectedRefCount.value > 0) return '正文引用未通过文件核验'
+  return evidenceTurns.value.length ? '还没有标注出处的回答' : '还没有可核对的出处'
+})
+const evidenceEmptySummary = computed(() => {
+  const total = evidenceTurns.value.length
+  if (!total) return '当前对话还没有回答。发起一次提问后，如果回答引用了项目文件（文件路径:行号）或产出文件，这里会列出可点击核对的清单。'
+  const noRef = evidenceNoRefTurns.value
+  const rejected = evidenceRejectedRefCount.value
+  if (rejected > 0) {
+    return '已检查 ' + total + ' 轮回答：正文提到的 ' + rejected + ' 处路径在项目里不存在，未列为可核对出处'
+      + (noRef ? '；另有 ' + noRef + ' 轮没有写文件引用或产出文件' : '') + '。'
+  }
+  return '已检查 ' + total + ' 轮回答：' + noRef + ' 轮没有写入「文件路径:行号」引用，也没有产出文件，因此这里暂无可核对条目。'
+})
 function evidencePath(r: FileRef): string { return r.path + (r.line ? ':' + r.line : '') }
 
 // ---------------- 知识库视图（资料统计 / 检索方式） ----------------
@@ -672,6 +774,8 @@ const {
 // docmind:sessionchange，这里同步进 ref，标题、页签 watch 与洞察 sessionId 一起更新。
 const activeSessionId = ref('')
 function sid(): string { return activeSessionId.value || window.DocMindSession.get() || '' }
+// 切换对话后，执行轨迹回到默认折叠/筛选状态，不沿用上一段对话的手动展开集合。
+watch(activeSessionId, () => { traceFilter.value = 'all'; traceTurnOverrides.value = {} })
 function syncAskSessionId(ev?: Event) {
   const detail = ev ? ((ev as CustomEvent).detail as { scope?: string; id?: string } | null) : null
   if (detail && detail.scope && detail.scope !== 'ask') return
@@ -780,8 +884,9 @@ async function refreshSessionList() {
     sessionItems.value = (Array.isArray(result.items) ? result.items : [])
       .filter(i => {
         const id = String(i.session_id || '')
-        if (id.startsWith('ask-')) return true
-        return id.startsWith('web-') && Number(i.turns || 0) > 0
+        // 只列真正有问答内容的平台助手会话：零轮的 ask-* / web-* 是打开页面或
+        // 新建后尚未提问的占位，不该混进右侧「会话记录」列表和计数。
+        return (id.startsWith('ask-') || id.startsWith('web-')) && Number(i.turns || 0) > 0
       })
   } catch (e) {
     showToast((e as Error).message || '问答历史加载失败')
@@ -1392,7 +1497,7 @@ onMounted(async () => {
                     :class="{ 'is-warn': usage?.level === 'warn', 'is-high': usage?.level === 'high' }"
                     :title="usageTitle">{{ usageLabel }}</span>
             </div>
-            <nav class="ask-subtabs" role="tablist" aria-label="会话视图">
+            <nav class="ask-subtabs" role="tablist" aria-label="会话视图" @keydown="onSubtabKeydown">
               <button
                 v-for="t in SUB_TABS"
                 :key="t.key"
@@ -1400,6 +1505,7 @@ onMounted(async () => {
                 :class="{ active: activeTab === t.key }"
                 type="button"
                 role="tab"
+                :data-tab="t.key"
                 :aria-selected="activeTab === t.key"
                 :tabindex="activeTab === t.key ? 0 : -1"
                 @click="selectTab(t.key)"
@@ -1594,7 +1700,7 @@ onMounted(async () => {
           <header class="dsh-panel-head">
             <div>
               <h2>执行轨迹</h2>
-              <p>每次提问的思考、工具调用与观察结果，按发生顺序排列。</p>
+              <p>每次提问的思考、工具调用与观察结果，按发生顺序排列；默认只展开最近一轮。</p>
             </div>
             <span class="dsh-panel-badge">{{ traceRowCount }} 个步骤</span>
           </header>
@@ -1605,32 +1711,61 @@ onMounted(async () => {
             <strong>还没有可查看的轨迹</strong>
             <p>发起一次提问后，这里会记录模型思考、工具调用和观察结果。</p>
           </div>
-          <ol v-else class="trace-turns">
-            <li v-for="t in traceTurns" :key="t.index" class="trace-turn">
-              <header class="trace-turn-head">
-                <span class="trace-turn-no">{{ String(t.index).padStart(2, '0') }}</span>
-                <div class="trace-turn-copy">
-                  <strong>{{ t.question || '（未记录提问）' }}</strong>
-                  <small>{{ t.rows.length }} 个步骤 · {{ t.stateLabel }}</small>
+          <template v-else>
+            <div class="trace-toolbar">
+              <div class="trace-filters" role="group" aria-label="筛选轨迹步骤">
+                <button type="button" class="trace-filter" :class="{ on: traceFilter === 'all' }" :aria-pressed="traceFilter === 'all'" @click="setTraceFilter('all')">全部 <span>{{ traceRowCount }}</span></button>
+                <button type="button" class="trace-filter" :class="{ on: traceFilter === 'issues' }" :aria-pressed="traceFilter === 'issues'" @click="setTraceFilter('issues')">仅失败 <span>{{ traceIssueCount }}</span></button>
+                <button type="button" class="trace-filter" :class="{ on: traceFilter === 'tools' }" :aria-pressed="traceFilter === 'tools'" @click="setTraceFilter('tools')">仅工具 <span>{{ traceToolCount }}</span></button>
+              </div>
+              <div class="trace-bulk" role="group" aria-label="展开或收起轮次">
+                <button type="button" class="trace-bulk-btn" @click="setAllTraceTurns(true)">全部展开</button>
+                <button type="button" class="trace-bulk-btn" @click="setAllTraceTurns(false)">全部收起</button>
+              </div>
+            </div>
+            <p class="trace-filter-status" role="status" aria-live="polite">
+              <template v-if="traceFilter === 'issues'">仅显示失败步骤：{{ traceIssueCount }} 条，涉及 {{ visibleTraceTurns.length }} 轮。</template>
+              <template v-else-if="traceFilter === 'tools'">仅显示工具步骤（调用与观察）：{{ traceToolCount }} 条，涉及 {{ visibleTraceTurns.length }} 轮。</template>
+              <template v-else>默认展开最近一轮；点轮次标题可展开/收起。失败步骤 {{ traceIssueCount }} 条，工具步骤 {{ traceToolCount }} 条。</template>
+            </p>
+            <div v-if="!visibleTraceTurns.length" class="trace-filter-empty">
+              <strong>{{ traceFilter === 'issues' ? '没有标记为失败的步骤' : '没有工具调用或观察步骤' }}</strong>
+              <p>当前对话的 {{ traceTurns.length }} 轮回答里没有匹配项。</p>
+              <button type="button" class="trace-reset-btn" @click="setTraceFilter('all')">查看全部步骤</button>
+            </div>
+            <ol v-else class="trace-turns" :data-filter="traceFilter">
+              <li v-for="t in visibleTraceTurns" :key="t.index" class="trace-turn" :class="{ 'is-collapsed': !isTraceTurnOpen(t), 'has-issues': t.issueCount > 0 }">
+                <header class="trace-turn-head">
+                  <button type="button" class="trace-turn-toggle" :aria-expanded="isTraceTurnOpen(t)" :aria-controls="'trace-turn-' + t.index" @click="toggleTraceTurn(t)">
+                    <span class="trace-turn-no">{{ String(t.index).padStart(2, '0') }}</span>
+                    <span class="trace-turn-copy">
+                      <strong :title="t.question || '（未记录提问）'">{{ t.question || '（未记录提问）' }}</strong>
+                      <small>{{ traceTurnCountLabel(t) }} 个步骤 · {{ t.stateLabel }}<template v-if="t.issueCount"> · 失败 {{ t.issueCount }}</template></small>
+                    </span>
+                    <svg class="trace-turn-chev" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
+                  </button>
+                </header>
+                <div v-if="isTraceTurnOpen(t)" :id="'trace-turn-' + t.index" class="trace-turn-body">
+                  <ol v-if="t.rows.length" class="trace-steps">
+                    <li v-for="r in t.rows" :key="r.key" class="trace-step" :class="['is-' + r.type, { 'is-failure': r.failed }]">
+                      <span class="trace-dot" aria-hidden="true"></span>
+                      <div class="trace-step-body">
+                        <div class="trace-step-head">
+                          <span class="trace-kind">{{ r.label }}</span>
+                          <span v-if="r.title" class="trace-title">{{ r.title }}</span>
+                          <span v-if="r.failed" class="trace-failure-tag">失败</span>
+                          <span v-if="r.elapsed" class="trace-elapsed">{{ r.elapsed }}</span>
+                          <time v-if="r.at" class="trace-at">{{ r.at }}</time>
+                        </div>
+                        <pre class="trace-text">{{ r.text }}</pre>
+                      </div>
+                    </li>
+                  </ol>
+                  <p v-else class="trace-no-steps">这一轮没有记录到工具调用或思考步骤，模型直接给出了回答。</p>
                 </div>
-              </header>
-              <ol v-if="t.rows.length" class="trace-steps">
-                <li v-for="r in t.rows" :key="r.key" class="trace-step" :class="'is-' + r.type">
-                  <span class="trace-dot" aria-hidden="true"></span>
-                  <div class="trace-step-body">
-                    <div class="trace-step-head">
-                      <span class="trace-kind">{{ r.label }}</span>
-                      <span v-if="r.title" class="trace-title">{{ r.title }}</span>
-                      <span v-if="r.elapsed" class="trace-elapsed">{{ r.elapsed }}</span>
-                      <time v-if="r.at" class="trace-at">{{ r.at }}</time>
-                    </div>
-                    <pre class="trace-text">{{ r.text }}</pre>
-                  </div>
-                </li>
-              </ol>
-              <p v-else class="trace-no-steps">这一轮没有记录到工具调用或思考步骤，模型直接给出了回答。</p>
-            </li>
-          </ol>
+              </li>
+            </ol>
+          </template>
         </div>
       </section>
 
@@ -1651,8 +1786,13 @@ onMounted(async () => {
             <span class="dsh-empty-icon is-evidence" aria-hidden="true">
               <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h6" /><path d="M14 3v5h5v3M8 9h4M8 13h6M8 17h3" /><circle cx="17" cy="17" r="3.2" /><path d="m19.4 19.4 1.8 1.8" /></svg>
             </span>
-            <strong>还没有标注出处的回答</strong>
-            <p>当回答引用项目文件（文件路径:行号）或产出文件时，这里会列出可点击核对的出处清单。</p>
+            <strong>{{ evidenceEmptyHeadline }}</strong>
+            <p>{{ evidenceEmptySummary }}</p>
+            <div class="evidence-empty-actions">
+              <button type="button" class="evidence-empty-primary" @click="selectTab('chat')">{{ evidenceTurns.length ? '回到对话继续追问' : '去发起提问' }}</button>
+              <button type="button" class="evidence-empty-link" @click="selectTab('context')">查看上下文统计</button>
+            </div>
+            <p class="evidence-empty-hint">出处只取回答正文里明确写出的「文件路径:行号」与产出文件；工具读过但没写进回答的文件不计入出处，可在「轨迹」中回放。</p>
           </div>
           <ol v-else class="evidence-turns">
             <li v-for="t in evidenceTurnsWithRefs" :key="t.index" class="evidence-turn">
@@ -1692,7 +1832,7 @@ onMounted(async () => {
       </section>
 
       <div v-else-if="activeTab === 'context' || activeTab === 'fleet'" class="ins-tab-host">
-        <InsightsPane :stage="activeTab" :session-id="sid()" :session-title="headerTitle" :live-context="usage" />
+        <InsightsPane :stage="activeTab" :session-id="sid()" :session-title="headerTitle" :live-context="usage" :generating="sending" />
       </div>
 
       <section v-else class="dsh-panel dsh-context-panel dsh-knowledge-panel" role="tabpanel" aria-label="当前对话的知识库与上下文">

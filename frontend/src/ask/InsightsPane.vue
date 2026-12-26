@@ -3,7 +3,7 @@
 // 两套范围必须显式切换，不混在一起：
 //   · 当前对话：本会话的 turns/traces、本会话花名册（include_restored=false）与当前上下文；
 //   · 历史账本：本机 trace 账本跨对话累计 + 项目 Agent 档案（含其它会话归档），仅作历史回看。
-import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { insightsApi } from '../workbench/api/insights'
 import type { InsightOverview } from '../workbench/api/insights'
 import type { ContextUsage } from '../workbench/api'
@@ -22,6 +22,8 @@ const props = defineProps<{
   sessionId: string
   sessionTitle?: string
   liveContext?: ContextUsage | null
+  /** 当前对话正在作答：开启轻量静默刷新，收尾后再补读一次已保存用量快照。 */
+  generating?: boolean
 }>()
 
 const scope = ref<Scope>('conversation')
@@ -32,12 +34,14 @@ const error = ref('')
 const scrollEl = ref<HTMLElement | null>(null)
 let seq = 0
 
-async function load(silent = false) {
+async function load(silent = false, quiet = false) {
   const mine = ++seq
   error.value = ''
-  if (silent) refreshing.value = true
-  else if (!data.value) loading.value = true
-  else refreshing.value = true
+  if (!quiet) {
+    if (silent) refreshing.value = true
+    else if (!data.value) loading.value = true
+    else refreshing.value = true
+  }
   try {
     const res = await insightsApi.overview(1000, props.sessionId)
     if (mine !== seq) return
@@ -48,11 +52,61 @@ async function load(silent = false) {
     error.value = (e as Error)?.message || '读取运行洞察失败'
     loading.value = false
   } finally {
-    if (mine === seq) { loading.value = false; refreshing.value = false }
+    if (mine === seq) { loading.value = false; if (!quiet) refreshing.value = false }
   }
 }
 
-onMounted(() => { void load() })
+// 生成中的自动更新：4s 静默轮询；实时 context 到达时 450ms 防抖补读；收尾后再读一次，
+// 确保逐轮 usage 快照已随历史落盘。静默刷新不置“刷新中”态、不打断阅读/滚动。
+let genPoll: ReturnType<typeof setInterval> | null = null
+let liveTimer: ReturnType<typeof setTimeout> | null = null
+let settleTimer: ReturnType<typeof setTimeout> | null = null
+let wasGenerating = false
+let pendingRefresh = false
+function quietRefresh() {
+  if (document.visibilityState === 'hidden') { pendingRefresh = true; return }
+  pendingRefresh = false
+  void load(true, true)
+}
+function onVisibilityChange() {
+  if (document.visibilityState === 'visible' && (pendingRefresh || props.generating)) {
+    pendingRefresh = false
+    quietRefresh()
+  }
+}
+function startGenPoll() {
+  if (genPoll) clearInterval(genPoll)
+  genPoll = setInterval(quietRefresh, 4000)
+}
+watch(() => props.generating, (on) => {
+  if (on) {
+    wasGenerating = true
+    startGenPoll()
+  } else {
+    if (genPoll) { clearInterval(genPoll); genPoll = null }
+    if (wasGenerating) {
+      wasGenerating = false
+      if (settleTimer) clearTimeout(settleTimer)
+      settleTimer = setTimeout(quietRefresh, 600)
+    }
+  }
+})
+watch(() => props.liveContext, () => {
+  if (liveTimer) clearTimeout(liveTimer)
+  liveTimer = setTimeout(quietRefresh, props.generating ? 450 : 650)
+}, { deep: true })
+
+onMounted(() => {
+  document.addEventListener('visibilitychange', onVisibilityChange)
+  void load()
+  if (props.generating) { wasGenerating = true; startGenPoll() }
+})
+onBeforeUnmount(() => {
+  document.removeEventListener('visibilitychange', onVisibilityChange)
+  if (genPoll) clearInterval(genPoll)
+  if (liveTimer) clearTimeout(liveTimer)
+  if (settleTimer) clearTimeout(settleTimer)
+})
 watch(() => props.sessionId, () => { void load(true) })
 watch(() => props.stage, () => { void nextTick(() => { if (scrollEl.value) scrollEl.value.scrollTop = 0 }) })
 watch(scope, () => { void nextTick(() => { if (scrollEl.value) scrollEl.value.scrollTop = 0 }) })
@@ -120,7 +174,7 @@ const scopedTurns = computed(() => {
         </span>
         <span v-if="scope === 'conversation'"><b>当前对话范围</b> · 共 {{ scopedTurns }}；切换右栏会话会按新对话重新读取，不带入上一段对话。</span>
         <span v-else><b>跨对话历史范围</b> · 本机累计账本与项目归档，<b>不代表当前对话</b>；切回「当前对话」可看本会话自己的统计。</span>
-        <span class="ins-scope-strip-meta">{{ updatedAt ? '更新于 ' + updatedAt : '等待账本' }} · 只读</span>
+        <span class="ins-scope-strip-meta">{{ updatedAt ? '更新于 ' + updatedAt : '等待账本' }} · 只读<template v-if="generating"> · 生成中自动更新</template></span>
       </div>
 
       <div v-if="error && data" class="ins-inline-error" role="alert">

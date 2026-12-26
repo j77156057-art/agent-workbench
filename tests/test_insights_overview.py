@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 """运行洞察聚合 /api/insights/overview：只读聚合契约与边界（全部离线打桩，不读真实账本）。"""
+import copy
 import unittest
 from unittest.mock import patch
 
@@ -80,11 +81,11 @@ SESSION = {
 
 
 class InsightsOverviewTests(unittest.TestCase):
-    def _get(self):
+    def _get(self, session=None):
         with patch.object(api.agent_trace, "recent", return_value=[dict(r) for r in ROWS]) as recent, \
              patch.object(api.agent_trace, "summary", return_value={"turns": 10}), \
              patch.object(api, "_request_project_id", return_value="prj-test"), \
-             patch.object(api.session_store, "load", return_value=SESSION), \
+             patch.object(api.session_store, "load", return_value=session or SESSION), \
              patch.object(agent_workbench, "roster", side_effect=[ROSTER, CURRENT_ROSTER]), \
              patch.object(delegation, "tree", return_value=TREE), \
              patch("config.get_runtime", side_effect=lambda key: {"llm_provider": "opencode", "llm_model": "real-model"}.get(key)), \
@@ -138,6 +139,36 @@ class InsightsOverviewTests(unittest.TestCase):
         self.assertEqual(len(d["trace"]["timeline"]), 2)
         self.assertEqual([r["turn_id"] for r in d["trace"]["timeline"]], ["t1", "t2"])
         self.assertEqual(d["trace"]["timeline"][0]["injected_chars"], 300)
+
+    def test_persisted_turn_usage_snapshot_is_preferred_over_ledger_fallback(self):
+        session = copy.deepcopy(SESSION)
+        session["turns"][1]["usage"] = {
+            "used_tokens": 4096, "context_window": 65536, "prompt_budget": 60000,
+            "percent": 7, "level": "ok", "history_tokens": 1200,
+            "compact_trigger_tokens": 48000, "compact_percent": 3,
+            "text": "snapshot must not carry prompt text",
+        }
+        d, _ = self._get(session=session)
+        own = d["session"]["latest_token_turn"]
+        self.assertEqual(own["turn_id"], "own-2", "completed turn snapshot must beat the older ledger fallback")
+        self.assertEqual(own["usage_source"], "turn_snapshot")
+        self.assertEqual(own["prompt_tokens"], 4096)
+        self.assertEqual(own["context_window"], 65536)
+        self.assertEqual(own["percent"], 7)
+        self.assertEqual(own["history_tokens"], 1200)
+        self.assertEqual(own["compact_percent"], 3)
+        self.assertEqual(own["level"], "ok")
+        self.assertEqual(own["completion_tokens"], 0)
+        self.assertNotIn("text", own, "usage snapshot response must stay numeric (no prompt正文)")
+        by_turn = d["conversation"]["by_turn"]
+        self.assertEqual(by_turn[1]["context_used_tokens"], 4096)
+        self.assertEqual(by_turn[1]["context_window"], 65536)
+        self.assertEqual(by_turn[1]["context_percent"], 7)
+        self.assertNotIn("context_used_tokens", by_turn[0], "missing old-turn snapshot stays omitted, not estimated")
+        # 旧会话没有 usage 时既有账本回落保持原样，并标明来源。
+        legacy, _ = self._get()
+        self.assertEqual(legacy["session"]["latest_token_turn"]["turn_id"], "t1")
+        self.assertEqual(legacy["session"]["latest_token_turn"]["usage_source"], "ledger")
 
     def test_model_session_fleet_and_delegation_are_filled_read_only(self):
         d, _ = self._get()

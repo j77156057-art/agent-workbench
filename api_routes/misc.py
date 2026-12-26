@@ -377,6 +377,8 @@ def make_handlers(ctx) -> dict:
                 by_turn = []
                 first_own_ts = ""
                 last_own_ts = ""
+                own_usage_snapshot = None
+                _clean_usage = getattr(ctx.session_store, "_clean_usage_snapshot", None)
                 for idx, t in enumerate(turns_):
                     u = str(t.get("user") or "")
                     a_text = str(t.get("assistant") or "")
@@ -434,6 +436,30 @@ def make_handlers(ctx) -> dict:
                     conversation["observation_chars"] += obs_chars
                     conversation["thought_chars"] += thought_chars
                     conversation["failed_observations"] += failed_obs
+                    # 每轮收尾保存的轻量上下文用量快照（无正文）。旧会话没有就保持空，
+                    # 不使用字符数估算它；后续仍可回落到本会话自己的 trace 账本。
+                    turn_usage = _clean_usage(t.get("usage")) if callable(_clean_usage) else None
+                    usage_extra = {}
+                    if turn_usage:
+                        usage_extra = {
+                            "context_used_tokens": turn_usage["used_tokens"],
+                            "context_window": turn_usage["context_window"],
+                            "context_percent": turn_usage["percent"],
+                            "compact_percent": turn_usage["compact_percent"],
+                        }
+                        own_usage_snapshot = {
+                            "turn_id": turn_id, "ts": ts,
+                            "prompt_tokens": turn_usage["used_tokens"], "completion_tokens": 0,
+                            "total_tokens": turn_usage["used_tokens"], "elapsed_ms": 0,
+                            "context_window": turn_usage["context_window"],
+                            "prompt_budget": turn_usage["prompt_budget"],
+                            "percent": turn_usage["percent"],
+                            "history_tokens": turn_usage["history_tokens"],
+                            "compact_trigger_tokens": turn_usage["compact_trigger_tokens"],
+                            "compact_percent": turn_usage["compact_percent"],
+                            "level": turn_usage.get("level", "ok"),
+                            "usage_source": "turn_snapshot",
+                        }
                     by_turn.append({
                         "index": idx + 1, "turn_id": turn_id, "ts": ts,
                         "user_chars": uc, "assistant_chars": ac,
@@ -441,6 +467,7 @@ def make_handlers(ctx) -> dict:
                         "events": events, "observation_chars": obs_chars, "thought_chars": thought_chars,
                         "failed_observations": failed_obs,
                         "has_failure": bool(failed_obs or t.get("failure_reason") or t.get("error")),
+                        **usage_extra,
                     })
                 conversation["turns"] = len(turns_)
                 conversation["trace_events"] = session_info["trace_steps"]
@@ -449,23 +476,27 @@ def make_handlers(ctx) -> dict:
                 conversation["by_turn"] = by_turn
                 conversation["first_ts"] = first_own_ts
                 conversation["last_ts"] = last_own_ts
+                if own_usage_snapshot is not None:
+                    session_info["latest_token_turn"] = own_usage_snapshot
             except Exception:  # noqa: BLE001
                 pass
-            # 只认当前会话自己的 token 回合；刷新后没有实时快照时，不能拿别的会话（尤其历史测试账）
-            # 的 prompt 规模冒充「当前上下文」。找不到就返回 None，前端显示等待快照。
-            for _r in reversed(rows):
-                if str(_r.get("session_id") or "") != sid:
-                    continue
-                if _i(_r.get("prompt_tokens")) > 0 or _i(_r.get("completion_tokens")) > 0:
-                    session_info["latest_token_turn"] = {
-                        "turn_id": str(_r.get("turn_id") or ""),
-                        "ts": str(_r.get("ts") or ""),
-                        "prompt_tokens": _i(_r.get("prompt_tokens")),
-                        "completion_tokens": _i(_r.get("completion_tokens")),
-                        "total_tokens": _i(_r.get("prompt_tokens")) + _i(_r.get("completion_tokens")),
-                        "elapsed_ms": _i(_r.get("elapsed_ms")),
-                    }
-                    break
+            # 优先用当前会话自己的逐轮 usage 快照；旧会话没有快照时，才回落到本会话自己的
+            # trace 账本 token 回合。找不到返回 None（显示等待下一轮），绝不借用别的会话账本。
+            if session_info["latest_token_turn"] is None:
+                for _r in reversed(rows):
+                    if str(_r.get("session_id") or "") != sid:
+                        continue
+                    if _i(_r.get("prompt_tokens")) > 0 or _i(_r.get("completion_tokens")) > 0:
+                        session_info["latest_token_turn"] = {
+                            "turn_id": str(_r.get("turn_id") or ""),
+                            "ts": str(_r.get("ts") or ""),
+                            "prompt_tokens": _i(_r.get("prompt_tokens")),
+                            "completion_tokens": _i(_r.get("completion_tokens")),
+                            "total_tokens": _i(_r.get("prompt_tokens")) + _i(_r.get("completion_tokens")),
+                            "elapsed_ms": _i(_r.get("elapsed_ms")),
+                            "usage_source": "ledger",
+                        }
+                        break
         try:
             from config import get_runtime, model_capability
             prov_ = str(get_runtime("llm_provider") or "")

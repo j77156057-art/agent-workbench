@@ -963,6 +963,37 @@ def _inherit_turn_id(t, sig, carry_map) -> str:
     return uuid.uuid4().hex
 
 
+def _clean_usage_snapshot(raw):
+    """轻量上下文用量快照（绝不保存 prompt / 回答 / 工具参数等正文）。
+
+    只认白名单数值字段并钳制范围；旧会话没有该字段时原样省略，不伪造估算。
+    """
+    if not isinstance(raw, dict):
+        return None
+    out = {}
+    for key, cap in (
+        ("used_tokens", 10 ** 12), ("context_window", 10 ** 12), ("prompt_budget", 10 ** 12),
+        ("history_tokens", 10 ** 12), ("compact_trigger_tokens", 10 ** 12),
+    ):
+        try:
+            value = int(raw.get(key) or 0)
+        except (TypeError, ValueError):
+            value = 0
+        out[key] = max(0, min(value, cap))
+    for key in ("percent", "compact_percent"):
+        try:
+            value = int(round(float(raw.get(key) or 0)))
+        except (TypeError, ValueError, OverflowError):
+            value = 0
+        out[key] = max(0, min(100, value))
+    level = str(raw.get("level") or "")
+    if level in ("ok", "warn", "high"):
+        out["level"] = level
+    if out["used_tokens"] <= 0 and out["context_window"] <= 0:
+        return None
+    return out
+
+
 def _save_unlocked(session_id, turns, summary=None, project_id=None, archived=None,
                    compaction_turns=None) -> bool:
     """整体落盘一个会话（turns = [{user, assistant}]）。
@@ -989,15 +1020,21 @@ def _save_unlocked(session_id, turns, summary=None, project_id=None, archived=No
         # Agent 工作窗口不携带 ts/turn_id；归档时按原轮继承，不能拿压缩时刻冒充原时刻。
         carry_map: dict = {}
         carry_ts: dict = {}
+        carry_usage: dict = {}
         for _existing in (data.get("turns") or []) + (data.get("archived") or []):
             if not isinstance(_existing, dict):
                 continue
             _sig = _turn_sig(_existing.get("user", ""), _existing.get("assistant", ""))
             _tid = _existing.get("turn_id")
+            _usage = _clean_usage_snapshot(_existing.get("usage"))
             if isinstance(_tid, str) and _tid.strip():
                 carry_map.setdefault(_sig, []).append(_tid.strip())
                 carry_ts["id:" + _tid.strip()] = str(_existing.get("ts") or "")
+                if _usage:
+                    carry_usage["id:" + _tid.strip()] = _usage
             carry_ts.setdefault("sig:" + _sig, str(_existing.get("ts") or ""))
+            if _usage:
+                carry_usage.setdefault("sig:" + _sig, _usage)
 
         def _ser(t, ts_default):
             sig = _turn_sig(t.get("user", ""), t.get("assistant", ""))
@@ -1005,9 +1042,15 @@ def _save_unlocked(session_id, turns, summary=None, project_id=None, archived=No
             inherited_ts = carry_ts.get("id:" + tid) or carry_ts.get("sig:" + sig)
             has_prior = ("id:" + tid) in carry_ts or ("sig:" + sig) in carry_ts
             fresh_ts = "" if has_prior else datetime.now().isoformat(timespec="seconds")
+            out_tid = _inherit_turn_id(t, sig, carry_map)
             out = {"user": t.get("user", ""), "assistant": t.get("assistant", ""),
                    "ts": t.get("ts") or inherited_ts or ts_default or fresh_ts,
-                   "turn_id": _inherit_turn_id(t, sig, carry_map)}
+                   "turn_id": out_tid}
+            # 历史轮次的轻量用量快照：Agent 后续重写 history 时通常不再携带旧轮的
+            # usage，按 turn_id / 内容签名从盘上继承；新轮优先用本轮刚写入的值。
+            usage = _clean_usage_snapshot(t.get("usage")) or carry_usage.get("id:" + out_tid) or carry_usage.get("sig:" + sig)
+            if usage:
+                out["usage"] = usage
             if "resume_context" in t:
                 out["resume_context"] = str(t["resume_context"])[-6000:]
             for key in ("checkpoint_id", "failure_reason", "run_id"):

@@ -104,10 +104,15 @@ const lastTokenTurn = computed(() => {
   if (own && (own.prompt_tokens > 0 || own.completion_tokens > 0)) return own
   return null
 })
-const ctxWindow = computed(() => liveActive.value && live.value ? live.value.context_window : (model.value.context_window || 0))
+const savedUsage = computed(() => lastTokenTurn.value?.usage_source === 'turn_snapshot')
+const ctxWindow = computed(() => {
+  if (liveActive.value && live.value) return live.value.context_window
+  const savedWindow = Number(lastTokenTurn.value?.context_window || 0)
+  return savedWindow > 0 ? savedWindow : (model.value.context_window || 0)
+})
 const ctxUsed = computed(() => liveActive.value && live.value ? live.value.used_tokens : (lastTokenTurn.value ? lastTokenTurn.value.prompt_tokens : 0))
 const ctxPct = computed(() => ctxWindow.value > 0 ? Math.max(0, Math.min(100, (ctxUsed.value / ctxWindow.value) * 100)) : 0)
-const ctxBadge = computed(() => liveActive.value ? '实时快照' : lastTokenTurn.value ? '本对话最近回合' : conv.value.turns > 0 ? '等待实时快照' : '等待首个回合')
+const ctxBadge = computed(() => liveActive.value ? '实时快照' : lastTokenTurn.value ? (savedUsage.value ? '已保存用量' : '账本最近回合') : conv.value.turns > 0 ? '等待实时快照' : '等待首个回合')
 const ctxCaption = computed(() => {
   if (liveActive.value && live.value) {
     const parts = ['本轮已用 ' + fmtInt(live.value.used_tokens) + ' tokens']
@@ -116,12 +121,20 @@ const ctxCaption = computed(() => {
     return parts.join(' · ')
   }
   if (lastTokenTurn.value) {
-    return '刷新后没有实时快照，展示当前对话最近一条含用量的账本回合（' + fmtTs(lastTokenTurn.value.ts) + '）的 prompt 规模。'
+    const t = lastTokenTurn.value
+    if (savedUsage.value) {
+      const parts = ['最近一轮收尾时保存的上下文占用（' + fmtTs(t.ts) + '）',
+        '已用 ' + fmtInt(t.prompt_tokens) + ' / 窗口 ' + fmtInt(ctxWindow.value) + ' tokens']
+      if (typeof t.percent === 'number') parts.push('预算 ' + t.percent + '%')
+      if (typeof t.compact_percent === 'number') parts.push('压缩线 ' + t.compact_percent + '%')
+      return parts.join(' · ') + '。生成中仍优先显示实时快照；快照只含数字用量，不含正文。'
+    }
+    return '刷新后没有实时快照，展示当前对话最近一条含用量的账本回合（' + fmtTs(t.ts) + '）的 prompt 规模。'
   }
   if (conv.value.turns > 0) {
-    return '当前对话已记录 ' + fmtInt(conv.value.turns) + ' 轮。问答链路的 Token 用量只在作答期间通过实时快照上报，刷新后不落账本，因此这里先显示模型窗口容量与等待态，不借用其它对话的历史账。'
+    return '当前对话已记录 ' + fmtInt(conv.value.turns) + ' 轮，但历史轮次没有保存用量快照（旧会话或未走收尾上报）。下一轮作答完成后会在这里写入本轮上下文用量；这里不估算、不借用其它对话的账。'
   }
-  return '当前对话还没有轮次；发起一次提问后，作答期间这里会显示实时上下文占用，刷新后回到等待态。'
+  return '当前对话还没有轮次；发起一次提问后，作答期间这里会显示实时上下文占用，收尾后会保存本轮用量。'
 })
 const sessionStats = computed(() => [
   { label: '会话轮次', value: fmtInt(conv.value.turns), unit: '轮' },

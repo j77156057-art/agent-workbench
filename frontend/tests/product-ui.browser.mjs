@@ -69,7 +69,8 @@ function measure(extraRoots = '') {
     if (!Number.isFinite(size) || size <= 0) continue
     typeCount++
     if (typeMin == null || size < typeMin) typeMin = size
-    if (size < 10.99) typeViolations.push({ text: text.slice(0, 30), class: String(el.className.baseVal || el.className || ''), size })
+    // 0 字号是屏幕阅读器专用标签（如 .cd-send-label），不是可见小字。
+    if (size >= 0.1 && size < 10.99) typeViolations.push({ text: text.slice(0, 30), class: String(el.className.baseVal || el.className || ''), size })
   }
   const bodySelectors = '.ins-card-title p, .ins-empty-panel p, .ins-scope-strip, .ins-boundary-list li, .ins-boundary-foot p, .ins-solo-note, .ins-solo-copy p, .ins-solo-copy small, .ins-conv-note, .ins-ctx-caption, .ins-footnote, .ins-hint, .ins-note, .ins-agent-copy p, .ins-error-panel .ins-error-hint, .kn-scope-note > div, .ins-foot-note'
   const bodyViolations = []
@@ -275,7 +276,7 @@ function insightsFixture() {
   }
 }
 
-async function createPage(skin, width, height = 900, finalText = '这是隔离的界面测试回答，未调用真实模型。', palette = '') {
+async function createPage(skin, width, height = 900, finalText = '这是隔离的界面测试回答，未调用真实模型。', palette = '', extra = {}) {
   const page = await browser.newPage({ viewport: { width, height }, reducedMotion: 'reduce' })
   page.on('pageerror', error => report.errors.push(error.message))
   page.on('dialog', dialog => dialog.accept())
@@ -297,7 +298,12 @@ async function createPage(skin, width, height = 900, finalText = '这是隔离�
   let failChat = false
   let insightsCalls = 0
   let insightsFail = false
-  const sessions = Array.from({ length: 18 }, (_, i) => ({ session_id: `ask-ui-fixture-${i}`, title: i === 0 ? '项目架构与入口分析' : `资料阅读记录 ${i}`, preview: '界面回归测试会话', updated_at: '2026-10-28T08:00:00Z' }))
+  const sessions = extra.sessions || [
+    ...Array.from({ length: 18 }, (_, i) => ({ session_id: `ask-ui-fixture-${i}`, title: i === 0 ? '项目架构与入口分析' : `资料阅读记录 ${i}`, preview: '界面回归测试会话', updated_at: '2026-10-28T08:00:00Z', turns: i === 0 ? 1 : 2 })),
+    // 零轮占位（打开页面 / 新建未提问）只应留在数据里，不该出现在右栏列表与计数。
+    { session_id: 'ask-ui-empty-0', title: '未命名空白问答', preview: '', updated_at: '2026-10-29T08:00:00Z', turns: 0 },
+    { session_id: 'web-ui-empty-0', title: '未命名空白工作台', preview: '', updated_at: '2026-10-29T08:00:00Z', turns: 0 },
+  ]
   await page.route('**/api/**', async route => {
     const req = route.request()
     const pathname = new URL(req.url()).pathname
@@ -305,17 +311,23 @@ async function createPage(skin, width, height = 900, finalText = '这是隔离�
     if (pathname === '/api/sessions') return json({ ok: true, items: sessions })
     if (pathname.startsWith('/api/sessions/')) {
       if (req.method() === 'DELETE') return json({ ok: true })
-      return json({ ok: true, session_id: pathname.split('/').at(-1), turns: pathname.endsWith('ask-ui-fixture-0') ? [{ user: '这个项目的入口在哪里？', assistant: '项目由前端界面和后端服务组成。\n\n## 接下来\n先阅读入口文件，再检查主要模块。' }] : [] })
+      const sid = pathname.split('/').at(-1)
+      const customTurns = extra.sessionTurns && Object.prototype.hasOwnProperty.call(extra.sessionTurns, sid) ? extra.sessionTurns[sid] : null
+      return json({ ok: true, session_id: sid, turns: customTurns || (sid === 'ask-ui-fixture-0' ? [{ user: '这个项目的入口在哪里？', assistant: '项目由前端界面和后端服务组成。\n\n## 接下来\n先阅读入口文件，再检查主要模块。' }] : []) })
     }
     if (pathname === '/api/turn/active') return json({ ok: true, turns: [] })
     if (pathname === '/api/insights/overview') {
       insightsCalls++
+      if (extra.failInsightsFirstCalls && insightsCalls <= extra.failInsightsFirstCalls) return json({ ok: false, error: '界面测试：账本暂不可用' }, 503)
       if (insightsFail) return json({ ok: false, error: '界面测试：账本暂不可用' }, 503)
-      return json(insightsFixture())
+      if (typeof extra.insights === 'function') return json(extra.insights(insightsCalls))
+      return json(extra.insights ? structuredClone(extra.insights) : insightsFixture())
     }
     if (pathname === '/api/chat') {
       chatCalls++
+      if (extra.chatDelayMs) await new Promise(resolve => setTimeout(resolve, extra.chatDelayMs))
       if (failChat) return json({ error: '界面测试：服务暂不可用' }, 503)
+      if (extra.state) extra.state.chatResponded = true
       return route.fulfill({
         contentType: 'text/event-stream',
         body: 'data: ' + JSON.stringify({ type: 'final', text: finalText, status: 'done' }) + '\n\n'
@@ -473,6 +485,18 @@ try {
       const topbarBox = await page.locator('.wb-topbar').boundingBox()
       // 顶部新增全局导航后，.wb-topbar 从导航下方开始（y=58），按它自己的上下边界判断。
       assert(searchBox.y >= topbarBox.y && searchBox.y + searchBox.height <= topbarBox.y + topbarBox.height, 'Mobile search is clipped by topbar')
+      if (width === 390) {
+        const navBox = await page.locator('.tnav').boundingBox()
+        assert(navBox.height <= 54, '390px global nav should be one compact row, got ' + navBox.height)
+        assert(topbarBox.height <= 84, '390px workbench topbar should be compact, got ' + topbarBox.height)
+        assert(navBox.height + topbarBox.height <= 136, '390px combined headers should not exceed 136px, got ' + (navBox.height + topbarBox.height))
+        const navVisible = await page.evaluate(() => [...document.querySelectorAll('.tnav > *')].filter(el => { const s = getComputedStyle(el); const b = el.getBoundingClientRect(); return s.display !== 'none' && b.width > 0 && b.height > 0 }).map(el => ({ cls: el.className.split(' ')[0], top: Math.round(el.getBoundingClientRect().top), bottom: Math.round(el.getBoundingClientRect().bottom) })))
+        assert.equal(navVisible.length, 3, 'brand / modes / right actions should be the three visible nav groups: ' + JSON.stringify(navVisible))
+        const tops = navVisible.map(v => v.top)
+        assert.ok(Math.max(...tops) - Math.min(...tops) <= 4, 'brand / modes / right actions should share one row: ' + JSON.stringify(navVisible))
+        const hitModes = await page.locator('.tnav-mode').evaluateAll(nodes => nodes.map(el => el.getBoundingClientRect().height))
+        assert.ok(hitModes.every(h => h >= 32), 'compact mode switches should stay at least 32px high: ' + JSON.stringify(hitModes))
+      }
       // 窄屏首屏默认收起 AI 助手，把高度让给主区内容；用户仍可点标题栏展开。
       assert.equal(await page.locator('.cd-head-toggle').getAttribute('aria-expanded'), 'false', 'Mobile chat dock should start collapsed')
       await page.locator('.cd-head-toggle').click()
@@ -791,7 +815,7 @@ try {
       assert.equal(metrics.overflow, false, 'knowledge tab ' + skin + ' ' + width + ' overflow')
       // 第九轮可读性：所有可见文字 ≥11px；说明正文 ≥12px（采样当前/历史、上下文/编队、知识库全部已测页面）。
       for (const c of report.cases.filter(c => c.skin === skin && c.width === width && Array.isArray(c.typeViolations) &&
-        (c.page.startsWith('insights-') || c.page === 'ask-knowledge-conversation'))) {
+        (c.page.startsWith('insights-') || c.page === 'ask-knowledge-conversation' || c.page === 'workbench'))) {
         assert.deepEqual(c.typeViolations, [], `${c.page} ${skin} ${width}: 可见文字小于 11px ${JSON.stringify(c.typeViolations.slice(0, 5))}`)
         assert.deepEqual(c.bodyViolations, [], `${c.page} ${skin} ${width}: 说明正文小于 12px ${JSON.stringify(c.bodyViolations.slice(0, 5))}`)
       }
@@ -925,6 +949,360 @@ try {
     assert.equal(await page.locator('.ins-error-panel').count(), 0)
     report.interactions.push('运行洞察读取失败显示错误与重试，不用假数据兜底；恢复后重新加载当前对话上下文')
     await page.close()
+  }
+  // 2026-12 第十轮：逐轮上下文用量快照、生成中自动刷新、无快照等待态。
+  {
+    const baseOverview = insightsFixture()
+    const state = { chatResponded: false }
+    const snap = (used, percent) => ({
+      turn_id: 'own-3', ts: '2026-11-28T16:12:05', prompt_tokens: used, completion_tokens: 0,
+      total_tokens: used, elapsed_ms: 0, context_window: 131072, prompt_budget: 120000,
+      percent, history_tokens: 1800, compact_trigger_tokens: 96000, compact_percent: 2,
+      level: 'ok', usage_source: 'turn_snapshot',
+    })
+    baseOverview.session.latest_token_turn = snap(5200, 4)
+    baseOverview.conversation.by_turn[2] = {
+      ...baseOverview.conversation.by_turn[2], context_used_tokens: 5200,
+      context_window: 131072, context_percent: 4, compact_percent: 2,
+    }
+    const { page, insightsCalls } = await createPage('harness', 1440, 900, undefined, '', {
+      state, chatDelayMs: 6200,
+      insights: () => {
+        if (!state.chatResponded) return baseOverview
+        const next = structuredClone(baseOverview)
+        next.session.latest_token_turn = snap(5800, 9)
+        next.generated_at = '2026-11-28T16:26:05'
+        return next
+      },
+    })
+    await page.goto(base + '/')
+    await page.locator('.home-layout .home-composer textarea').waitFor()
+    await page.locator('.ask-subtab', { hasText: '上下文' }).click()
+    const card = page.locator('.ins-conv-ctx-card')
+    await card.waitFor()
+    assert.ok((await card.innerText()).includes('已保存用量'), 'saved snapshot badge: ' + await card.innerText())
+    assert.ok((await card.innerText()).includes('最近一轮收尾时保存的上下文占用'), 'saved snapshot caption')
+    assert.ok((await page.locator('.ins-conv-context').innerText()).includes('预算 4%'))
+    // 回对话发一条慢响应；生成中切到上下文，静默轮询必须在终态前发生，且不锁刷新按钮。
+    await page.locator('.ask-subtab', { hasText: '对话' }).click()
+    const input = page.locator('.home-layout .home-composer textarea')
+    await input.fill('检查生成中的上下文自动刷新')
+    await page.locator('.send-btn').click()
+    await page.locator('.ask-subtab', { hasText: '上下文' }).click()
+    await page.locator('.ins-conv-context').waitFor()
+    const callsAtMount = insightsCalls()
+    assert.ok((await page.locator('.ins-scope-strip').innerText()).includes('生成中自动更新'), 'generating status should be visible')
+    for (let n = 0; n < 70 && insightsCalls() <= callsAtMount; n += 1) await page.waitForTimeout(100)
+    assert.ok(insightsCalls() > callsAtMount, 'overview should auto-refresh while generation is still running')
+    assert.equal(state.chatResponded, false, 'auto refresh must happen before the slow final response')
+    assert.equal(await page.locator('.ins-refresh').isDisabled(), false, 'quiet refresh must not lock the manual refresh button')
+    assert.ok((await card.innerText()).includes('预算 4%'), 'overview stays on saved snapshot until backend records the new turn')
+    await page.waitForFunction(() => document.querySelector('.ins-conv-ctx-card')?.innerText.includes('预算 9%'), null, { timeout: 12000 })
+    assert.ok((await card.innerText()).includes('已保存用量'))
+    assert.equal(state.chatResponded, true)
+    await page.screenshot({ path: path.join(output, 'product-context-saved-usage.png') })
+    report.interactions.push('上下文用量快照：冷读显示已保存用量；生成中静默自动刷新且不锁按钮；终态后自动显示新快照')
+    await page.close()
+  }
+  {
+    const oldOverview = insightsFixture()
+    oldOverview.session.latest_token_turn = null
+    oldOverview.session.turns = 2
+    for (const t of oldOverview.conversation.by_turn) {
+      delete t.context_used_tokens
+      delete t.context_window
+      delete t.context_percent
+      delete t.compact_percent
+    }
+    const { page } = await createPage('harness', 1440, 900, undefined, '', { insights: oldOverview })
+    await page.goto(base + '/')
+    await page.locator('.home-layout .home-composer textarea').waitFor()
+    await page.locator('.ask-subtab', { hasText: '上下文' }).click()
+    await page.locator('.ins-conv-context').waitFor()
+    const cardText = await page.locator('.ins-conv-ctx-card').innerText()
+    assert.ok(cardText.includes('等待实时快照'), 'legacy session without snapshot should show waiting badge: ' + cardText)
+    assert.ok(cardText.includes('没有保存用量快照'), 'legacy waiting state should explain why')
+    assert.ok(!cardText.includes('已保存用量'))
+    report.interactions.push('旧会话无逐轮用量快照：显示等待态并说明原因，不估算旧轮')
+    await page.close()
+  }
+  // 2026-12 第十轮：当前对话「主控 + 3 子 Agent」编队夹具。
+  {
+    const makeMulti = () => {
+      const f = insightsFixture()
+      f.conversation.title = '多 Agent 接口评审'
+      f.conversation.turns = 4
+      f.conversation.delegation_calls = 3
+      const main = f.fleet.current_roster.items[0]
+      const subs = [
+        { agent_id: 'sub-ui-research', name: '检索专员 · 本会话A', role: 'researcher', role_label: '检索专员', status: 'active', status_label: '在线', message_count: 2, last_active: '2026-11-28T16:12:05', session_id: 'sub-ui-a', is_main: false, archive_source: '', chat_session_id: 'sub-ui-a', depth: 1 },
+        { agent_id: 'sub-ui-review', name: '评审专员 · 本会话B', role: 'reviewer', role_label: '评审专员', status: 'pending', status_label: '等待处理', message_count: 1, last_active: '2026-11-28T16:13:05', session_id: 'sub-ui-b', is_main: false, archive_source: '', chat_session_id: 'sub-ui-b', depth: 1 },
+        { agent_id: 'sub-ui-code', name: '实现专员 · 本会话C', role: 'coder', role_label: '实现专员', status: 'active', status_label: '在线', message_count: 3, last_active: '2026-11-28T16:14:05', session_id: 'sub-ui-c', is_main: false, archive_source: '', chat_session_id: 'sub-ui-c', depth: 1 },
+      ]
+      f.fleet.current_roster = { count: 4, restored_from_sessions: 0, other_project_sessions: 0, source: 'fixture', error: '', items: [main, ...subs] }
+      f.session.turns = 4
+      f.fleet.delegation = {
+        nodes: [
+          { id: 'main', parent_id: '', role: 'main', task: '主 Agent', depth: 0, status: 'active', children: 3 },
+          { id: 'sub-ui-research', parent_id: 'main', role: 'researcher', task: '核对入口与路由', depth: 1, status: 'completed', children: 0 },
+          { id: 'sub-ui-review', parent_id: 'main', role: 'reviewer', task: '复核接口契约', depth: 1, status: 'pending', children: 0 },
+          { id: 'sub-ui-code', parent_id: 'main', role: 'coder', task: '实现并自测修复', depth: 1, status: 'active', children: 0 },
+        ],
+        pending_count: 1, alerts_count: 0,
+        limits: { max_depth: 4, max_branches: 12, max_children: 4 },
+        heartbeat: { interval_seconds: 15, stale_factor: 3 }, error: '',
+      }
+      return f
+    }
+    for (const [width, height] of [[1440, 900], [1024, 900], [390, 844]]) {
+      const multi = makeMulti()
+      const { page } = await createPage('harness', width, height, undefined, '', { insights: multi })
+      await page.goto(base + '/')
+      await page.locator('.home-layout .home-composer textarea').waitFor()
+      await page.locator('.ask-subtab', { hasText: '编队' }).click()
+      await page.locator('.ins-conv-fleet').waitFor()
+      await page.waitForTimeout(180)
+      assert.equal(await page.locator('.ins-solo-panel').count(), 0, 'multi-member fleet must not use the solo summary')
+      assert.equal(await page.locator('.ins-net-node').count(), 3, 'network should plot exactly three subagents')
+      assert.equal(await page.locator('.ins-net-main').count(), 1)
+      assert.equal(await page.locator('.ins-conv-net-wrap').count(), 1)
+      assert.equal(await page.locator('.ins-member-row').count(), 4, 'main + three subagents should be listed')
+      const kpis = (await page.locator('.ins-kpi').allInnerTexts()).map(t => t.replace(/\s+/g, ' ').trim())
+      assert.ok(kpis[0].includes('4') && kpis[0].includes('主控 1 · 子 Agent 3'), 'agent KPI: ' + kpis[0])
+      assert.ok(kpis[2].includes('3') && kpis[3].includes('4'), 'sub/nodes KPI: ' + JSON.stringify(kpis))
+      assert.ok((await page.locator('.ins-chip').first().innerText()).includes('3 个子 Agent'))
+      assert.ok((await page.locator('.ins-conv-fleet').innerText()).includes('4 个成员'))
+      const geometry = await page.evaluate(() => {
+        const svg = document.querySelector('.ins-net-current-svg')
+        const sb = svg.getBoundingClientRect()
+        const labels = [...svg.querySelectorAll('.ins-net-label')].map(el => {
+          const b = el.getBBox(); const r = el.getBoundingClientRect()
+          return { text: el.textContent, x: b.x, y: b.y, w: b.width, h: b.height, within: r.left >= sb.left - 1 && r.right <= sb.right + 1 && r.top >= sb.top - 1 && r.bottom <= sb.bottom + 1 }
+        })
+        const overlaps = []
+        for (let i = 0; i < labels.length; i += 1) {
+          for (let j = i + 1; j < labels.length; j += 1) {
+            const a = labels[i]; const b = labels[j]
+            if (a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y) overlaps.push([a.text, b.text])
+          }
+        }
+        const wrap = document.querySelector('.ins-conv-net-wrap')
+        return { labels, overlaps, within: labels.every(l => l.within), scrollable: wrap.scrollWidth > wrap.clientWidth + 1, scrollLeft: Math.round(wrap.scrollLeft), pageOverflow: document.documentElement.scrollWidth > innerWidth }
+      })
+      assert.equal(geometry.labels.length, 4)
+      assert.equal(geometry.within, true, 'network labels should stay inside SVG: ' + JSON.stringify(geometry.labels))
+      assert.deepEqual(geometry.overlaps, [], 'network labels must not overlap: ' + JSON.stringify(geometry.labels))
+      assert.equal(geometry.pageOverflow, false, 'multi fleet page should not overflow horizontally at ' + width)
+      if (width === 390) {
+        assert.equal(geometry.scrollable, true, 'mobile network should scroll inside its card rather than compress labels')
+        assert.ok(geometry.scrollLeft > 0, 'mobile network should start centered on the main node: ' + geometry.scrollLeft)
+        const swipeHint = page.locator('.ins-conv-net-swipe')
+        assert.equal(await swipeHint.isVisible(), true, 'mobile multi-agent network must show the horizontal swipe cue')
+        assert.ok((await swipeHint.innerText()).includes('左右滑动查看完整编队网络'))
+        const sizes = await page.evaluate(() => ({
+          scope: Math.min(...[...document.querySelectorAll('.ins-scope-btn')].map(el => el.getBoundingClientRect().height)),
+          refresh: document.querySelector('.ins-refresh').getBoundingClientRect().height,
+          member: Math.min(...[...document.querySelectorAll('.ins-member-row')].map(el => el.getBoundingClientRect().height)),
+        }))
+        assert.ok(sizes.scope >= 34 && sizes.refresh >= 36 && sizes.member >= 44, 'mobile insights touch targets: ' + JSON.stringify(sizes))
+      }
+      await page.evaluate(() => {
+        const sc = document.querySelector('.ins-scroll')
+        const card = document.querySelector('.ins-network-card')
+        if (sc && card) sc.scrollTop = Math.max(0, card.getBoundingClientRect().top - sc.getBoundingClientRect().top + sc.scrollTop - 88)
+      })
+      await page.waitForTimeout(220)
+      await page.screenshot({ path: path.join(output, 'product-fleet-multi-' + width + '.png') })
+      await page.locator('.ins-net-node').first().click()
+      assert.equal(await page.locator('.ins-net-node.on').count(), 1)
+      assert.equal(await page.locator('.ins-net-main.on').count(), 0)
+      const detail = await page.locator('.ins-agent-detail').innerText()
+      assert.ok(detail.includes('检索专员 · 本会话A') && detail.includes('当前对话子 Agent') && detail.includes('2 条消息'), 'subagent detail should match selected node: ' + detail)
+      assert.equal(await page.locator('.ins-member-row.on').count(), 1)
+      await page.locator('.ins-member-row').filter({ hasText: '实现专员 · 本会话C' }).click()
+      assert.ok((await page.locator('.ins-agent-detail').innerText()).includes('实现专员 · 本会话C'))
+      assert.ok((await page.locator('.ins-agent-detail').innerText()).includes('3 条消息'))
+      report.interactions.push(width === 390
+        ? '390px 当前对话多 Agent 编队：主控+3 子 Agent，卡片内横滑居中、无页面溢出、标签不重叠，触控目标 34–44px，节点与成员行选择同步'
+        : width + 'px 当前对话多 Agent 编队：主控+3 子 Agent 网络/成员/KPI 同源，标签不重叠，点子节点与成员行切换详情')
+      await page.close()
+    }
+  }
+  // 2026-12 第十轮：右栏隐藏零轮空会话 / 出处空态 / 无快照等待态。
+  {
+    const noSnap = insightsFixture()
+    noSnap.session.latest_token_turn = null
+    noSnap.session.turns = 2
+    for (const t of noSnap.conversation.by_turn) {
+      delete t.context_used_tokens
+      delete t.context_window
+      delete t.context_percent
+      delete t.compact_percent
+    }
+    const { page } = await createPage('harness', 1440, 900, undefined, '', { insights: noSnap })
+    await page.goto(base + '/')
+    await page.locator('.rail .sess-item').first().waitFor()
+    const titles = (await page.locator('.rail .sess-item .sess-copy strong').allInnerTexts()).map(t => t.trim())
+    assert.equal(titles.length, 18, 'zero-turn empty ask/web placeholders should be hidden from the rail')
+    assert.ok(!titles.includes('未命名空白问答') && !titles.includes('未命名空白工作台'))
+    assert.equal((await page.locator('.rail .dsh-ws-count').innerText()).trim(), '18', 'rail count should exclude hidden blank placeholders')
+    await page.locator('.rail .sess-item').filter({ has: page.locator('.sess-copy strong', { hasText: /^项目架构与入口分析$/ }) }).locator('.sess-main').click()
+    await page.locator('.chat-col .answer').first().waitFor()
+    await page.locator('.ask-subtab', { hasText: '出处' }).click()
+    const empty = page.locator('.dsh-evidence-empty')
+    await empty.waitFor()
+    const emptyText = await empty.innerText()
+    assert.ok(emptyText.includes('还没有标注出处的回答'), 'empty headline: ' + emptyText)
+    assert.ok(emptyText.includes('已检查 1 轮回答') && emptyText.includes('1 轮没有写入'), 'empty copy should report checked turns: ' + emptyText)
+    assert.ok(emptyText.includes('工具读过但没写进回答的文件不计入出处'), 'empty hint should distinguish visited vs cited')
+    assert.equal(await empty.locator('button').count(), 2)
+    await page.screenshot({ path: path.join(output, 'product-evidence-empty.png') })
+    await empty.locator('.evidence-empty-primary').click()
+    assert.ok((await page.locator('.ask-subtab.active').innerText()).includes('对话'))
+    await page.locator('.ask-subtab', { hasText: '出处' }).click()
+    await page.locator('.dsh-evidence-empty .evidence-empty-link').click()
+    await page.locator('.ins-conv-context').waitFor()
+    const ctxText = await page.locator('.ins-conv-ctx-card').innerText()
+    assert.ok(ctxText.includes('等待实时快照'), 'old session without saved snapshot should wait: ' + ctxText)
+    assert.ok(ctxText.includes('没有保存用量快照') && ctxText.includes('不估算'))
+    assert.ok(!ctxText.includes('已保存用量'))
+    await page.screenshot({ path: path.join(output, 'product-context-waiting.png') })
+    report.interactions.push('右栏会话计数隐藏零轮占位；无引用出处空态说明检查轮数与工具/正文出处口径，按钮返回对话/上下文；缺失逐轮快照显示等待态')
+    await page.close()
+  }
+  // 2026-12 第十轮：对话内执行轨迹按轮折叠、失败/工具筛选、筛选空态与键盘页签。
+  {
+    const richTurns = [
+      { user: '第一轮：梳理入口', assistant: '第一轮回答正文。', trace: [
+        { type: 'reasoning', text: '先判断仓库技术栈与入口。', elapsedMs: 120, at: 1795853401000 },
+        { type: 'thought', text: '读取 README 与包配置。' },
+        { type: 'action', text: 'read_file(path: README.md)', elapsedMs: 42, at: 1795853401200 },
+        { type: 'observation', text: '读取成功：这是界面测试夹具。', ok: true, elapsedMs: 40, at: 1795853401242 },
+        { type: 'action', text: 'run_command(command: npm test)', elapsedMs: 86, at: 1795853401300 },
+        { type: 'observation', text: '命令失败：退出码 1，样本测试未通过。\n失败请求 +3（日志计数，不应另算失败）', ok: false, elapsedMs: 80, at: 1795853401386 },
+        { type: 'reflection', text: '改用更小的组件测试范围。', at: 1795853401500 },
+      ] },
+      { user: '第二轮：核对成功路径', assistant: '第二轮回答正文。', trace: [
+        { type: 'reasoning', text: '成功步骤的推理段落。' },
+        { type: 'thought', text: '先读取配置文件。' },
+        { type: 'action', text: 'read_file(path: package.json)', elapsedMs: 22 },
+        { type: 'observation', text: '读取成功：脚本与依赖已记录。\n日志里的 失败 字样不计为失败。', ok: true, elapsedMs: 25 },
+        { type: 'thought', text: '信息足够，可以直接回答。' },
+      ] },
+      { user: '第三轮：确认修复', assistant: '第三轮回答正文。', trace: [
+        { type: 'thought', text: '复测只跑相关组件。' },
+        { type: 'action', text: 'run_command(command: npm run test:node)', elapsedMs: 64 },
+        { type: 'observation', text: '命令完成，相关测试全部通过。', ok: true, elapsedMs: 61 },
+        { type: 'thought', text: '测试通过，可以收尾。' },
+      ] },
+    ]
+    const successTurns = [
+      { user: '无失败步骤的对话', assistant: '这里没有失败。', trace: [
+        { type: 'thought', text: '直接回答即可。' },
+        { type: 'action', text: 'read_file(path: docs/readme.md)', elapsedMs: 12 },
+        { type: 'observation', text: '读取成功。', ok: true, elapsedMs: 10 },
+      ] },
+    ]
+    const extraTurns = { 'ask-ui-fixture-0': richTurns, 'ask-ui-fixture-1': successTurns }
+    for (const [width, height] of [[1440, 900], [390, 844]]) {
+      const { page } = await createPage('harness', width, height, undefined, '', { sessionTurns: extraTurns })
+      await page.goto(base + '/')
+      await page.locator('.rail .sess-item').first().waitFor({ state: 'attached' })
+      const pickHistory = async (title) => {
+        if (width <= 920) {
+          await page.locator('.tnav-rail').click()
+          await page.waitForTimeout(180)
+        }
+        await page.locator('.rail .sess-item').filter({ has: page.locator('.sess-copy strong', { hasText: title }) }).locator('.sess-main').click()
+        await page.locator('.chat-col .answer').first().waitFor()
+        if (await page.locator('.ask-main').evaluate(el => el.inert)) {
+          await page.keyboard.press('Escape')
+          await page.waitForFunction(() => !document.querySelector('.ask-main').inert)
+        }
+      }
+      await pickHistory(/^项目架构与入口分析$/)
+      const activeTab = page.locator('.ask-subtab.active')
+      await activeTab.focus()
+      await page.keyboard.press('ArrowRight')
+      assert.ok((await activeTab.innerText()).includes('出处'), 'ArrowRight should move to evidence tab')
+      assert.equal(await page.locator('.ask-subtab[tabindex="0"]').count(), 1, 'roving tabindex should keep one tab stop')
+      await activeTab.focus()
+      await page.keyboard.press('End')
+      assert.ok((await activeTab.innerText()).includes('编队'), 'End should move to last tab')
+      await page.keyboard.press('Home')
+      assert.ok((await activeTab.innerText()).includes('对话'), 'Home should return to first tab')
+      await activeTab.focus()
+      await page.keyboard.press('ArrowRight')
+      await page.keyboard.press('ArrowRight')
+      await page.locator('.dsh-trace-panel').waitFor()
+      assert.equal((await page.locator('.dsh-trace-panel .dsh-panel-badge').innerText()).trim(), '16 个步骤')
+      assert.equal(await page.locator('.trace-turn').count(), 3)
+      assert.equal(await page.locator('.trace-turn.is-collapsed').count(), 2, 'only the latest turn should start expanded')
+      assert.equal(await page.locator('.trace-turn-toggle[aria-expanded="true"]').count(), 1)
+      assert.equal(await page.locator('.trace-step').count(), 4, 'only the latest turn rows should be in the DOM at first')
+      assert.equal(await page.locator('.trace-step.is-failure').count(), 0)
+      const firstToggle = page.locator('.trace-turn-toggle').first()
+      await firstToggle.click()
+      assert.equal(await firstToggle.getAttribute('aria-expanded'), 'true')
+      assert.equal(await page.locator('.trace-step').count(), 11, 'opening first turn renders its 7 rows + latest 4')
+      assert.equal(await page.locator('.trace-step.is-failure').count(), 1, 'only the structured failure observation is marked; log counters are not')
+      assert.ok((await page.locator('.trace-step.is-failure').innerText()).includes('失败'))
+      assert.equal(await page.locator('.trace-step').filter({ hasText: '成功步骤的推理段落' }).count(), 0, 'collapsed turn body should not be rendered')
+      await page.locator('.trace-filter', { hasText: '仅失败' }).click()
+      assert.equal(await page.locator('.trace-filter', { hasText: '仅失败' }).getAttribute('aria-pressed'), 'true')
+      assert.equal(await page.locator('.trace-turn').count(), 1)
+      assert.equal(await page.locator('.trace-step').count(), 1)
+      assert.ok((await page.locator('.trace-filter-status').innerText()).includes('仅显示失败步骤：1 条，涉及 1 轮'))
+      assert.equal(await page.locator('.trace-turn-toggle').first().getAttribute('aria-expanded'), 'true', 'matching turn opens automatically')
+      await page.locator('.trace-filter', { hasText: '仅工具' }).click()
+      assert.equal(await page.locator('.trace-turn').count(), 3)
+      assert.equal(await page.locator('.trace-step').count(), 8)
+      assert.equal(await page.locator('.trace-turn-toggle[aria-expanded="true"]').count(), 3)
+      assert.equal(await page.locator('.trace-step.is-thought, .trace-step.is-reasoning, .trace-step.is-reflection').count(), 0)
+      assert.equal(await page.locator('.trace-step').filter({ hasText: '成功步骤的推理段落' }).count(), 0)
+      await page.locator('.trace-filter', { hasText: '全部' }).click()
+      assert.equal(await page.locator('.trace-step').count(), 4, 'switching back to all resets manual expansion to the default latest-only')
+      await page.locator('.trace-bulk-btn', { hasText: '全部展开' }).click()
+      assert.equal(await page.locator('.trace-step').count(), 16)
+      assert.equal(await page.locator('.trace-turn-toggle[aria-expanded="true"]').count(), 3)
+      await page.locator('.trace-bulk-btn', { hasText: '全部收起' }).click()
+      assert.equal(await page.locator('.trace-step').count(), 0)
+      assert.equal(await page.locator('.trace-turn-toggle[aria-expanded="false"]').count(), 3)
+      if (width === 390) {
+        const targets = await page.evaluate(() => ({
+          tabs: [...document.querySelectorAll('.ask-subtab')].map(e => e.getBoundingClientRect().height),
+          navIcons: [...document.querySelectorAll('.tnav-icon')].map(e => [e.getBoundingClientRect().width, e.getBoundingClientRect().height]),
+          filters: [...document.querySelectorAll('.trace-filter')].map(e => e.getBoundingClientRect().height),
+          bulk: [...document.querySelectorAll('.trace-bulk-btn')].map(e => e.getBoundingClientRect().height),
+          overflow: document.documentElement.scrollWidth > innerWidth,
+        }))
+        assert.ok(targets.tabs.every(h => h >= 34), 'mobile roving tabs touch height: ' + JSON.stringify(targets.tabs))
+        assert.ok(targets.navIcons.every(([w, h]) => w >= 36 && h >= 36), 'mobile topnav icon targets: ' + JSON.stringify(targets.navIcons))
+        assert.ok(targets.filters.every(h => h >= 36) && targets.bulk.every(h => h >= 36), 'trace filter touch targets: ' + JSON.stringify(targets))
+        assert.equal(targets.overflow, false)
+      }
+      await page.locator('.trace-turn-toggle').last().click()
+      await page.screenshot({ path: path.join(output, 'product-trace-fold-' + width + '.png') })
+      if (width === 1440) {
+        await page.locator('.trace-filter', { hasText: '仅失败' }).click()
+        await pickHistory(/^资料阅读记录 1$/)
+        await page.locator('.ask-subtab', { hasText: '轨迹' }).click()
+        await page.locator('.dsh-trace-panel').waitFor()
+        assert.ok((await page.locator('.trace-filter.on').innerText()).includes('全部'), 'session switch should reset trace filter to all')
+        assert.equal(await page.locator('.trace-step').count(), 3)
+        await page.locator('.trace-filter', { hasText: '仅失败' }).click()
+        const filterEmpty = page.locator('.trace-filter-empty')
+        await filterEmpty.waitFor()
+        const filterEmptyText = await filterEmpty.innerText()
+        assert.ok(filterEmptyText.includes('没有标记为失败的步骤') && filterEmptyText.includes('1 轮回答里没有匹配项'), 'filter empty state should explain no matches: ' + filterEmptyText)
+        assert.equal(await page.locator('.trace-step').count(), 0)
+        await page.locator('.trace-reset-btn').click()
+        assert.equal(await page.locator('.trace-step').count(), 3)
+        assert.equal(await page.locator('.trace-filter-empty').count(), 0)
+      }
+      report.interactions.push(width + 'px 对话内轨迹：键盘方向键/Home/End 页签、默认仅开最近轮、逐轮展开/收起、仅失败与仅工具筛选、全部展开/收起、切换会话重置' + (width === 390 ? '、触控目标与无溢出' : '、无失败筛选空态与重置'))
+      await page.close()
+    }
   }
   // 2026-12 第九轮：/trace 默认真实模型、来源/结果/搜索筛选、50 条分页、范围说明、token 仅会话保存。
   {

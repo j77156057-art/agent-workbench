@@ -685,3 +685,17 @@ html[data-skin='harness'] #app .wb-proj-item { border-radius: 9px; }
   html[data-skin='harness'] #app .wb-chat-host > .cd-dock { margin: 0 6px 6px; border-radius: 14px; }
   html[data-skin='harness'] #app .wb-chat-host > .cd-dock .cd-tools > .cd-chip:nth-child(n+5) { display: none; }
 }
+
+/* 手机工作台顶栏收紧：项目/视图/设置一行 + 语义搜索一行，共约 80px（原 95px）。
+   与全局单行导航相加约 129px，替代原来的 191px 双行叠顶。 */
+@media (max-width: 900px) {
+  html[data-skin='harness'] #app .unified-workbench-pane .wb-topbar { min-height: 0; padding: 5px 10px; gap: 5px 6px; }
+  html[data-skin='harness'] #app .unified-workbench-pane .wb-topbar .wb-topbar-meta,
+  html[data-skin='harness'] #app .unified-workbench-pane .wb-topbar .wb-topbar-right { min-height: 32px; }
+  html[data-skin='harness'] #app .unified-workbench-pane .wb-topbar .wb-proj-btn,
+  html[data-skin='harness'] #app .unified-workbench-pane .wb-topbar .wb-view-btn { height: 32px !important; }
+  html[data-skin='harness'] #app .unified-workbench-pane .wb-topbar-right > button,
+  html[data-skin='harness'] #app .unified-workbench-pane .wb-topbar-right > .wb-save-btn { height: 32px; min-height: 32px; }
+  html[data-skin='harness'] #app .unified-workbench-pane .wb-topbar .lb.wb-locate-slot { height: 32px; min-height: 0; align-items: center; }
+  html[data-skin='harness'] #app .unified-workbench-pane .wb-topbar .lb-box { height: 32px; }
+}

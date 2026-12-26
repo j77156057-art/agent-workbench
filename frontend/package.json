@@ -6,7 +6,8 @@
   "description": "DocMind 统一页前端（AI 问答 + 项目知识库 + 运行洞察 + 代码工作台，Vite 构建，产物输出到 ../web）",
   "scripts": {
     "dev": "vite",
-    "build": "npm run typecheck && vite build",
+    "build": "npm run typecheck && vite build && node scripts/perf-budget.mjs",
+    "perf:budget": "node scripts/perf-budget.mjs",
     "preview": "vite preview",
     "test:node": "node --test --experimental-strip-types \"tests/*.test.mjs\" \"src/**/*.test.ts\"",
     "typecheck": "vue-tsc --noEmit && tsc --noEmit -p tsconfig.node.json",

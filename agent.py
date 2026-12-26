@@ -6155,8 +6155,22 @@ class Agent:
                     _sessions.save(self.session_id, self.history, self.summary, self.project_id)
             yield ev
 
+    def _stamp_turn_usage(self):
+        """把收尾后的上下文占用写入最新一轮的轻量 usage 快照（仅白名单数字字段）。
+
+        它与随后下发的 context 事件同一时刻/同一口径；SSE 断开后刷新会话仍可读回
+        本轮用量，不必等下一次实时生成。失败不阻断历史保存。
+        """
+        try:
+            clean = getattr(_sessions, "_clean_usage_snapshot", None)
+            snap = clean(self.last_context) if callable(clean) and isinstance(self.last_context, dict) else None
+            if snap and self.history and isinstance(self.history[-1], dict):
+                self.history[-1]["usage"] = snap
+        except Exception:  # noqa: BLE001
+            pass
+
     def _shell_compact_after(self, sh):
-        """正常跑完（非断连）后的历史压缩：需要 yield notice 事件，故不在 finally 里做。"""
+        """正常跑完（非断连）后的历史压缩与用量快照；需要 yield notice/context，故不在 finally 里做。"""
         if not self.session_id:
             return
         try:
@@ -6176,17 +6190,19 @@ class Agent:
                 self.archived = (self.archived or []) + _dropped
                 self.history = kept
                 self.summary = summary
+                # 压缩后刷新一次用量指示，并先把快照写入最新一轮再统一落盘
+                self.last_context = self.context_stats("")
+                self._stamp_turn_usage()
                 _sessions.save(self.session_id, kept, summary, self.project_id,
                                archived=self.archived, compaction_turns=_dropped)
                 yield {"type": "notice",
                        "text": f"早期 {before_n - len(kept)} 轮对话已自动压缩为摘要，新问答不受影响。"}
-                # 压缩后刷新一次用量指示，让进度条立即回落
-                self.last_context = self.context_stats("")
                 yield {"type": "context", **self.last_context}
             else:
-                _sessions.save(self.session_id, self.history, self.summary, self.project_id)
-                # 本轮问答已入历史，用量随之上浮，刷新指示
+                # 本轮问答已入历史，用量随之上浮，刷新指示；usage 快照随历史一起落盘
                 self.last_context = self.context_stats("")
+                self._stamp_turn_usage()
+                _sessions.save(self.session_id, self.history, self.summary, self.project_id)
                 yield {"type": "context", **self.last_context}
         except Exception:  # noqa: BLE001
             pass

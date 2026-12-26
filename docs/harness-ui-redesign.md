@@ -563,3 +563,87 @@
   - 真实洞察/知识库页面可见文字最小字号 **11px**、说明正文最小 **12px**；390 历史编队网络 16 个文字框重叠 **0**、画布 764 / 视口 320 / 横滑提示为 flex。
 - **截图索引**：桌面 1600：01 当前上下文、02 历史上下文、03 历史编队网络、04 单控编队、05 知识库、06 设置、07 /trace 真实来源、08 测试来源、09 空筛选、09b 上下文下半屏；手机 390：10 当前上下文、11 单控编队、12 历史编队网络、13 知识库、14 设置默认、15 设置切模型、16 /trace 真实来源、17 测试来源、18 测试第 2 页；平板 1024：19 /trace 测试来源；320：20 设置默认。
 - **遗留说明**：本轮未删除/改写账本数据；测试/模拟记录仍可经来源筛选查看。自动刷新测试用 route 夹具记录查询参数验证，不调用真实模型。工作台其他旧字号、轨迹内页（对话「轨迹」页签）不在本轮范围。
+
+## 十四、第十轮：工作台概览字号、手机顶栏与可折叠执行轨迹等收尾
+
+> 这一轮处理第九轮遗留清单：工作台概览旧 9–10px 字号、手机双顶栏过高、对话内「轨迹」全部展开、上下文中已结束轮次的 Token 快照与生成中自动刷新、主控 + 3 子 Agent 夹具、出处空态、右栏零轮空会话、键盘/触控与 CSS/性能预算。旧会话没有被补造历史用量，也没有删除或改写账本/历史正文。
+
+### 1. 工作台概览字号与手机顶栏压缩
+
+- **概览字号**（`OverviewView.vue` scoped 回退值 + `workbench-redesign.css` 基线 + `workbench-harness.css` harness 覆盖）：
+  - 旧回退 9–10px 的标签提升到 11px；主标题说明/区块标题/主导 CTA/任务行 12px，首步编号 11px、首步标签 12px/11px；工具说明 11px。删掉 `workbench-redesign.css` 早先那组已被「Project overview」完整覆盖的 compact 标签规则，避免两份基线互相打架。
+  - 实测四档配色（浅色/观测舱/墨屿纸感/墨屿夜航）1440、墨屿 1024/390、以及 1440×600 短屏共 7 个工作台 cases：**可见文字最小 11px、typeViolations=0、bodyViolations=0、无横向溢出、对比度失败 0**。
+- **手机双顶栏**（全局 `.tnav` + 工作台 `.wb-topbar`）：
+  - 统一壳在工作台模式 ≤920px：全局导航从「品牌/工具一行 + 模式一行」压成单行：只留品牌图标（≤520px 隐藏 DocMind 字标与知识问答徽标，链接仍保留 `aria-label="DocMind：回到 AI 问答"`）、AI 问答/代码工作台双模式、导航抽屉与设置。Ask 专用的平台助手/子 Agent/记忆/新对话/分隔符隐藏（切回 AI 问答恢复）。保持 3 组同高居中、无裁剪。
+  - 工作台顶栏 ≤900px（harness 与其余配色同几何）：项目/视图/更多一行 + 搜索一行，行高 32px；padding 8→5、gap 8→5。390×844 实测全局导航 **51px**（原 96px）、工作台顶栏 **82px**（原 95px），合计 **133px**（原 191px，减少 **58px / 30.4%**）；320 与 768 同步测量无溢出。
+  - 390 测试断言：导航/顶栏高度 ≤54/84、合计 ≤136；可见的 brand/modes/right 三组顶部差 ≤4px；模式按钮高 ≥32px；工作台覆盖主区宽度下限仍通过。
+
+### 2. 对话内「执行轨迹」：按轮折叠、失败/工具筛选
+
+- **默认折叠**：最近一轮默认展开，其余轮折叠；轮头由静态 header 改为整行 `button.trace-turn-toggle`，带 `aria-expanded` 与 `aria-controls`。折叠轮只渲染标题摘要、**不渲染步骤 DOM**；折叠态问题限两行（完整问题在 `title` 与展开后可见），长提示词不再把历史卡片撑成多屏。实测真实历史会话 5 轮 / 174 步骤：初始只渲染最近一轮 **7** 个步骤、4 轮折叠（第九轮前为 174 个全部展开）。
+- **筛选**：工具条含「全部 / 仅失败 / 仅工具」三段（`aria-pressed` 同步）与「全部展开 / 全部收起」；当前匹配数与涉及轮数由 live 状态行说明。切筛选自动展开匹配轮并清空手动展开集合，切回全部恢复「仅最近一轮」。
+- **失败判定与消息渲染同口径**：observation 优先结构化的 `ok`，缺省才看行首失败签名；其余步骤先剔除「失败请求 +N / console 错误 +N」计数短语再扫描。只有 error 级算失败；重复调用拦截、反思的「重试/换思路」等警告不混入「仅失败」。日志正文中段出现「失败」不会误标。
+- **空态与切换**：筛选无匹配显示说明 +「查看全部步骤」按钮；切换会话重置筛选与折叠集合；新增轮次回到默认折叠策略。
+- **无障碍/触控**：手机工具筛选高 38px、展开/收起高 36px、轮头整行可点；筛选空态、错误标记、未展开轮无冗余 DOM。页签导航补 WAI-ARIA 方向键/Home/End 支持（原已有 roving tabindex）：`ArrowRight/Down` 下一项、`ArrowLeft/Up` 上一项、`Home/End` 首尾，并激活页签。
+- **测试夹具**：3 轮 16 步骤、工具 8 条、结构化失败 1 条（含一个成功读取日志里出现「失败」的反例和计数短语）。1440/390 验证默认 DOM 4 步、展开 11/16 步、仅失败 1 步/1 轮、仅工具 8 步/3 轮、全部展开 16、全部收起 0、切回全部回到最近轮；切换会话重置；无失败会话空态与重置；桌面与手机无横向溢出。
+
+### 3. 逐轮上下文用量快照与生成中自动刷新
+
+- **落盘（`sessions.py`、`agent.py`）**：
+  - 新增 `_clean_usage_snapshot` 白名单：`used_tokens, context_window, prompt_budget, percent, level, history_tokens, compact_trigger_tokens, compact_percent`。只接受整数/百分比并按范围钳制，**绝不保存 user/assistant 正文、工具参数、错误文本或提示词**；used 与 window 都为 0 时视为无快照。
+  - `_save_unlocked._ser` 写入 `turn["usage"]`；后续 Agent 重写历史不再携带旧轮 usage 时，按 `turn_id` / 内容签名从盘上继承，归档轮次同样保留。旧文件没有 `usage` 时原样省略，不补造。
+  - 正常成功收尾 `_shell_compact_after`：先按与最终 context 事件同一口径算出收尾后的 `last_context`（含压缩后的回落），写入最新轮 `_stamp_turn_usage`，再统一 `sessions.save`。失败/中断/无 session 不写用量；不改变 SSE context 事件次数与顺序契约（既有 2 次事件测试通过）。
+- **读取（`api_routes/misc.py`、`insights.ts`）**：
+  - 概览的 `session.latest_token_turn` 优先取**当前会话自己**最近一轮带快照的回合：`usage_source="turn_snapshot"`，并返回 `context_window, prompt_budget, percent, history_tokens, compact_trigger_tokens, compact_percent, level`。旧会话无逐轮快照时，才回落到本会话自己的 trace 账本 token 回合（`usage_source="ledger"`）；没有则 null。绝不借用其它会话账本或估算。
+  - `conversation.by_turn[]` 对带快照的轮次附加 `context_used_tokens / context_window / context_percent / compact_percent`；无快照轮次省略字段。
+- **展示（`ConversationContext.vue`、`ContextInsights.vue`）**：
+  - 收尾保存的快照显示「已保存用量」徽标与时间、`已用 N / 窗口 M tokens`、预算占用、压缩线；生成中实时快照仍优先。旧账本回落仍标「账本最近回合」；既无快照也无本会话账本时显示「等待实时快照」并明确「历史轮次没有保存用量快照……不估算、不补造旧轮数字」。
+  - 已存在旧历史会话（例如现有问答记录）没有逐轮快照，保持诚实等待态；下一轮成功作答完成即开始保存。示例夹具验证从 4%→9% 的新快照自动出现。
+- **自动刷新（`InsightsPane.vue`、`AskApp.vue`）**：
+  - 新增可选 `generating`（来自 `sending`）。生成中每 4 秒静默重读概览；实时 `liveContext` 到达时 450ms 防抖补读；收尾后 600ms 再补读一次，保证刚保存的用量快照已落盘。范围条显示「生成中自动更新」。
+  - 静默刷新不置「刷新中…」、不禁用刷新按钮、不抢滚动焦点；请求序号仍保持「后发胜出」。组件卸载清理 interval/timeout；页面隐藏时跳过并把刷新标记挂起，`visibilitychange` 回到可见立即补读（避免后台完成时漏掉终态快照）。
+  - 浏览器夹具用 6.2 秒慢响应验证：生成中概览调用在终态前已增加、按钮未禁用、仍显示旧快照 4%；响应结束后无需手点自动变成 9%。旧会话无快照夹具验证「等待实时快照」文案且不出现「已保存用量」。
+
+### 4. 主控 + 3 子 Agent 当前对话编队夹具
+
+- 现有真实历史窗口大多只有单主控；本轮在既有隔离 `insightsFixture` 上派生 `makeMulti`：当前花名册 = 平台助手 + 检索/评审/实现 3 个子 Agent；委派树 4 节点（含 1 待处理）；成员数、消息数、委派次数与节点数互相一致。
+- 1440 / 1024 / 390 三宽度验证：
+  - 不出现单控摘要；网络为 1 主控 + 3 子节点，成员列表 4 行；KPI 为 Agent 4（主控 1·子 Agent 3）、子 Agent 3、委派节点 4、委派调用 3。
+  - 4 个网络标签都在 760×380 SVG 内且两两不重叠（`getBBox` 实测）；页面无横向溢出。
+  - 点第一个子节点：仅 1 个节点选中、主控取消选中，详情显示「检索专员 · 本会话A / 当前对话子 Agent / 2 条消息」，成员行同步；点成员「实现专员 · 本会话C」详情显示 3 条消息。
+  - 390：网络卡片内部横滑且初始居中于主控；**新增可见提示「左右滑动查看完整编队网络（中央主控，两侧子 Agent）」**（原先只有历史账本网络有提示，当前多 Agent 网络横滑时无提示，本轮补齐）；实测范围按钮高 ≥34、刷新 ≥36、成员行 ≥44px。原有单人夹具仍保持紧凑单控卡，不画单人网络。
+
+### 5. 其余小项与性能预算
+
+- **右栏隐藏零轮空会话**：`refreshSessionList` 只保留 `turns > 0` 的 `ask-* / web-*`；新开未提问的空白会话不再占会话记录与计数（数据库/磁盘记录不删除）。夹具 18 条有内容 + 2 条零轮占位（ask/web）；右栏显示 18、零轮标题不出现。
+- **出处空态**：说明已检查轮数、无文件引用/无产物的轮数，或明确未通过 `/api/fs/exists` 核验的路径数；提供「回到对话继续追问（或去发起提问）」与「查看上下文统计」两个入口，并说明「工具读过但没写进回答的文件不计入出处，可在轨迹回放」——引用只取回答正文的路径:行号与产物，不把工具访问记录冒充引用。移动端按钮高 40px。
+- **触控与 ARIA**：手机问答顶栏图标 32→36px（≤360 为 32；工作台紧凑模式为 34px 两键），Ask 模式切换 34px、会话子页签 29–30→34px；洞察范围按钮 ≥34px、刷新 ≥36px、成员行 ≥44px、洞察 toggle ≥36px。触控目标未强推全部 44px 是因为 390 宽下六个页签与整排图标会挤成多行；优先保证可点高度与不溢出，并保留原有 aria-label / aria-pressed / aria-expanded。
+- **CSS 去重**：移除 `workbench-redesign.css` 已被后续项目概览段完整覆盖的旧 compact 概览规则；移除 `insights.css` 在 ≤880/≤700 重复的 `.ins-net-inner / .ins-net-swipe` 定义，由基础规则 + 容器查询统一接管；概览 scoped 回退值与两个全局层对齐为同一套 11/12px 基线。
+- **性能预算**：新增 `frontend/scripts/perf-budget.mjs`，`npm run build` 最后一步与 `npm run perf:budget` 都执行。
+  - 当前实测（gzip level 9）：首屏 JS **271,973 B raw / 99,127 B gzip**，首屏 CSS **529,110 B raw / 156,973 B gzip**，合计 **256,100 B gzip**；最大 JS 单块 vendor-model-viewer 1,072,428 B，最大 CSS 单块 vendor-misc 303,930 B。
+  - 预算：首屏 JS raw/gzip ≤300,000/108,000 B；CSS ≤580,000/170,000 B；合计 gzip ≤278,000 B；单 JS 块 raw ≤1,200,000 B；单 CSS 块 raw ≤400,000 B。超限构建失败并列出项；脚本只读构建产物、不触网。模型查看器/CodeMirror/右侧栏等懒块不计入首屏总量，只受单块上限约束。
+
+### 6. 修改文件
+
+| 文件 | 说明 |
+| --- | --- |
+| `frontend/src/ask/AskApp.vue`（右栏沿用现有 AskSidebar 渲染） | 轨迹折叠/筛选/失败判定、页签键盘导航、证据空态、右栏零轮过滤、InsightsPane generating |
+| `frontend/src/ask/InsightsPane.vue`、`ConversationContext.vue`、`ContextInsights.vue`、`ConversationFleet.vue` | 生成中静默刷新与可见性补读、逐轮快照/等待态文案、多 Agent 手机横滑提示 |
+| `frontend/src/ask/ask-harness.css`、`insights.css` | 轨迹工具条/折叠/失败样式、证据空态、触控目标、去重 |
+| `frontend/src/workbench/components/OverviewView.vue`、`workbench-redesign.css`、`workbench-harness.css` | 概览 11/12px 基线、手机单行导航与紧凑顶栏、去重 |
+| `frontend/src/workbench/api/insights.ts` | `InsightTokenTurn` / 逐轮 context 可选字段类型 |
+| `sessions.py`、`agent.py`、`api_routes/misc.py` | 白名单 usage 快照、继承与收尾落盘、概览优先读取与账本回落 |
+| `frontend/scripts/perf-budget.mjs`、`frontend/package.json` | 首屏/单块体积预算并接入 build |
+| `tests/test_context_usage.py`、`tests/test_insights_overview.py` | 新增白名单/继承/Agent 收尾落盘、快照优先/账本回落/无正文泄漏测试 |
+| `frontend/tests/product-ui.browser.mjs` | 慢响应自动刷新、快照/等待态、多 Agent 3 宽度、证据空态/零轮隐藏、轨迹折叠筛选与键盘、触控/字号/小字断言；夹具支持 extra/慢响应 |
+| `docs/harness-ui-redesign.md` | 本节 |
+
+### 7. 验证（2026-12-27，生产构建已重建；后端 8000 在线）
+
+- **前端静态**：`npm run build`（vue-tsc + tsc + Vite + 性能预算）通过；`npx eslint` 对本轮改动的六个 Vue 组件通过；Node 单测 **207/207**；性能预算通过（见上）。
+- **后端**：`py_compile` 通过；pytest 13 个相关模块（context_usage、insights_overview、trace_query、agent_trace、turn_trace_persistence、session_archive_full_history、chat_stream_contract、api_routes、pricing_state、cache_display、desktop_entry、frontend_node_tests、workflow_chat_stream）**162 passed，1 warning**（pynvml FutureWarning，无失败）；新增用例验证了快照字段白名单/钳制、跨 save 继承、Agent 收尾写入、概览优先/回落与无 prompt 泄漏。
+- **product-ui.browser.mjs**：**64 cases / 29 interactions / 0 errors / 0 failures / 0 writes**，最低对比度 **4.41**，`typeViolations=0 / bodyViolations=0`；四档配色与三宽度的 7 个工作台 cases 均最小字号 11px、无横向溢出。第九轮 `/trace` 盒、设置、知识库等原有用例全部继续通过。
+- **ask-conversation.browser.mjs**（临时 Vite 5174 夹具，测试后已关闭）：组件回放 6 + 页面 1，交互 **18**，对比度 **13** cases、最低 **5.09**，0 errors / 0 writes；触控字号/顶栏调整未影响真实 AskMessage 消息、引用、停止/断流交互。
+- **真实历史页面只读探针**（`r10_trace_probe.py`，只切会话/页签与读取）：5 轮 / 174 步骤 → 初始 4 轮折叠、仅渲染最近轮 **7** 个步骤；工具条计数 全部 174 / 仅失败 11 / 仅工具 134；390 与 1440 页面无横向溢出、无 pageerror、无写请求；真实手机截图`.tmp/dsh-redesign/r10-real-trace-390.png` 仅本地验收。既有历史轮次没有快照，当前上下文卡继续显示等待态，未补造历史数字。
+- **本地验收截图**（`artifacts/shots`，构建/测试产物未入库）：`product-trace-fold-1440/390.png`、`product-context-saved-usage.png`、`product-fleet-multi-1440/1024/390.png`、`product-evidence-empty.png`、`product-context-waiting.png`；测试夹具在慢响应/筛选/3 子 Agent 场景中均不调用真实模型、不写后端；浏览器验收产生的 4 个零轮占位已按精确 ID 清理；真实会话总数 26→22，既有 22 条保持不变（其中 20 条旧零轮记录只是不再显示在右栏，不删除历史文件）。
+- **范围说明**：工作台除概览外的状态栏/对话台仍有其他组件自带的小字或工具控件；本轮只把概览读数与统计字号拉到与洞察同一基线，没有做全站重排。历史旧轮用量不回填；错误/中断回合没有可信收尾用量时不写快照。CSS 去重以冲突/重复覆盖为主，没有合并全部皮肤样式表。

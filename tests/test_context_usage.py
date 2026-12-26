@@ -275,5 +275,81 @@ class ContextApiTests(_Base):
         self.assertEqual(data["percent"], 8)
 
 
+class PersistedUsageTests(_Base):
+    """每轮轻量用量快照：白名单、随历史保存、后续重写继承、无正文。"""
+
+    def test_clean_usage_snapshot_whitelists_clamps_and_rejects_empty(self):
+        raw = {
+            "used_tokens": 1234, "context_window": 16384, "prompt_budget": 12288,
+            "percent": 140, "level": "warn", "history_tokens": 600, "compact_trigger_tokens": 9999,
+            "compact_percent": -5, "text": "不能保存的正文", "prompt": "秘密", "error": "x",
+        }
+        snap = sessions._clean_usage_snapshot(raw)
+        self.assertEqual(set(snap), {
+            "used_tokens", "context_window", "prompt_budget", "percent", "level",
+            "history_tokens", "compact_trigger_tokens", "compact_percent",
+        })
+        self.assertEqual((snap["used_tokens"], snap["context_window"], snap["percent"], snap["compact_percent"]), (1234, 16384, 100, 0))
+        self.assertNotIn("不能保存", str(snap))
+        self.assertIsNone(sessions._clean_usage_snapshot({"used_tokens": 0, "context_window": 0}))
+        self.assertIsNone(sessions._clean_usage_snapshot({"bad": "shape"}))
+        self.assertIsNone(sessions._clean_usage_snapshot(None))
+        bad = sessions._clean_usage_snapshot({"used_tokens": "oops", "context_window": -3, "percent": "x", "level": "danger"})
+        self.assertIsNone(bad)
+        clamped = sessions._clean_usage_snapshot({"used_tokens": 10 ** 30, "context_window": 32, "percent": 200, "level": "high", "history_tokens": -8})
+        self.assertEqual(clamped["used_tokens"], 10 ** 12)
+        self.assertEqual(clamped["history_tokens"], 0)
+        self.assertEqual(clamped["percent"], 100)
+        self.assertEqual(clamped["level"], "high")
+
+    def test_session_save_carries_usage_when_agent_rewrites_history(self):
+        sessions.save("usage-carry", [{
+            "user": "u1", "assistant": "a1", "turn_id": "tid-1",
+            "usage": {"used_tokens": 500, "context_window": 16384, "prompt_budget": 12288, "percent": 4, "level": "ok", "history_tokens": 300, "compact_trigger_tokens": 9830, "compact_percent": 3},
+        }])
+        # 后续 Agent 从内存重写旧轮时只带 user/assistant/turn_id，没有重新携带 usage。
+        sessions.save("usage-carry", [
+            {"user": "u1", "assistant": "a1", "turn_id": "tid-1"},
+            {"user": "u2", "assistant": "a2", "turn_id": "tid-2", "usage": {"used_tokens": 700, "context_window": 16384, "percent": 6}},
+        ])
+        data = sessions.load("usage-carry")
+        self.assertEqual([t["turn_id"] for t in data["turns"]], ["tid-1", "tid-2"])
+        self.assertEqual(data["turns"][0]["usage"]["used_tokens"], 500, "旧轮用量应按 turn_id 继承，不能被后续 save 抹掉")
+        self.assertEqual(data["turns"][0]["usage"]["context_window"], 16384)
+        self.assertEqual(data["turns"][1]["usage"]["used_tokens"], 700)
+        self.assertEqual(data["turns"][1]["usage"]["history_tokens"], 0, "数值字段为白名单默认零，不夹带正文")
+        self.assertEqual(set(data["turns"][1]["usage"]) | {"level"}, set(data["turns"][0]["usage"]))
+        self.assertNotIn("text", data["turns"][1]["usage"])
+
+
+class PersistedContextRunTests(_Base):
+    def test_agent_run_saves_context_snapshot_and_keeps_history_clean(self):
+        llm = _FakeLLM(["Final Answer: A"])
+        a = agent_mod.Agent(llm=llm, session_id="usage-run")
+        evs = list(a.run("问题里带一点不应入库的私密原文", stream=True))
+        ctx = [e for e in evs if e.get("type") == "context"][-1]
+        data = sessions.load("usage-run")
+        self.assertEqual(len(data["turns"]), 1)
+        snap = data["turns"][0]["usage"]
+        allowed = {
+            "used_tokens", "context_window", "prompt_budget", "percent", "level",
+            "history_tokens", "compact_trigger_tokens", "compact_percent",
+        }
+        self.assertEqual(set(snap), allowed)
+        for key in ("used_tokens", "context_window", "prompt_budget", "history_tokens", "compact_trigger_tokens"):
+            self.assertEqual(snap[key], ctx[key], key)
+        self.assertEqual(snap["level"], ctx["level"])
+        self.assertNotIn("不应入库的私密原文", str(snap))
+
+        # 第二轮的收尾快照落在第二轮；首轮快照被继承保留，两轮都在盘上。
+        list(a.run("第二轮问题", stream=True))
+        turns = sessions.load("usage-run")["turns"]
+        self.assertEqual(len(turns), 2)
+        self.assertEqual(turns[0]["usage"], snap)
+        self.assertGreater(turns[1]["usage"]["used_tokens"], 0)
+        # 既有消息字段保持原样：usage 是独立元数据，不改 user/assistant 正文。
+        self.assertEqual(turns[0]["user"], "问题里带一点不应入库的私密原文")
+
+
 if __name__ == "__main__":
     unittest.main()

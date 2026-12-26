@@ -97,17 +97,6 @@
   }
 }
 
-/* Compact overview labels stay readable on laptop and phone. */
-#app .ov-page-head h1 { font-size: clamp(22px, 2.1vw, 29px); }
-#app .ov-page-head p { font-size: 13px; }
-#app .ov-section-head h2,
-#app .ov-tool-copy b { font-size: 13px; }
-#app .ov-section-head > span,
-#app .ov-tool-copy small,
-#app .ov-recent-dir,
-#app .ov-task-status { font-size: 11px; }
-#app .ov-task-title,
-#app .ov-recent-name { font-size: 12px; }
 @media (prefers-reduced-motion: reduce) {
   #app .ft-row,
   #app .wb-proj-btn,
@@ -120,7 +109,7 @@
 }
 #app .ov-inner { width: min(100%, 1240px); padding: 32px clamp(22px, 3.1vw, 42px) 40px; gap: 18px; }
 #app .ov-page-head { align-items: flex-end; padding-bottom: 6px; }
-#app .ov-eyebrow { margin-bottom: 7px; font-size: 10px; letter-spacing: .06em; }
+#app .ov-eyebrow { margin-bottom: 7px; font-size: 11px; letter-spacing: .06em; }
 #app .ov-page-head h1 { font-size: clamp(26px, 2.5vw, 34px); font-weight: 680; letter-spacing: -.045em; }
 #app .ov-page-head p { margin-top: 6px; font-size: 12px; }
 #app .ov-primary {
@@ -129,10 +118,10 @@
   border: 1px solid color-mix(in srgb, var(--accent) 75%, var(--ink));
   border-radius: 8px;
   box-shadow: var(--mi-shadow-control);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 650;
 }
-#app .ov-alert { border-radius: 8px; padding: 11px 14px; font-size: 11px; }
+#app .ov-alert { border-radius: 8px; padding: 11px 14px; font-size: 12px; }
 #app .ov-grid { grid-template-columns: minmax(0, 1fr) 300px; gap: 14px; }
 #app .ov-panel {
   border-color: color-mix(in srgb, var(--ink) 10%, transparent);
@@ -143,27 +132,31 @@
 #app .ov-work { padding: 21px 22px; }
 #app .ov-section + .ov-section { margin-top: 19px; padding-top: 16px; border-top-color: var(--wb-soft-line); }
 #app .ov-section-head { margin-bottom: 7px; }
-#app .ov-section-head h2 { font-size: 11px; font-weight: 700; letter-spacing: .01em; }
-#app .ov-section-head > span { font-size: 9px; }
+#app .ov-section-head h2 { font-size: 12px; font-weight: 700; letter-spacing: .01em; }
+#app .ov-section-head > span { font-size: 11px; }
 #app .ov-empty { min-height: 145px; }
 #app .ov-empty-mark { width: 38px; height: 38px; border-radius: 9px; background: color-mix(in srgb, var(--accent) 6%, var(--bg-raised)); }
 #app .ov-empty h2 { font-size: 16px; font-weight: 650; letter-spacing: -.025em; }
-#app .ov-empty p { max-width: 460px; font-size: 11px; line-height: 1.8; }
-#app .ov-cta { min-height: 36px; border-radius: 8px; font-size: 11px; font-weight: 650; }
-#app .ov-task { min-height: 39px; border-bottom-color: var(--wb-soft-line); font-size: 11px; }
+#app .ov-empty p { max-width: 460px; font-size: 12px; line-height: 1.8; }
+#app .ov-cta { min-height: 36px; border-radius: 8px; font-size: 12px; font-weight: 650; }
+#app .ov-task { min-height: 39px; border-bottom-color: var(--wb-soft-line); font-size: 12px; }
 #app .ov-task-dot { width: 6px; height: 6px; background: var(--accent); }
-#app .ov-task-status { font-size: 9px; }
+#app .ov-task-status { font-size: 11px; }
 #app .ov-recent-item { min-height: 48px; border-radius: 7px; padding-inline: 9px; }
-#app .ov-recent-name { font-size: 11px; font-weight: 550; }
-#app .ov-recent-dir { font-size: 9px; opacity: .8; }
+#app .ov-recent-name { font-size: 12px; font-weight: 550; }
+#app .ov-recent-dir { font-size: 11px; opacity: .8; }
 #app .ov-tools { padding: 14px; }
 #app .ov-tools .ov-section-head { padding: 5px 8px 8px; }
 #app .ov-tool { min-height: 63px; border-radius: 8px; padding-inline: 9px; }
 #app .ov-tool + .ov-tool { border-top-color: var(--wb-soft-line); }
 #app .ov-tool:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 6%, var(--bg-raised)); }
 #app .ov-tool-glyph { color: var(--accent-text); }
-#app .ov-tool-copy b { font-size: 11px; font-weight: 600; }
-#app .ov-tool-copy small { font-size: 9px; }
+#app .ov-tool-copy b { font-size: 12px; font-weight: 600; }
+#app .ov-tool-copy small { font-size: 11px; }
+#app .ov .ov-first-index { font-size: 11px; }
+#app .ov .ov-first-copy p { font-size: 12px; }
+#app .ov .ov-first-label strong { font-size: 12px; }
+#app .ov .ov-first-label small { font-size: 11px; }
 
 /* Docked assistant and settings share the same restrained surfaces. */
 #app .cd-dock {
@@ -271,10 +264,23 @@
   #app .ov-tool-arrow { display: none; }
   #app .ov-tool-copy { overflow-wrap: anywhere; }
   #app .ov-tool-copy b { font-size: 12px; }
-  #app .ov-tool-copy small { font-size: 10px; }
+  #app .ov-tool-copy small { font-size: 11px; }
 }
 @container (max-width: 520px) {
   #app .ov-tools { grid-template-columns: minmax(0, 1fr); }
   #app .ov-tool { align-items: center; min-height: 52px; }
   #app .ov-tool + .ov-tool { border-top: 1px solid var(--wb-soft-line); border-left: 0; }
+}
+
+/* Non-harness palettes share the compact workbench mobile header geometry. */
+@media (max-width: 900px) {
+  #app .unified-workbench-pane .wb-topbar { min-height: 0; padding: 5px 10px; gap: 5px 6px; }
+  #app .unified-workbench-pane .wb-topbar .wb-topbar-meta,
+  #app .unified-workbench-pane .wb-topbar .wb-topbar-right { min-height: 32px; }
+  #app .unified-workbench-pane .wb-topbar .wb-proj-btn,
+  #app .unified-workbench-pane .wb-topbar .wb-view-btn { height: 32px; min-height: 32px; }
+  #app .unified-workbench-pane .wb-topbar-right > button,
+  #app .unified-workbench-pane .wb-topbar-right > a { height: 32px; min-height: 32px; }
+  #app .unified-workbench-pane .wb-topbar .lb.wb-locate-slot { height: 32px; min-height: 0; align-items: center; }
+  #app .unified-workbench-pane .wb-topbar .lb-box { height: 32px; }
 }

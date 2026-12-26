@@ -2657,3 +2657,144 @@ html[data-skin] #app .kn-scope-tag {
   html[data-skin] #app .ask-subtabs { flex-wrap: wrap; max-width: 100%; }
   html[data-skin] #app .ask-subtab { height: 29px; padding: 0 8px; font-size: 12px; }
 }
+
+/* ============================================================
+   第九轮后续：工作台模式手机单行全局导航
+   ------------------------------------------------------------
+   390px 下原来全局导航两行 96px + 工作台顶栏 95px = 191px，进入内容前近四分之一屏
+   只剩导航。工作台里 Ask 专用的 3 个工具图标 / 新对话不必常驻（切回 AI 问答即恢复），
+   保留品牌、产品模式切换、导航抽屉与设置，压成一行 49px；≥521px 仍显示 DocMind 字标。
+   ============================================================ */
+@media (max-width: 920px) {
+  html[data-skin] #app .ask-shell.is-workbench .tnav { flex-wrap: nowrap; gap: 6px; min-height: 0; padding: 6px 10px; }
+  html[data-skin] #app .ask-shell.is-workbench .tnav-brand { order: 1; flex: 0 0 auto; margin-right: 0; height: 34px; padding: 0 3px; gap: 6px; }
+  html[data-skin] #app .ask-shell.is-workbench .tnav-modes { order: 2; flex: 1 1 auto; width: auto; min-width: 0; padding: 2px; gap: 2px; }
+  html[data-skin] #app .ask-shell.is-workbench .tnav-mode { flex: 1 1 0; min-width: 0; height: 32px; padding: 0 6px; font-size: 11.5px; gap: 4px; }
+  html[data-skin] #app .ask-shell.is-workbench .tnav-mode svg { width: 13px; height: 13px; }
+  html[data-skin] #app .ask-shell.is-workbench .tnav-right { order: 3; flex: 0 0 auto; margin-left: 0; gap: 0; }
+  html[data-skin] #app .ask-shell.is-workbench .tnav-utils,
+  html[data-skin] #app .ask-shell.is-workbench .tnav-new,
+  html[data-skin] #app .ask-shell.is-workbench .tnav-sep { display: none; }
+  html[data-skin] #app .ask-shell.is-workbench .tnav-rail,
+  html[data-skin] #app .ask-shell.is-workbench .tnav-settings { width: 34px; height: 34px; }
+}
+@media (max-width: 520px) {
+  html[data-skin] #app .ask-shell.is-workbench .tnav-brand-name,
+  html[data-skin] #app .ask-shell.is-workbench .tnav-brand-badge { display: none; }
+  html[data-skin] #app .ask-shell.is-workbench .tnav-mode { font-size: 11.5px; padding-inline: 4px; }
+}
+
+/* ============================================================
+   第九轮后续：对话内「轨迹」按轮折叠、失败/工具筛选
+   ------------------------------------------------------------
+   历史会话的 174 个步骤默认全部展开，手机上要滚很久且 DOM 很重。
+   现在最近一轮默认展开，旧轮折叠（点标题/全部展开），并可按失败或工具筛选；
+   只有展开的轮次才渲染步骤节点。
+   ============================================================ */
+html[data-skin] #app .trace-toolbar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 12px; margin: 0 0 8px; }
+html[data-skin] #app .trace-filters,
+html[data-skin] #app .trace-bulk { display: flex; flex-wrap: wrap; gap: 6px; }
+html[data-skin] #app .trace-filter,
+html[data-skin] #app .trace-bulk-btn,
+html[data-skin] #app .trace-reset-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 36px;
+  padding: 0 12px; border: 1px solid var(--border-strong); border-radius: 999px;
+  background: var(--surface); color: var(--text-muted); font-family: var(--font-ui);
+  font-size: 12.5px; font-weight: 600; line-height: 1.4; cursor: pointer;
+}
+html[data-skin] #app .trace-filter span { font-size: 11.5px; font-weight: 600; opacity: .8; font-variant-numeric: tabular-nums; }
+html[data-skin] #app .trace-filter:hover,
+html[data-skin] #app .trace-bulk-btn:hover,
+html[data-skin] #app .trace-reset-btn:hover { border-color: var(--accent); color: var(--ink); }
+html[data-skin] #app .trace-filter.on { background: var(--accent-soft); border-color: color-mix(in srgb, var(--accent) 30%, var(--border)); color: var(--accent-text); }
+html[data-skin] #app .trace-bulk-btn { min-height: 34px; padding: 0 10px; border-radius: 8px; font-size: 12px; font-weight: 500; }
+html[data-skin] #app .trace-reset-btn { border-radius: 8px; color: var(--accent-text); }
+html[data-skin] #app .trace-filter:focus-visible,
+html[data-skin] #app .trace-bulk-btn:focus-visible,
+html[data-skin] #app .trace-turn-toggle:focus-visible,
+html[data-skin] #app .trace-reset-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+html[data-skin] #app .trace-filter-status { margin: 0 0 12px; color: var(--text-muted); font-size: 12px; line-height: 1.65; }
+html[data-skin] #app .trace-turn { padding: 14px 16px 12px; }
+html[data-skin] #app .trace-turn-head { display: block; padding-bottom: 0; border-bottom: 1px solid var(--border); }
+html[data-skin] #app .trace-turn.is-collapsed .trace-turn-head { border-bottom-color: transparent; }
+html[data-skin] #app .trace-turn-toggle {
+  display: flex; align-items: flex-start; gap: 12px; width: 100%; padding: 0 2px 12px;
+  border: 0; border-radius: 8px; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer;
+}
+html[data-skin] #app .trace-turn.is-collapsed .trace-turn-toggle { padding-bottom: 0; }
+/* 折叠态只预览两行提问（完整问题在 title / 展开后可见），长提示词不再把历史轮次堆成长卡片。 */
+html[data-skin] #app .trace-turn.is-collapsed .trace-turn-copy strong { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+html[data-skin] #app .trace-turn-toggle:hover { background: color-mix(in srgb, var(--bg-hover) 55%, transparent); }
+html[data-skin] #app .trace-turn-toggle .trace-turn-copy { flex: 1; }
+html[data-skin] #app .trace-turn-chev { flex: none; margin-top: 6px; color: var(--text-muted); transition: transform .16s ease; }
+html[data-skin] #app .trace-turn-toggle[aria-expanded="true"] .trace-turn-chev { transform: rotate(180deg); }
+html[data-skin] #app .trace-turn-body { padding-top: 4px; }
+html[data-skin] #app .trace-step.is-failure .trace-dot { border-color: var(--danger); background: color-mix(in srgb, var(--danger) 30%, var(--surface)); }
+html[data-skin] #app .trace-step.is-failure .trace-kind { background: var(--danger-soft); color: var(--danger); }
+html[data-skin] #app .trace-failure-tag {
+  display: inline-flex; align-items: center; height: 20px; padding: 0 7px; border: 1px solid color-mix(in srgb, var(--danger) 28%, var(--border));
+  border-radius: 999px; background: var(--danger-soft); color: var(--danger); font-family: var(--font-ui);
+  font-size: 11px; font-weight: 600; line-height: 1; white-space: nowrap;
+}
+html[data-skin] #app .trace-step.is-failure .trace-text { border-left: 2px solid color-mix(in srgb, var(--danger) 36%, transparent); padding-left: 9px; }
+html[data-skin] #app .trace-filter-empty { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 26px 16px; border: 1px dashed var(--border-strong); border-radius: 14px; background: var(--bg); text-align: center; }
+html[data-skin] #app .trace-filter-empty strong { color: var(--ink); font-size: 14px; font-weight: 600; }
+html[data-skin] #app .trace-filter-empty p { margin: 0; color: var(--text-muted); font-size: 12px; line-height: 1.6; }
+
+@media (max-width: 600px) {
+  html[data-skin] #app .dsh-trace-panel .dsh-panel-inner { padding: 18px 12px 34px; }
+  html[data-skin] #app .dsh-trace-panel .dsh-panel-head { align-items: flex-start; flex-wrap: wrap; gap: 8px 10px; margin-bottom: 14px; }
+  html[data-skin] #app .dsh-trace-panel .dsh-panel-head h2 { font-size: 19px; }
+  html[data-skin] #app .trace-toolbar { gap: 6px 8px; }
+  html[data-skin] #app .trace-filters { gap: 5px; width: 100%; }
+  html[data-skin] #app .trace-filter { flex: 1 1 0; min-width: 0; min-height: 38px; padding: 0 8px; font-size: 12px; gap: 4px; }
+  html[data-skin] #app .trace-bulk { width: 100%; gap: 8px; }
+  html[data-skin] #app .trace-bulk-btn { flex: 1 1 0; min-height: 36px; }
+  html[data-skin] #app .trace-filter-status { font-size: 12px; margin-bottom: 10px; }
+  html[data-skin] #app .trace-turns { gap: 10px; }
+  html[data-skin] #app .trace-turn { padding: 12px 11px 10px; border-radius: 14px; }
+  html[data-skin] #app .trace-turn-toggle { gap: 9px; padding: 0 0 10px; }
+  html[data-skin] #app .trace-turn-no { width: 28px; height: 28px; border-radius: 8px; font-size: 11.5px; }
+  html[data-skin] #app .trace-turn-copy strong { font-size: 14px; line-height: 1.5; }
+  html[data-skin] #app .trace-turn-chev { margin-top: 5px; }
+  html[data-skin] #app .trace-step { gap: 8px; padding: 11px 0 2px; }
+  html[data-skin] #app .trace-text { max-height: 260px; font-size: 12px; }
+  html[data-skin] #app .trace-step:not(.is-action) .trace-text { font-size: 13px; line-height: 1.7; }
+}
+
+/* 出处空态：说明检查了多少轮 / 哪些路径未通过核验，给出返回对话与上下文入口。 */
+html[data-skin] #app .evidence-empty-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 6px; }
+html[data-skin] #app .evidence-empty-primary,
+html[data-skin] #app .evidence-empty-link {
+  display: inline-flex; align-items: center; justify-content: center; min-height: 36px; padding: 0 14px;
+  border: 1px solid var(--border-strong); border-radius: 9px; font-family: var(--font-ui);
+  font-size: 12.5px; font-weight: 600; line-height: 1.4; cursor: pointer;
+}
+html[data-skin] #app .evidence-empty-primary { border-color: var(--accent); background: var(--accent); color: var(--accent-ink); }
+html[data-skin] #app .evidence-empty-primary:hover { background: var(--accent-strong); border-color: var(--accent-strong); }
+html[data-skin] #app .evidence-empty-link { background: var(--surface); color: var(--accent-text); font-weight: 500; }
+html[data-skin] #app .evidence-empty-link:hover { background: var(--accent-soft); border-color: color-mix(in srgb, var(--accent) 30%, var(--border)); }
+html[data-skin] #app .evidence-empty-primary:focus-visible,
+html[data-skin] #app .evidence-empty-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+html[data-skin] #app .evidence-empty-hint { margin: 8px 0 0; max-width: 520px; color: var(--text-muted); font-size: 12px; line-height: 1.65; }
+@media (max-width: 600px) {
+  html[data-skin] #app .dsh-evidence-panel .dsh-panel-empty { padding: 28px 16px; }
+  html[data-skin] #app .evidence-empty-actions { width: 100%; }
+  html[data-skin] #app .evidence-empty-primary,
+  html[data-skin] #app .evidence-empty-link { flex: 1 1 140px; min-height: 40px; }
+}
+
+/* 触控目标修正：手机问答顶栏图标 29–32 → 32–36px，模式切换 32 → 34px，会话页签 29–30 → 34px。
+   未强推到 44px：六个页签与整排全局图标在 390px 下会挤成多行，改用更宽的可点区域 + 保留描述。 */
+@media (max-width: 920px) {
+  html[data-skin] #app .ask-shell:not(.is-workbench) .tnav-util,
+  html[data-skin] #app .ask-shell:not(.is-workbench) .tnav-new,
+  html[data-skin] #app .ask-shell:not(.is-workbench) .tnav-icon { width: 36px; height: 36px; }
+  html[data-skin] #app .ask-shell:not(.is-workbench) .tnav-mode { height: 34px; }
+  html[data-skin] #app .ask-subtab { height: 34px; }
+}
+@media (max-width: 360px) {
+  html[data-skin] #app .ask-shell:not(.is-workbench) .tnav-util,
+  html[data-skin] #app .ask-shell:not(.is-workbench) .tnav-new,
+  html[data-skin] #app .ask-shell:not(.is-workbench) .tnav-icon { width: 32px; height: 32px; }
+}

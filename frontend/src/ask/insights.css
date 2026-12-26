@@ -429,7 +429,6 @@
   .ins-legend-copy small { display: block; }
   .ins-foot-note { max-width: 100%; }
   .ins-timeline-foot { align-items: flex-start; flex-direction: column; }
-  .ins-net-inner { min-width: 680px; }
   .ins-context-card .ins-ctx-caption { min-height: 0; }
 }
 @media (max-width: 700px) {
@@ -472,8 +471,6 @@
   .ins-fleet-chart { gap: 5px; }
   .ins-fleet-y { width: 50px; font-size: 11px; }
   .ins-fleet-svg { height: 140px; }
-  .ins-net-inner { min-width: 680px; }
-  .ins-net-swipe { display: flex; align-items: center; gap: 4px; }
   .ins-agent-detail { padding: 8px; gap: 8px; }
   .ins-skel-row { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
   .ins-skel-row .ins-skel-kpi:last-child:nth-child(odd) { grid-column: 1 / -1; }
@@ -727,4 +724,14 @@
 @container (max-width: 679px) {
   .ins-net-inner { min-width: 760px; }
   .ins-net-swipe { display: flex; align-items: center; gap: 4px; }
+}
+
+/* 手机触控目标：洞察范围/刷新 29–30 → 36px，成员行至少 44px，主/子节点保持 ≥38px 圆形命中区。
+   只放大可点区域，不改信息密度或字号。 */
+@media (max-width: 600px) {
+  .ins-refresh { min-height: 36px; height: 36px; }
+  .ins-scope-btn { min-height: 34px; height: 34px; }
+  .ins-scope-btn, .ins-refresh, .ins-toggle, .ins-net-node, .ins-net-main { touch-action: manipulation; }
+  .ins-member-row { min-height: 44px; }
+  .ins-toggle { min-height: 36px; }
 }

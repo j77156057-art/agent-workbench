@@ -163,7 +163,12 @@ const lastActiveText = computed(() => {
             <span>当前对话没有子 Agent 参与；平台助手独立完成 {{ fmtInt(conv.turns) }} 轮 / {{ fmtInt(mainAgent.message_count) }} 条消息，因此这里没有协作分支。{{ archiveCount ? '项目档案里另有 ' + fmtInt(archiveCount) + ' 个其它会话的归档子 Agent，不在本页画入。' : '' }}</span>
           </p>
         </div>
-        <div v-else-if="mainAgent" ref="netScroll" class="ins-conv-net-wrap">
+        <template v-else-if="mainAgent">
+          <p v-if="subs.length" class="ins-net-swipe ins-conv-net-swipe">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16M8 8l-4 4 4 4M16 8l4 4-4 4" /></svg>
+            左右滑动查看完整编队网络（中央主控，两侧子 Agent）
+          </p>
+          <div ref="netScroll" class="ins-conv-net-wrap">
           <svg class="ins-net-svg ins-net-current-svg" :viewBox="'0 0 760 ' + netH" role="img" :aria-label="'当前对话 Agent 网络：平台助手与 ' + subs.length + ' 个本会话子 Agent'">
             <g>
               <path v-for="e in edges" :key="e.id" :d="e.d" fill="none" :stroke="e.color" stroke-opacity=".36" stroke-width="1.6" stroke-dasharray="3 5" stroke-linecap="round" />
@@ -186,7 +191,8 @@ const lastActiveText = computed(() => {
               <text :x="n.x" :y="n.y + 50" text-anchor="middle" class="ins-net-sub">{{ n.message_count }} 条消息</text>
             </g>
           </svg>
-        </div>
+          </div>
+        </template>
         <p v-else class="ins-empty ins-empty-panel">当前对话没有可读取的成员记录。</p>
         <div v-if="selected && !isSolo" class="ins-agent-detail">
           <div class="ins-agent-avatar" :style="{ background: roleColor(selected.role) }">{{ roleGlyph(selected.role) }}</div>

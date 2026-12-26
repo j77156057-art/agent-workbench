@@ -59,6 +59,15 @@ export interface InsightConversationTurn {
   actions: number; observations: number; thoughts: number; reflections: number
   events: number; observation_chars: number; thought_chars: number
   failed_observations: number; has_failure: boolean
+  /** 本轮收尾保存的上下文快照（旧会话/未记录时缺省） */
+  context_used_tokens?: number; context_window?: number; context_percent?: number; compact_percent?: number
+}
+/** 当前会话最近一条含用量的回合：新会话优先取逐轮快照，旧会话才回落到 trace 账本 */
+export interface InsightTokenTurn {
+  turn_id: string; ts: string; prompt_tokens: number; completion_tokens: number; total_tokens: number; elapsed_ms: number
+  context_window?: number; prompt_budget?: number; percent?: number
+  history_tokens?: number; compact_trigger_tokens?: number; compact_percent?: number; level?: string
+  usage_source?: 'turn_snapshot' | 'ledger'
 }
 /** 当前对话自己的统计（只来自本会话 turns + turn traces；不含跨对话历史账本） */
 export interface InsightConversation {
@@ -100,10 +109,8 @@ export interface InsightOverview {
   conversation: InsightConversation
   session: {
     session_id: string; turns: number; user_chars: number; assistant_chars: number; trace_steps: number; updated_at: string
-    /** 当前会话账本里最近一条含 token 用量的回合；没有则 null（不回落到别的会话） */
-    latest_token_turn?: {
-      turn_id: string; ts: string; prompt_tokens: number; completion_tokens: number; total_tokens: number; elapsed_ms: number
-    } | null
+    /** 当前会话最近一条含用量的回合：优先逐轮快照（usage_source=turn_snapshot），旧会话回落本会话账本；没有则 null */
+    latest_token_turn?: InsightTokenTurn | null
   }
   fleet: {
     session_id: string
