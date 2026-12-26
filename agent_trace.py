@@ -54,6 +54,15 @@ _MCP_ACTIONS = {"dev_mcp_call", "dev_route_connector"}
 PREVIEW_ACTIONS = _SEARCH_ACTIONS | _SKILL_ACTIONS | _MCP_ACTIONS
 PREVIEW_CHARS = 120
 
+# /trace 来源分类：只用于只读查询与展示，不写进账本记录本身。
+#   real    → 非空且不在测试集合内的 provider（如 opencode / deepseek / ollama）
+#   unknown → 缺少 provider 的旧记录或未标注记录
+#   test    → fake / mock / stub / test
+SOURCE_TEST_PROVIDERS = {"fake", "mock", "stub", "test"}
+SOURCE_KINDS = ("all", "real", "unknown", "test")
+RESULT_KINDS = ("all", "ok", "issue")
+_OK_OUTCOMES = {"completed", "verbatim"}
+
 
 def classify_action(action: str) -> str:
     action = str(action or "").strip()
@@ -401,7 +410,11 @@ def recent(limit=50):
 
 def summary():
     """全账本聚合：回合数、token 总量、平均耗时、失败/中止计数、按 provider 分解。"""
-    rows = recent(limit=100000)
+    return _aggregate(recent(limit=100000))
+
+
+def _aggregate(rows):
+    """把一组记录聚合成 summary 契约（全账本与来源/结果/搜索筛选共用）。"""
     agg = {
         "turns": len(rows),
         "prompt_tokens": 0,
@@ -497,6 +510,88 @@ def _add_cache_rates(agg):
         slot["cache_hit_rate"] = round(int(slot.get("cache_read_tokens") or 0) / slot_prompt, 4) if slot_prompt else 0.0
         slot["cache_hit_turn_share"] = round(int(slot.get("cache_hit_turns") or 0) / slot_turns, 4) if slot_turns else 0.0
     return agg
+
+
+def trace_source(rec):
+    """按 provider 标明来源：real / unknown / test。缺失或空白 provider 不算真实。"""
+    provider = str((rec or {}).get("provider") or "").strip().lower()
+    if not provider:
+        return "unknown"
+    if provider in SOURCE_TEST_PROVIDERS:
+        return "test"
+    return "real"
+
+
+def _trace_matches_query(rec, needle):
+    """q 是大小写不敏感的字面子串；只在会话/轮次/模型/provider 元数据里找。"""
+    if not needle:
+        return True
+    for key in ("session_id", "turn_id", "provider", "model"):
+        if needle in str(rec.get(key) or "").lower():
+            return True
+    return False
+
+
+def query_trace(source="all", result="all", q="", page=1, page_size=50):
+    """只读筛选/搜索/分页查询，供 /trace 总览页使用。
+
+    与旧 recent()/summary() 的关系：
+      · source_counts 永远对全部当前账本统计（all = real + unknown + test）；
+      · items 按时间倒序（最新在前），只含当前页；
+      · summary 聚合的是「来源 + 结果 + 搜索」筛选后的全部记录，不是仅当前页；
+      · 非法 source/result 归一成 all；q 去首尾空白并截到 80 字；页码与页大小钳制。
+    """
+    src = source if source in SOURCE_KINDS else "all"
+    res = result if result in RESULT_KINDS else "all"
+    raw_q = str(q or "").strip()
+    needle = raw_q[:80].lower()
+    try:
+        size = int(page_size)
+    except (TypeError, ValueError):
+        size = 50
+    size = max(1, min(size, 100))
+    try:
+        wanted_page = int(page)
+    except (TypeError, ValueError):
+        wanted_page = 1
+    rows = recent(limit=100000)
+    counts = {"all": len(rows), "real": 0, "unknown": 0, "test": 0}
+    decorated = []
+    for rec in rows:
+        kind = trace_source(rec)
+        counts[kind] += 1
+        decorated.append({**rec, "source": kind})
+    filtered = []
+    for rec in decorated:
+        if src != "all" and rec["source"] != src:
+            continue
+        outcome = rec.get("outcome")
+        if res == "ok" and outcome not in _OK_OUTCOMES:
+            continue
+        if res == "issue" and outcome in _OK_OUTCOMES:
+            continue
+        if needle and not _trace_matches_query(rec, needle):
+            continue
+        filtered.append(rec)
+    # 先按账本原顺序聚合（与 summary() 的 by_provider.model 等口径一致），
+    # 再把展示列表倒序成最新在前（共同时间戳时保持后写入的在前）。
+    summary = _aggregate(filtered)
+    filtered.reverse()
+    total = len(filtered)
+    pages = (total + size - 1) // size
+    current = 1 if pages == 0 else max(1, min(wanted_page if wanted_page >= 1 else 1, pages))
+    start = (current - 1) * size
+    page_items = filtered[start:start + size]
+    return {
+        "items": page_items,
+        "summary": summary,
+        "source_counts": counts,
+        "page": current,
+        "page_size": size,
+        "total": total,
+        "total_pages": pages,
+        "filters": {"source": src, "result": res, "q": raw_q[:80]},
+    }
 
 
 def clear() -> bool:

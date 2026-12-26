@@ -35,8 +35,25 @@ class OrchestrateReq(BaseModel):
 def make_handlers(ctx) -> dict:
     """构造绑定 ctx（api 模块）的端点处理器；调用方可用同一份处理器注册路由。"""
 
-    async def trace_ep(limit: int = 50):
-        """逐轮 trace 账本：最近 limit 条回合记录 + 全局聚合（token/延迟/中止/错误）。"""
+    async def trace_ep(limit: int = 50, page: int | None = None, page_size: int | None = None,
+                       source: str | None = None, result: str | None = None, q: str | None = None):
+        """逐轮 trace 账本。
+
+        旧调用（只传 limit）：最近 limit 条按时间正序 + 全账本 summary，供聊天/工作台等旧组件使用。
+        新查询模式（出现 page / page_size / source / result / q 任意参数）：
+          source=all|real|unknown|test，result=all|ok|issue，q 按会话/轮次/模型/provider 字面搜索；
+          最新在前、每页 page_size（默认 50，1–100）；source_counts 为全账本分类计数，
+          summary 是当前筛选后全部记录的聚合。参数非法时归一为安全默认值，不抛 500。
+        """
+        if any(v is not None for v in (page, page_size, source, result, q)):
+            found = ctx.agent_trace.query_trace(
+                source=source or "all",
+                result=result or "all",
+                q=q or "",
+                page=1 if page is None else page,
+                page_size=50 if page_size is None else page_size,
+            )
+            return {"ok": True, **found}
         lim = max(1, min(int(limit or 50), 1000))
         return {"ok": True, "items": ctx.agent_trace.recent(lim),
                 "summary": ctx.agent_trace.summary()}

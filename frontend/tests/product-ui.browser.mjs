@@ -13,7 +13,7 @@ const report = { cases: [], interactions: [], errors: [], writes: [] }
 const browser = await chromium.launch({ channel: process.env.PLAYWRIGHT_CHANNEL || 'msedge', headless: true,
   args: process.env.PLAYWRIGHT_NO_SANDBOX === '1' ? ['--no-sandbox', '--disable-dev-shm-usage'] : [] })
 
-function measure() {
+function measure(extraRoots = '') {
   const canvas = document.createElement('canvas')
   canvas.width = canvas.height = 1
   const ctx = canvas.getContext('2d', { willReadFrequently: true })
@@ -31,7 +31,7 @@ function measure() {
   const light = (color) => color.slice(0, 3).map(v => v / 255).map(v => v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4).reduce((sum, v, i) => sum + v * [.2126, .7152, .0722][i], 0)
   const contrast = (fg, bg) => (Math.max(light(fg), light(bg)) + .05) / (Math.min(light(fg), light(bg)) + .05)
   // 2026-12：顶部全局导航独立于 .ask-main（统一页两种模式共用），单独纳入对比度采样。
-  const roots = '.tnav, .ask-main, .ask-side, .ov, .ws-bar, .cd-empty, .cd-inputbar, .wb-topbar'
+  const roots = '.tnav, .ask-main, .ask-side, .ov, .ws-bar, .cd-empty, .cd-inputbar, .wb-topbar' + (extraRoots ? ', ' + extraRoots : '')
   const pairs = []
   for (const el of document.querySelectorAll(`${roots}`)) {
     for (const item of [el, ...el.querySelectorAll('*')]) {
@@ -49,7 +49,53 @@ function measure() {
       pairs.push({ text: (direct || placeholder).slice(0, 40), class: item.className, ratio: +ratio.toFixed(2), threshold })
     }
   }
-  return { overflow: document.documentElement.scrollWidth > innerWidth, pairs: pairs.length, minimum: Math.min(...pairs.map(p => p.ratio)), failures: pairs.filter(p => p.ratio + .01 < p.threshold) }
+  // 2026-12 第九轮：可读性字号下限（可见文字 ≥11px，说明正文 ≥12px）。
+  // 零字号的屏幕阅读器专用标签（如按钮内 action-btn）不是可见文字，跳过。
+  let typeMin = null
+  const typeViolations = []
+  let typeCount = 0
+  const typeWalker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT)
+  while (typeWalker.nextNode()) {
+    const node = typeWalker.currentNode
+    const text = (node.textContent || '').trim()
+    if (!text) continue
+    const el = node.parentElement
+    if (!el || !el.closest('.tnav, .ask-main, .ask-side')) continue
+    const box = el.getBoundingClientRect()
+    if (box.width < 1 || box.height < 1) continue
+    const st = getComputedStyle(el)
+    if (st.display === 'none' || st.visibility === 'hidden' || st.opacity === '0') continue
+    const size = Number.parseFloat(st.fontSize)
+    if (!Number.isFinite(size) || size <= 0) continue
+    typeCount++
+    if (typeMin == null || size < typeMin) typeMin = size
+    if (size < 10.99) typeViolations.push({ text: text.slice(0, 30), class: String(el.className.baseVal || el.className || ''), size })
+  }
+  const bodySelectors = '.ins-card-title p, .ins-empty-panel p, .ins-scope-strip, .ins-boundary-list li, .ins-boundary-foot p, .ins-solo-note, .ins-solo-copy p, .ins-solo-copy small, .ins-conv-note, .ins-ctx-caption, .ins-footnote, .ins-hint, .ins-note, .ins-agent-copy p, .ins-error-panel .ins-error-hint, .kn-scope-note > div, .ins-foot-note'
+  const bodyViolations = []
+  let bodyMin = null
+  for (const el of document.querySelectorAll(bodySelectors)) {
+    const box = el.getBoundingClientRect()
+    if (box.width < 1 || box.height < 1) continue
+    const st = getComputedStyle(el)
+    if (st.display === 'none' || st.visibility === 'hidden' || st.opacity === '0') continue
+    const text = (el.innerText || el.textContent || '').trim()
+    if (!text) continue
+    const size = Number.parseFloat(st.fontSize)
+    if (bodyMin == null || size < bodyMin) bodyMin = size
+    if (size < 11.99) bodyViolations.push({ text: text.slice(0, 30), class: String(el.className.baseVal || el.className || ''), size })
+  }
+  return {
+    overflow: document.documentElement.scrollWidth > innerWidth,
+    pairs: pairs.length,
+    minimum: Math.min(...pairs.map(p => p.ratio)),
+    failures: pairs.filter(p => p.ratio + .01 < p.threshold),
+    typeCount,
+    typeMin: typeMin == null ? null : +typeMin.toFixed(2),
+    typeViolations,
+    bodyMin: bodyMin == null ? null : +bodyMin.toFixed(2),
+    bodyViolations,
+  }
 }
 
 // 工作台的颜色由**配色档**（palette，palette.ts）决定，不是 skins.ts 那套皮肤
@@ -612,6 +658,80 @@ try {
     await page.screenshot({ path: path.join(output, 'unified-navigation-settings-return.png') })
     await page.close()
   }
+  // 2026-12 第九轮：390/320 手机设置页。旧版横向滚动把中文压成竖排，激活的「外观」在屏幕外。
+  for (const width of [390, 320]) {
+    const { page } = await createPage('harness', width, width === 390 ? 844 : 720)
+    await page.goto(base + '/')
+    await page.locator('.home-layout .home-composer textarea').waitFor()
+    await page.locator('.tnav-settings').click()
+    await page.locator('.sv-nav .sv-nav-item').first().waitFor()
+    await page.waitForTimeout(180)
+    const auditNav = () => page.evaluate(() => {
+      const box = document.querySelector('.sv-box').getBoundingClientRect()
+      const navEl = document.querySelector('.sv-nav')
+      const nr = navEl.getBoundingClientRect()
+      const items = [...document.querySelectorAll('.sv-nav-item')].map(el => {
+        const b = el.getBoundingClientRect(); const cs = getComputedStyle(el)
+        return { text: el.innerText.trim(), left: b.left, right: b.right, top: b.top, bottom: b.bottom, height: b.height, width: b.width, fs: parseFloat(cs.fontSize), ws: cs.whiteSpace, on: el.classList.contains('on'), clipped: el.scrollWidth > el.clientWidth + 1 }
+      })
+      return {
+        overflow: document.documentElement.scrollWidth > innerWidth,
+        box: { left: box.left, right: box.right, top: box.top, bottom: box.bottom },
+        nav: { left: nr.left, right: nr.right, height: nr.height, clientWidth: navEl.clientWidth, scrollWidth: navEl.scrollWidth, overflowX: getComputedStyle(navEl).overflowX, overflowY: getComputedStyle(navEl).overflowY },
+        groups: [...document.querySelectorAll('.sv-nav-group')].map(e => ({ text: e.innerText.trim(), display: getComputedStyle(e).display })),
+        boxOverflow: document.querySelector('.sv-box').scrollWidth > document.querySelector('.sv-box').clientWidth + 1,
+        items,
+      }
+    })
+    const assertMobileNav = (nav, where) => {
+      assert.equal(nav.overflow, false, where + ': 设置页不得产生页面横向溢出')
+      assert.equal(nav.boxOverflow, false, where + ': 设置弹层内部不得横向溢出')
+      assert.equal(nav.items.length, 8, where + ': 应有 8 个设置入口')
+      assert.deepEqual(nav.groups.map(g => g.text), ['概览', '模型与智能体', '连接与工具', '运行环境', '个性化'])
+      assert.ok(nav.groups.every(g => g.display === 'none'), where + ': 手机设置隐藏分组标题，避免被压成竖排')
+      assert.ok(nav.nav.overflowX !== 'auto' && nav.nav.overflowX !== 'scroll', where + ': 手机导航改为换行，不再横向滚动')
+      assert.ok(nav.nav.scrollWidth <= nav.nav.clientWidth + 1, where + ': 导航全部内容应在弹层宽度内')
+      assert.deepEqual(nav.items.map(i => i.text), ['用量与费用', '模型', '智能体', '记忆', '网络搜索', 'MCP', '运行与引擎', '外观'])
+      for (const item of nav.items) {
+        assert.ok(item.left >= nav.box.left - .5 && item.right <= nav.box.right + .5 && item.top >= nav.box.top - .5 && item.bottom <= nav.box.bottom + .5, where + ': 入口 ' + item.text + ' 必须完整在弹层和视口内 ' + JSON.stringify(item))
+        assert.ok(item.height >= 32 && item.height <= 44, where + ': 入口 ' + item.text + ' 高度 32–44px，实际 ' + item.height)
+        assert.ok(item.width >= 40 && item.fs >= 11, where + ': 入口 ' + item.text + ' 应可读可点')
+        assert.equal(item.ws, 'nowrap', where + ': 入口 ' + item.text + ' 不得逐字换行')
+        assert.equal(item.clipped, false, where + ': 入口 ' + item.text + ' 文字不得被裁切')
+      }
+      assert.deepEqual(nav.items.filter(i => i.on).map(i => i.text), ['外观'], where + ': 默认应激活外观并可见')
+    }
+    const askNav = await auditNav()
+    assertMobileNav(askNav, `ask-${width}`)
+    const navMeasure = await page.evaluate(measure, '.sv-nav')
+    assert.equal(navMeasure.failures.length, 0, `${width} 手机设置导航文字对比度不足: ${JSON.stringify(navMeasure.failures)}`)
+    for (const [name, needle] of [['模型', '模型'], ['记忆', '记忆'], ['外观', '外观']]) {
+      await page.getByRole('button', { name, exact: true }).click()
+      await page.waitForTimeout(160)
+      const now = await auditNav()
+      assert.equal(now.items.find(i => i.on)?.text, name)
+      const active = now.items.find(i => i.on)
+      assert.ok(active.left >= now.box.left && active.right <= now.box.right && active.top >= now.box.top && active.bottom <= now.box.bottom, '切换后激活入口应完整可见')
+      assert.ok(now.items.filter(i => i.on).length === 1, '任何时候只能有一个激活设置入口')
+      const heading = await page.locator('.sv-panel:visible .sv-h4').first().innerText()
+      assert.ok(heading.includes(needle), `手机设置切到「${name}」后面板标题应切换，实际: ${heading}`)
+    }
+    await page.keyboard.press('Escape')
+    await page.locator('.sv-box').waitFor({ state: 'hidden' })
+    assert.equal(await page.locator('.ask-side').isVisible(), false, '手机抽屉保持收起')
+    // 工作台齿轮在手机上也打开同一设置面板
+    await page.locator('.tnav-mode', { hasText: '代码工作台' }).click()
+    await page.locator('.wb-topbar').waitFor()
+    await page.locator('.tnav-settings').click()
+    await page.locator('.sv-nav .sv-nav-item').first().waitFor()
+    await page.waitForTimeout(180)
+    assertMobileNav(await auditNav(), `workbench-${width}`)
+    await page.keyboard.press('Escape')
+    await page.locator('.sv-box').waitFor({ state: 'hidden' })
+    report.interactions.push(`${width}px 手机设置：8 个入口以 pill 换行全部可见、外观默认高亮、切换模型/记忆/外观更新面板、问答与工作台入口一致`)
+    await page.screenshot({ path: path.join(output, `settings-mobile-${width}.png`) })
+    await page.close()
+  }
   // 2026-12 第七轮：知识库 / 运行洞察回到当前对话主区后的回归。
   // 对比度 + 溢出：3 皮肤 × 3 宽度；当前对话上下文 / 当前对话编队 / 历史账本(上下文+编队) / 知识库页签均纳入采样。
   // 默认范围必须是当前对话；历史账本需显式点击「历史账本」才会出现，避免跨对话混算。
@@ -669,6 +789,12 @@ try {
       metrics = await page.evaluate(measure)
       report.cases.push({ page: 'ask-knowledge-conversation', skin, width, ...metrics })
       assert.equal(metrics.overflow, false, 'knowledge tab ' + skin + ' ' + width + ' overflow')
+      // 第九轮可读性：所有可见文字 ≥11px；说明正文 ≥12px（采样当前/历史、上下文/编队、知识库全部已测页面）。
+      for (const c of report.cases.filter(c => c.skin === skin && c.width === width && Array.isArray(c.typeViolations) &&
+        (c.page.startsWith('insights-') || c.page === 'ask-knowledge-conversation'))) {
+        assert.deepEqual(c.typeViolations, [], `${c.page} ${skin} ${width}: 可见文字小于 11px ${JSON.stringify(c.typeViolations.slice(0, 5))}`)
+        assert.deepEqual(c.bodyViolations, [], `${c.page} ${skin} ${width}: 说明正文小于 12px ${JSON.stringify(c.bodyViolations.slice(0, 5))}`)
+      }
       await page.close()
     }
   }
@@ -800,88 +926,336 @@ try {
     report.interactions.push('运行洞察读取失败显示错误与重试，不用假数据兜底；恢复后重新加载当前对话上下文')
     await page.close()
   }
-  // 2026-12 第七轮收尾：/trace 轨迹总览表头遮挡修复 + 窄屏卡片化 + 设置导航分组。
+  // 2026-12 第九轮：/trace 默认真实模型、来源/结果/搜索筛选、50 条分页、范围说明、token 仅会话保存。
   {
-    const completedRows = Array.from({ length: 13 }, (_, i) => ({
-      ts: `2026-12-26T15:${String(10 + i).padStart(2, '0')}:02`, session_id: `web-demo-${String(i + 1).padStart(2, '0')}aabbccddeeff0011`, turn_id: `turn-demo-${i + 1}`,
-      provider: 'fake', model: 'x', steps: [{ action: 'web_search', latency_ms: 60 + i, ok: true }, { action: 'read_file', latency_ms: 30 + i, ok: true }],
-      prompt_tokens: 310 + i * 10, completion_tokens: 90 + i * 4, total_tokens: 400 + i * 14, elapsed_ms: 640 + i * 20, llm_ms: 420 + i * 10, llm_calls: 1, outcome: 'completed',
-    }))
-    const traceFixture = {
-      ok: true,
-      summary: { turns: completedRows.length + 1, total_tokens: 18640, avg_elapsed_ms: 4820, aborted: 0, errors: 1 },
-      // /trace 用 slice().reverse() 展示（最新在前）；最新一条故意放末尾并带长错误，验证手机错误卡占满整行。
-      items: [
-        ...completedRows,
-        { ts: '2026-12-26T15:54:23', session_id: 'web-demo-fedcba9876543210', turn_id: 'turn-demo-error', provider: 'opencode', model: 'deepseek-v4.1-flash', steps: [], prompt_tokens: 0, completion_tokens: 0, total_tokens: 0, elapsed_ms: 82534, llm_ms: 0, llm_calls: 0, outcome: 'error', error: 'AuthenticationError: Error code: 401 - This API key has expired. Create a new API key in 0' },
-      ],
+    const sourceKind = rec => {
+      const p = String(rec.provider || '').trim().toLowerCase()
+      if (!p) return 'unknown'
+      return ['fake', 'mock', 'stub', 'test'].includes(p) ? 'test' : 'real'
     }
-    const routeTrace = async (page) => {
-      await page.route('**/api/trace**', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(traceFixture) }))
+    const rawRows = [
+      { ts: '2026-11-10T10:00:01', session_id: 'legacy-demo-01', turn_id: 'turn-legacy-01', provider: '', model: 'legacy-model', steps: [], prompt_tokens: 0, completion_tokens: 0, total_tokens: 0, elapsed_ms: 70, llm_ms: 0, llm_calls: 0, outcome: 'format_stall' },
+      { ts: '2026-11-10T10:00:02', session_id: 'legacy-demo-02', turn_id: 'turn-legacy-02', provider: '', model: 'legacy-model', steps: [], prompt_tokens: 0, completion_tokens: 0, total_tokens: 0, elapsed_ms: 80, llm_ms: 0, llm_calls: 0, outcome: 'completed' },
+    ]
+    const testCount = 58
+    for (let i = 0; i < testCount; i++) {
+      const isLast = i === testCount - 1
+      rawRows.push({
+        ts: '2026-11-28T16:10:' + String(i).padStart(2, '0'),
+        session_id: 'sub-test-' + String(i + 1).padStart(2, '0'), turn_id: 'turn-test-' + (i + 1),
+        provider: i % 3 === 0 ? 'mock' : 'fake', model: i % 2 ? 'x' : 'mock',
+        steps: i % 2 ? [] : [{ action: 'web_search', latency_ms: 60 + i % 10, ok: true }, { action: 'read_file', latency_ms: 30 + i % 7, ok: true }],
+        prompt_tokens: i % 2 ? 0 : 10, completion_tokens: i % 2 ? 0 : 5, total_tokens: i % 2 ? 0 : 15,
+        elapsed_ms: 200 + i, llm_ms: 120, llm_calls: 1,
+        outcome: isLast ? 'failed' : (i === 56 ? 'format_stall' : (i === 55 ? 'empty' : 'completed')),
+        error: isLast ? 'RuntimeError: mock 调用失败（界面夹具长错误：验证手机结果区占满整行与桌面错误列换行，整张卡片不被挤压）' : '',
+      })
     }
-    const watchTrace = (page) => page.on('pageerror', e => report.errors.push(e.message))
-    // 桌面：表头相对 .table-scroll 正常吸附，绝不压到首行
+    // 最新一条真实模型记录；整组 rawRows 按旧→新存放。
+    rawRows.push({ ts: '2026-12-26T15:54:23', session_id: 'web-demo-fedcba9876543210', turn_id: 'turn-demo-error', provider: 'opencode', model: 'deepseek-v4.1-flash', steps: [], prompt_tokens: 0, completion_tokens: 0, total_tokens: 0, elapsed_ms: 82534, llm_ms: 0, llm_calls: 0, outcome: 'failed', error: 'AuthenticationError: Error code: 401 - This API key has expired. Create a new API key in 0' })
+
+    const traceResponse = query => {
+      const p = new URLSearchParams(query)
+      const source = ['all', 'real', 'unknown', 'test'].includes(p.get('source')) ? p.get('source') : 'all'
+      const result = ['all', 'ok', 'issue'].includes(p.get('result')) ? p.get('result') : 'all'
+      const q = (p.get('q') || '').trim().slice(0, 80)
+      const pageSize = Math.max(1, Math.min(100, Number(p.get('page_size') || 50) || 50))
+      let wantedPage = Math.trunc(Number(p.get('page') || 1))
+      if (!Number.isFinite(wantedPage) || wantedPage < 1) wantedPage = 1
+      const decorated = rawRows.map(r => ({ ...r, source: sourceKind(r) }))
+      const counts = { all: decorated.length, real: 0, unknown: 0, test: 0 }
+      for (const r of decorated) counts[r.source]++
+      let filtered = decorated.filter(r => {
+        if (source !== 'all' && r.source !== source) return false
+        const ok = r.outcome === 'completed' || r.outcome === 'verbatim'
+        if (result === 'ok' && !ok) return false
+        if (result === 'issue' && ok) return false
+        if (q && !['session_id', 'turn_id', 'provider', 'model'].some(k => String(r[k] || '').toLowerCase().includes(q.toLowerCase()))) return false
+        return true
+      })
+      const aggregate = rows => ({
+        turns: rows.length,
+        total_tokens: rows.reduce((n, r) => n + Number(r.prompt_tokens || 0) + Number(r.completion_tokens || 0), 0),
+        avg_elapsed_ms: rows.length ? Math.floor(rows.reduce((n, r) => n + Number(r.elapsed_ms || 0), 0) / rows.length) : 0,
+        aborted: rows.filter(r => r.aborted).length,
+        errors: rows.filter(r => r.error).length,
+      })
+      const summary = aggregate(filtered)
+      filtered = filtered.slice().reverse()
+      const total = filtered.length
+      const totalPages = Math.ceil(total / pageSize)
+      const page = totalPages === 0 ? 1 : Math.min(wantedPage, totalPages)
+      const items = filtered.slice((page - 1) * pageSize, (page - 1) * pageSize + pageSize)
+      return { ok: true, items, summary, source_counts: counts, page, page_size: pageSize, total, total_pages: totalPages, filters: { source, result, q } }
+    }
+    const routeTrace = async (page, mode, calls) => {
+      await page.route('**/api/trace**', route => {
+        const url = new URL(route.request().url())
+        if (url.pathname !== '/api/trace') return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true }) })
+        calls.push(url.search)
+        if (mode.offline) return route.abort('failed')
+        if (mode.error) return route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ ok: false, error: '界面测试：轨迹暂不可用' }) })
+        return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(traceResponse(url.search)) })
+      })
+    }
+    const traceState = page => page.evaluate(() => {
+      const text = sel => (document.querySelector(sel)?.textContent || '').trim()
+      const flat = s => String(s || '').split(String.fromCharCode(10)).join(' ')
+      const rows = [...document.querySelectorAll('#tablewrap tbody tr')]
+      const first = rows[0]
+      return {
+        tabs: [...document.querySelectorAll('.source-tab')].map(e => ({ source: e.dataset.source, label: e.querySelector('span').textContent.trim(), count: e.querySelector('b').textContent.trim(), pressed: e.getAttribute('aria-pressed'), disabled: e.disabled })),
+        cards: [...document.querySelectorAll('#cards .card')].map(e => flat(e.innerText)),
+        scope: text('#scopeNote'), scopeClass: document.querySelector('#scopeNote').className,
+        rows: rows.length,
+        firstTurn: first?.querySelector('.c-session .cell-sub')?.textContent || '',
+        firstSource: first?.querySelector('.src-tag')?.textContent || '',
+        firstText: first ? flat(first.innerText) : '',
+        errorRows: document.querySelectorAll('#tablewrap tbody tr.has-error').length,
+        pagerHidden: document.querySelector('#pager').hidden, pagerInfo: text('#pagerInfo'),
+        prevDisabled: document.querySelector('#prevPage').disabled, nextDisabled: document.querySelector('#nextPage').disabled,
+        topPagerHidden: document.querySelector('#pagerTop').hidden, topPagerDisplay: getComputedStyle(document.querySelector('#pagerTop')).display, topInfo: text('#pagerInfoTop'),
+        resetHidden: document.querySelector('#resetFilters').hidden,
+        emptyText: text('#tablewrap .empty'),
+        overflow: document.documentElement.scrollWidth > innerWidth,
+        tokenLS: localStorage.getItem('docmind.token'), tokenSS: sessionStorage.getItem('docmind.token'),
+      }
+    })
+    const waitTrace = async (page, predicate, label) => {
+      const start = Date.now()
+      let last
+      while (Date.now() - start < 9000) {
+        last = await traceState(page)
+        if (predicate(last)) return last
+        await page.waitForTimeout(75)
+      }
+      assert.fail(label + ' 超时: ' + JSON.stringify(last).slice(0, 1400))
+    }
+
+    const mode = { error: false, offline: false }
+    const calls = []
     const td = await browser.newPage({ viewport: { width: 1600, height: 1000 }, reducedMotion: 'reduce' })
-    watchTrace(td); await routeTrace(td)
-    await td.goto(base + '/trace'); await td.locator('#tablewrap table tbody tr').first().waitFor(); await td.waitForTimeout(250)
-    let geo = await td.evaluate(() => {
+    td.on('pageerror', e => report.errors.push(e.message))
+    await td.addInitScript(() => { try { localStorage.setItem('docmind.token', 'fixture-legacy-token') } catch (e) {} })
+    await routeTrace(td, mode, calls)
+    await td.goto(base + '/trace')
+    let st = await waitTrace(td, s => s.tabs[0]?.count === '1' && s.rows === 1, '默认真实模型')
+    assert.deepEqual(st.tabs.map(t => [t.source, t.label, t.count, t.pressed]), [['real', '真实模型', '1', 'true'], ['unknown', '未标注', '2', 'false'], ['test', '测试 / 模拟', '58', 'false'], ['all', '全部账本', '61', 'false']])
+    assert.ok(st.scope.includes('当前只统计真实模型 1 条') && st.scope.includes('测试 / 模拟 58 条') && st.scope.includes('未标注 2 条'), st.scope)
+    assert.equal(st.scopeClass, 'scope-note')
+    assert.ok(st.cards[0].includes('回答轮数 1') && st.cards[1].includes('累计 token 用量 0') && st.cards[4].includes('出错次数 1'), JSON.stringify(st.cards))
+    assert.equal(st.firstTurn, 'turn-demo-error'); assert.equal(st.firstSource, '真实模型'); assert.ok(st.firstText.includes('AuthenticationError'))
+    assert.equal(st.pagerHidden, false); assert.equal(st.pagerInfo, '第 1 / 1 页 · 共 1 条'); assert.equal(st.prevDisabled, true); assert.equal(st.nextDisabled, true)
+    assert.equal(st.topPagerHidden, true); assert.equal(st.resetHidden, true); assert.equal(st.overflow, false)
+    assert.equal(st.tokenLS, null); assert.equal(st.tokenSS, 'fixture-legacy-token')
+    assert.equal(await td.locator('#token').inputValue(), 'fixture-legacy-token')
+
+    // 切到测试/模拟：58 条分两页，第一页 50 条；最新是带长错误的记录。
+    await td.locator('.source-tab[data-source="test"]').click()
+    st = await waitTrace(td, s => s.tabs.find(t => t.source === 'test').pressed === 'true' && s.rows === 50 && s.pagerInfo.includes('共 58 条'), '测试第1页')
+    assert.ok(st.scope.includes('当前只统计测试 / 模拟 58 条') && st.scope.includes('不计入真实模型用量'), st.scope)
+    assert.ok(st.scopeClass.includes('is-warn'))
+    assert.ok(st.cards[0].includes('回答轮数 58') && st.cards[1].includes('累计 token 用量 435') && st.cards[4].includes('出错次数 1'), JSON.stringify(st.cards))
+    assert.equal(st.firstTurn, 'turn-test-58'); assert.equal(st.firstSource, '测试 / 模拟'); assert.equal(st.errorRows, 1)
+    assert.ok(st.firstText.includes('mock 调用失败'))
+    assert.equal(st.pagerInfo, '第 1 / 2 页 · 共 58 条'); assert.equal(st.prevDisabled, true); assert.equal(st.nextDisabled, false)
+    assert.equal(st.topPagerHidden, false); assert.equal(st.topPagerDisplay, 'none'); assert.equal(st.resetHidden, false)
+
+    const geo = await td.evaluate(() => {
       const ts = document.querySelector('.table-scroll'); const th = document.querySelector('table thead th'); const tr = document.querySelector('table tbody tr')
-      const r = (el) => { const b = el.getBoundingClientRect(); return { top: b.top, bottom: b.bottom, left: b.left, right: b.right } }
+      const r = el => { const b = el.getBoundingClientRect(); return { top: b.top, bottom: b.bottom } }
       return { ts: r(ts), th: r(th), tr: r(tr), thPosition: getComputedStyle(th).position, scrollH: ts.scrollHeight, clientH: ts.clientHeight, overflow: document.documentElement.scrollWidth > innerWidth }
     })
-    assert.ok(Math.abs(geo.th.top - geo.ts.top) <= 2, `trace table header must sit at the top of its own scroll container, not 70px lower: ${JSON.stringify(geo)}`)
-    assert.ok(geo.th.bottom <= geo.tr.top + 1, `trace table header must not overlap the first row: ${JSON.stringify(geo)}`)
-    assert.equal(geo.thPosition, 'sticky')
-    assert.ok(geo.scrollH > geo.clientH + 40, 'trace table body should scroll inside its own viewport instead of growing the whole page to 200 rows tall')
     assert.equal(geo.overflow, false)
+    assert.equal(geo.thPosition, 'sticky')
+    assert.ok(Math.abs(geo.th.top - geo.ts.top) <= 2, '桌面表头应贴着独立滚动容器顶部: ' + JSON.stringify(geo))
+    assert.ok(geo.th.bottom <= geo.tr.top + 1, '桌面表头不得遮住首行: ' + JSON.stringify(geo))
+    assert.ok(geo.scrollH > geo.clientH + 100, '50 条应在容器内滚动，不撑高整页: ' + JSON.stringify(geo))
     const topBefore = geo.th.top
     await td.evaluate(() => { document.querySelector('.table-scroll').scrollTop = 160 })
     await td.waitForTimeout(160)
     const pinned = await td.evaluate(() => {
-      const ts = document.querySelector('.table-scroll'); const th = document.querySelector('table thead th'); const r = (el) => el.getBoundingClientRect().top
-      return { scrollTop: ts.scrollTop, tsTop: r(ts), thTop: r(th) }
+      const ts = document.querySelector('.table-scroll'); const th = document.querySelector('table thead th'); const top = el => el.getBoundingClientRect().top
+      return { scrollTop: ts.scrollTop, tsTop: top(ts), thTop: top(th) }
     })
-    assert.ok(pinned.scrollTop > 100, 'trace table should be scrollable internally')
-    assert.ok(Math.abs(pinned.thTop - pinned.tsTop) <= 2 && Math.abs(pinned.thTop - topBefore) <= 2, `trace table header must stay pinned while body scrolls: ${JSON.stringify(pinned)}`)
+    assert.ok(pinned.scrollTop > 100)
+    assert.ok(Math.abs(pinned.thTop - pinned.tsTop) <= 2 && Math.abs(pinned.thTop - topBefore) <= 2, '滚动后表头仍钉住: ' + JSON.stringify(pinned))
     await td.screenshot({ path: path.join(output, 'trace-overview-desktop.png') })
+
+    // 下一页：8 条；筛选与翻页会进入查询参数。自动刷新保持当前来源与页码。
+    await td.locator('#nextPage').click()
+    st = await waitTrace(td, s => s.pagerInfo.includes('第 2 / 2 页') && s.rows === 8, '测试第2页')
+    assert.equal(st.firstTurn, 'turn-test-8'); assert.equal(st.prevDisabled, false); assert.equal(st.nextDisabled, true)
+    assert.equal(st.topPagerHidden, false)
+    const beforeAuto = calls.length
+    await td.locator('#auto').check()
+    let autoQuery = null
+    const autoStart = Date.now()
+    while (Date.now() - autoStart < 5600) {
+      if (calls.length > beforeAuto) { autoQuery = calls[calls.length - 1]; break }
+      await td.waitForTimeout(100)
+    }
+    await td.locator('#auto').uncheck()
+    assert.ok(autoQuery, '自动刷新应重新请求 /api/trace')
+    const autoParams = new URLSearchParams(autoQuery)
+    assert.equal(autoParams.get('source'), 'test'); assert.equal(autoParams.get('page'), '2'); assert.equal(autoParams.get('page_size'), '50'); assert.equal(autoParams.get('result'), 'all')
+    st = await traceState(td)
+    assert.ok(st.pagerInfo.includes('第 2 / 2 页') && st.rows === 8 && st.firstTurn === 'turn-test-8')
+
+    // 结果筛选：仅异常/未完成 3 条（failed / format_stall / empty）。
+    await td.locator('#prevPage').click()
+    await waitTrace(td, s => s.pagerInfo.includes('第 1 / 2 页') && s.rows === 50, '回到第1页')
+    await td.locator('#resultFilter').selectOption('issue')
+    st = await waitTrace(td, s => s.pagerInfo.includes('共 3 条') && s.rows === 3, '仅异常结果')
+    assert.ok(st.cards[0].includes('回答轮数 3') && st.cards[4].includes('出错次数 1'), JSON.stringify(st.cards))
+    assert.ok(st.scope.includes('只看异常或未完成') && st.scope.includes('命中 3 条'), st.scope)
+    assert.ok(st.topPagerHidden)
+    await td.locator('#resultFilter').selectOption('all')
+    await waitTrace(td, s => s.pagerInfo.includes('第 1 / 2 页') && s.rows === 50, '清掉结果筛选')
+    // 搜索（Enter 立即查询）：只保留一轮；大小写不敏感。
+    await td.locator('#traceSearch').fill('TURN-TEST-58')
+    await td.locator('#traceSearch').press('Enter')
+    st = await waitTrace(td, s => s.pagerInfo.includes('共 1 条') && s.rows === 1, '搜索轮次')
+    assert.ok(st.scope.includes('搜索「TURN-TEST-58」') && st.scope.includes('命中 1 条'), st.scope)
+    assert.equal(st.firstTurn, 'turn-test-58'); assert.equal(st.resetHidden, false); assert.ok(st.topPagerHidden)
+    // 空态 + 查看全部账本（重置来源/结果/搜索）。
+    await td.locator('#traceSearch').fill('no-such-record')
+    await td.locator('#traceSearch').press('Enter')
+    st = await waitTrace(td, s => s.rows === 0 && s.emptyText.includes('当前筛选下没有记录'), '空筛选态')
+    assert.equal(st.pagerHidden, true); assert.ok(st.topPagerHidden); assert.ok(st.cards[0].includes('回答轮数 0'))
+    assert.ok(st.emptyText.includes('查看全部账本') && st.resetHidden === false)
+    await td.locator('#emptyShowAll').click()
+    st = await waitTrace(td, s => s.tabs.find(t => t.source === 'all').pressed === 'true' && s.pagerInfo.includes('共 61 条') && s.rows === 50, '查看全部账本')
+    assert.ok(st.scope.includes('当前为全部账本 61 条') && st.scope.includes('请勿当作真实用量'), st.scope)
+    assert.ok(st.scopeClass.includes('is-warn'))
+    assert.ok(st.cards[0].includes('回答轮数 61') && st.cards[1].includes('累计 token 用量 435') && st.cards[4].includes('出错次数 2'), JSON.stringify(st.cards))
+    assert.equal(st.firstTurn, 'turn-demo-error'); assert.equal(st.firstSource, '真实模型')
+    assert.equal(await td.locator('#traceSearch').inputValue(), '')
+    assert.equal(await td.locator('#resultFilter').inputValue(), 'all')
+    // 重置筛选回到默认真实模型。
+    await td.locator('#resetFilters').click()
+    st = await waitTrace(td, s => s.tabs.find(t => t.source === 'real').pressed === 'true' && s.pagerInfo.includes('共 1 条') && s.resetHidden, '重置筛选')
+    assert.equal(st.firstTurn, 'turn-demo-error'); assert.ok(st.cards[0].includes('回答轮数 1'))
+    // 清空账本确认必须说明不按当前筛选缩范围（本测试取消，不真的清空）。
+    let dialogMsg = ''
+    td.once('dialog', async d => { dialogMsg = d.message(); await d.dismiss() })
+    await td.locator('#clear').click()
+    await td.waitForTimeout(200)
+    assert.ok(dialogMsg.includes('全部来源') && dialogMsg.includes('不受当前筛选限制'), '清空确认应说明范围: ' + dialogMsg)
+    assert.equal(calls.filter(q => q.includes('/api/trace/clear')).length, 0)
     await td.close()
 
-    // 平板：提示可横向滑动看完整列；页面本身不出现横向溢出
+    // 平板：测试来源 50 行，容器横滑提示与表头不遮首行；页面无横向溢出。
     const tb = await browser.newPage({ viewport: { width: 1024, height: 768 }, reducedMotion: 'reduce' })
-    watchTrace(tb); await routeTrace(tb)
-    await tb.goto(base + '/trace'); await tb.locator('#tablewrap table tbody tr').first().waitFor(); await tb.waitForTimeout(250)
-    assert.equal(await tb.locator('.table-hint').isVisible(), true, 'tablet should show the horizontal-scroll hint')
+    tb.on('pageerror', e => report.errors.push(e.message))
+    await routeTrace(tb, { error: false, offline: false }, [])
+    await tb.goto(base + '/trace')
+    await waitTrace(tb, s => s.rows === 1 && s.tabs[0]?.count === '1', '平板默认真实模型')
+    await tb.locator('.source-tab[data-source="test"]').click()
+    await waitTrace(tb, s => s.rows === 50 && s.tabs.find(t => t.source === 'test').pressed === 'true', '平板测试来源')
+    assert.equal(await tb.locator('.table-hint').isVisible(), true, '平板应显示表格横向滑动提示')
     const tab = await tb.evaluate(() => {
       const ts = document.querySelector('.table-scroll'); const th = document.querySelector('table thead th'); const tr = document.querySelector('table tbody tr')
       return { overflow: document.documentElement.scrollWidth > innerWidth, scrollW: ts.scrollWidth, clientW: ts.clientWidth, thBottom: th.getBoundingClientRect().bottom, trTop: tr.getBoundingClientRect().top }
     })
     assert.equal(tab.overflow, false)
-    assert.ok(tab.scrollW > tab.clientW + 100, 'tablet trace table should scroll horizontally rather than crush columns')
-    assert.ok(tab.thBottom <= tab.trTop + 1, 'tablet header must not overlap the first row')
+    assert.ok(tab.scrollW > tab.clientW + 100, '平板应保留完整列宽并横向滚动而不是压扁列: ' + JSON.stringify(tab))
+    assert.ok(tab.thBottom <= tab.trTop + 1, '平板表头不得遮住首行')
     await tb.screenshot({ path: path.join(output, 'trace-overview-tablet.png') })
     await tb.close()
 
-    // 手机：表头隐藏，每行变卡片；字段标签通过 data-label 呈现，页面无横向溢出
+    // 手机：真实模型 1 条即错误卡（结果占满整行）；测试来源分页、顶部/底部分页可达、页面无横向溢出。
     const mb = await browser.newPage({ viewport: { width: 390, height: 844 }, reducedMotion: 'reduce' })
-    watchTrace(mb); await routeTrace(mb)
-    await mb.goto(base + '/trace'); await mb.locator('#tablewrap table tbody tr').first().waitFor(); await mb.waitForTimeout(250)
-    assert.equal(await mb.locator('.table-hint').isVisible(), false, 'mobile uses cards, so the horizontal-scroll hint stays hidden')
+    mb.on('pageerror', e => report.errors.push(e.message))
+    const mobileCalls = []
+    await routeTrace(mb, { error: false, offline: false }, mobileCalls)
+    await mb.goto(base + '/trace')
+    st = await waitTrace(mb, s => s.rows === 1 && s.firstTurn === 'turn-demo-error', '手机默认真实错误')
+    assert.equal(await mb.locator('.table-hint').isVisible(), false, '手机会用字段卡片，不显示表格横滑提示')
     const mob = await mb.evaluate(() => {
-      const trs = [...document.querySelectorAll('table tbody tr')]; const first = trs[0]; const res = first.querySelector('td.c-result'); const r = (el) => { const b = el.getBoundingClientRect(); return { top: b.top, left: b.left, right: b.right, width: b.width } }
+      const trs = [...document.querySelectorAll('table tbody tr')]; const first = trs[0]; const res = first.querySelector('td.c-result'); const r = el => { const b = el.getBoundingClientRect(); return { top: b.top, left: b.left, right: b.right, width: b.width, height: b.height } }
       const labels = [...first.querySelectorAll('td')].map(td => getComputedStyle(td, '::before').content)
       return { overflow: document.documentElement.scrollWidth > innerWidth, thead: getComputedStyle(document.querySelector('table thead')).display, rowDisplay: getComputedStyle(first).display, headerPos: getComputedStyle(document.querySelector('header')).position, row: r(first), result: r(res), rowWidth: r(first).width, labels, hasErrorClass: first.classList.contains('has-error'), errorRows: document.querySelectorAll('tbody tr.has-error').length, rows: trs.length }
     })
-    assert.equal(mob.overflow, false, 'mobile trace cards must not cause page-level horizontal overflow')
-    assert.equal(mob.thead, 'none', 'mobile trace table should hide the desktop thead')
-    assert.equal(mob.rowDisplay, 'grid', 'mobile trace rows should become labelled cards')
-    assert.equal(mob.headerPos, 'static', 'mobile trace page header should scroll away instead of eating the viewport')
-    assert.ok(mob.row.left >= 0 && mob.row.right <= 391, `mobile trace card must fit inside 390px viewport: ${JSON.stringify(mob.row)}`)
-    assert.ok(mob.result.width > mob.rowWidth * 0.85 && mob.result.left <= mob.row.left + 16, `rows with a long error should give 结果 a full-width row instead of squeezing it into a narrow column: ${JSON.stringify({ result: mob.result, rowWidth: mob.rowWidth, rowLeft: mob.row.left })}`)
+    assert.equal(mob.overflow, false, '手机轨迹卡片不得造成页面横向溢出')
+    assert.equal(mob.thead, 'none', '手机隐藏桌面表头')
+    assert.equal(mob.rowDisplay, 'grid', '手机行应为带字段标签的卡片')
+    assert.equal(mob.headerPos, 'static', '手机页头应随内容滚走')
+    assert.ok(mob.row.left >= 0 && mob.row.right <= 391, '手机卡片必须落在 390px 视口内: ' + JSON.stringify(mob.row))
+    assert.ok(mob.result.width > mob.rowWidth * 0.85 && mob.result.left <= mob.row.left + 16, '错误行结果要占满整行: ' + JSON.stringify({ result: mob.result, rowWidth: mob.rowWidth, rowLeft: mob.row.left }))
     assert.equal(mob.hasErrorClass, true); assert.equal(mob.errorRows, 1)
-    for (const label of ['"时间"', '"结果"', '"AI 做了哪些动作（耗时）"', '"会话 / 轮次编号"', '"模型"', '"总耗时"', '"token：提问 / 回答"']) assert.ok(mob.labels.includes(label), `mobile trace field label missing: ${label} in ${JSON.stringify(mob.labels)}`)
+    for (const label of ['"时间"', '"结果"', '"AI 做了哪些动作（耗时）"', '"会话 / 轮次编号"', '"模型"', '"总耗时"', '"token：提问 / 回答"']) assert.ok(mob.labels.includes(label), '手机字段标签缺失: ' + label + ' in ' + JSON.stringify(mob.labels))
+    await mb.screenshot({ path: path.join(output, 'trace-overview-mobile-real.png') })
+    await mb.locator('.source-tab[data-source="test"]').click()
+    st = await waitTrace(mb, s => s.rows === 50 && s.tabs.find(t => t.source === 'test').pressed === 'true', '手机测试来源')
+    assert.equal(st.topPagerHidden, false, '多页时手机顶部出现分页，避免滚 50 张卡片才能翻页')
+    const mobileUi = await mb.evaluate(() => {
+      const r = sel => { const b = document.querySelector(sel).getBoundingClientRect(); return { top: b.top, left: b.left, right: b.right, bottom: b.bottom, height: b.height } }
+      return {
+        top: r('#pagerTop'), topDisplay: getComputedStyle(document.querySelector('#pagerTop')).display,
+        tabs: [...document.querySelectorAll('.source-tab')].map(e => e.getBoundingClientRect().height),
+        search: r('#traceSearch').height, result: r('#resultFilter').height,
+        topButtons: [r('#prevPageTop').height, r('#nextPageTop').height], bottomButtons: [r('#prevPage').height, r('#nextPage').height],
+        overflow: document.documentElement.scrollWidth > innerWidth,
+        topInfo: document.querySelector('#pagerInfoTop').textContent.trim(),
+      }
+    })
+    assert.equal(mobileUi.overflow, false)
+    assert.equal(mobileUi.topDisplay, 'flex')
+    assert.ok(mobileUi.top.left >= 0 && mobileUi.top.right <= 391 && mobileUi.top.height >= 36, '顶部悬浮分页入口必须在首屏可达: ' + JSON.stringify(mobileUi.top))
+    assert.ok(mobileUi.tabs.every(h => h >= 36), '手机来源页签高度至少 36px: ' + JSON.stringify(mobileUi.tabs))
+    assert.ok(mobileUi.search >= 36 && mobileUi.result >= 36 && mobileUi.topButtons.every(h => h >= 36) && mobileUi.bottomButtons.every(h => h >= 36), '筛选与分页触控高度至少 36px: ' + JSON.stringify(mobileUi))
+    assert.equal(mobileUi.topInfo, '第 1 / 2 页 · 共 58 条')
     await mb.screenshot({ path: path.join(output, 'trace-overview-mobile.png') })
+    await mb.locator('#nextPageTop').click()
+    st = await waitTrace(mb, s => s.pagerInfo.includes('第 2 / 2 页') && s.rows === 8 && s.firstTurn === 'turn-test-8', '手机下一页')
+    const afterJump = await mb.evaluate(() => ({ toolsTop: Math.round(document.querySelector('#traceTools').getBoundingClientRect().top), scopeTop: Math.round(document.querySelector('#scopeNote').getBoundingClientRect().top), rows: document.querySelectorAll('tbody tr').length, topInfo: document.querySelector('#pagerInfoTop').textContent.trim(), bottomInfo: document.querySelector('#pagerInfo').textContent.trim() }))
+    assert.ok(afterJump.toolsTop >= 0 && afterJump.toolsTop < 60 && afterJump.scopeTop < 180, '翻页后应回到列表顶部，而不是停在上一页底部: ' + JSON.stringify(afterJump))
+    assert.equal(afterJump.topInfo, '第 2 / 2 页 · 共 58 条'); assert.equal(afterJump.bottomInfo, '第 2 / 2 页 · 共 58 条'); assert.equal(afterJump.rows, 8)
+    await mb.screenshot({ path: path.join(output, 'trace-overview-mobile-page2.png') })
     await mb.close()
-    report.interactions.push('/trace 轨迹总览：表头在独立滚动容器内吸附不遮首行、平板提示横滑、手机行转字段卡片且长错误占满整行')
+
+    // API 错误保留筛选条并可刷新恢复；完全离线（网络异常）显示 3 条演示并停用筛选/分页。
+    const tmMode = { error: true, offline: false }
+    const tmCalls = []
+    const te = await browser.newPage({ viewport: { width: 1600, height: 1000 }, reducedMotion: 'reduce' })
+    te.on('pageerror', e => report.errors.push(e.message))
+    await routeTrace(te, tmMode, tmCalls)
+    await te.goto(base + '/trace')
+    await te.locator('#tablewrap .empty').waitFor()
+    let errState = await te.evaluate(() => ({
+      text: document.querySelector('#tablewrap .empty').textContent.trim(), scope: document.querySelector('#scopeNote').textContent.trim(),
+      cards: document.querySelectorAll('#cards .card').length, pagerHidden: document.querySelector('#pager').hidden,
+      navEnabled: [...document.querySelectorAll('.source-tab')].every(b => !b.disabled),
+      resultEnabled: !document.querySelector('#resultFilter').disabled, searchEnabled: !document.querySelector('#traceSearch').disabled,
+    }))
+    assert.ok(errState.text.includes('读取失败') && errState.text.includes('轨迹暂不可用'), JSON.stringify(errState))
+    assert.ok(errState.scope.includes('读取失败')); assert.equal(errState.cards, 0); assert.equal(errState.pagerHidden, true)
+    assert.ok(errState.navEnabled && errState.resultEnabled && errState.searchEnabled, '错误态保留筛选条用于重试/切换')
+    tmMode.error = false
+    await te.locator('#refresh').click()
+    st = await waitTrace(te, s => s.rows === 1 && s.firstTurn === 'turn-demo-error', '错误恢复')
+    tmMode.offline = true
+    await te.locator('#refresh').click()
+    await te.locator('#demoNote.show').waitFor()
+    let demoState = await te.evaluate(() => ({
+      rows: document.querySelectorAll('#tablewrap tbody tr').length,
+      disabledTabs: [...document.querySelectorAll('.source-tab')].every(b => b.disabled),
+      resultDisabled: document.querySelector('#resultFilter').disabled, searchDisabled: document.querySelector('#traceSearch').disabled,
+      pagerHidden: document.querySelector('#pager').hidden, topPagerHidden: document.querySelector('#pagerTop').hidden,
+      scope: document.querySelector('#scopeNote').textContent.trim(), note: document.querySelector('#demoNote').textContent.trim(),
+    }))
+    assert.equal(demoState.rows, 3); assert.equal(demoState.disabledTabs, true); assert.equal(demoState.resultDisabled, true); assert.equal(demoState.searchDisabled, true)
+    assert.equal(demoState.pagerHidden, true); assert.equal(demoState.topPagerHidden, true)
+    assert.ok(demoState.scope.includes('示例演示数据') && demoState.note.includes('示例演示数据'), JSON.stringify(demoState))
+    tmMode.offline = false
+    await te.locator('#refresh').click()
+    st = await waitTrace(te, s => s.rows === 1 && s.firstTurn === 'turn-demo-error' && s.scope.startsWith('当前只统计真实模型'), '离线后恢复')
+    assert.equal(await te.locator('#demoNote').isVisible(), false)
+    await te.close()
+
+    // 手机/桌面设置对比度采样标签已在第九轮设置块覆盖；这里记录轨迹交互。
+    report.interactions.push('/trace 轨迹总览：默认真实模型、范围说明、来源/结果/搜索筛选、50条分页、顶部手机翻页、空态/错误/离线演示恢复、清空范围确认与 token 仅迁移至 sessionStorage')
   }
   assert.equal(report.errors.length, 0, JSON.stringify(report.errors))
   assert.equal(report.writes.length, 0, `Unexpected writes: ${report.writes}`)

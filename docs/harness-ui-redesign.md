@@ -1,6 +1,6 @@
 # 前端重构：DocMind「知源白」设计语言
 
-> 2026-12 · 八轮迭代后的结果
+> 2026-12 · 九轮迭代后的结果
 >
 > 第一轮把工作台 / 问答页重构成了清透、留白充足、层级克制的浅色 AI 工作台（结构借鉴了 DeepSeek Harness 一类的现代桌面客户端）。
 > 第二轮按「不要完全一样，要有自己的特色，把自己的功能摆出来」继续调整：
@@ -15,6 +15,7 @@
 > 第七轮按「位置有点不对，放在最上面了，那么这个运行洞察还有知识库是基于哪个对话的」归位：
 > 顶栏只留产品级模式 **AI 问答 / 代码工作台**；知识库、上下文、编队进入当前对话主区页签，上下文与编队默认**只统计当前对话**，跨对话历史改为显式「历史账本」范围；同时修复切换会话后标题不跟随的响应式缺陷（第十一节）。
 > 第八轮按逐页评审收尾：修复 `/trace` 表头遮挡与移动端硬挤表格、收紧单人编队的空网络卡、把「回到最新回答」移出正文浮层，并整理设置侧栏分组（第十二节）。
+> 第九轮做三件高优优化：手机设置导航改为完整可见的换行 pill、`/trace` 默认真实来源并提供筛选/搜索/分页与范围说明、对话洞察/知识库/共用顶栏字号下限（第十三节）。
 
 ## 一、皮肤：知源白 · DocMind（内部键 harness）
 
@@ -497,3 +498,68 @@
   - 手机 390×844：`05-fleet-solo-390` 单人编队、`06-chat-jump-dock-390` 滚动占位条、`10-trace-overview-mobile-390` 移动首屏、`11-trace-cards-mobile-390` 错行卡片；
   - 平板 1024×768：`09-trace-overview-tablet-1024` 横滑提示与表头。
 - 本轮未改账本、未改 API 契约、未造数据；`/trace` 仍展示真实 200 行（含 `fake/x`、0 token 与 58 条错误），移动端首屏为真实统计。
+
+## 十三、第九轮：手机设置、可信轨迹筛选与字号下限
+
+> 评审结论：前两轮解决的层级与遮挡问题保持有效；本轮处理「手机设置导航实际破相」「/trace 把测试账本当真实概览」「小字过多」三项。工作台其他旧字号、账本数据清理不在本轮范围。
+
+### 1. 手机设置：横向滚动竖排改为换行 pill
+
+- **实测缺陷**：390×844 打开设置，旧 ≤600px 规则只把 `.sv-nav` 改为横向滚动，未处理换行与分组标题；8 个入口中文逐字竖排，激活的「外观」在 x=658–707，完全在视口外。
+- **改法**（`workbench-redesign.css`）：≤600px 隐藏 `.sv-nav-group`，`.sv-nav` 改为 `flex-wrap:wrap` + `overflow:visible`；入口改为自动宽度的胶囊（`white-space:nowrap`、圆角 999px、min-height 36px、字号 11.5px）；≤360px 高度 34px、字号 11px、gap 5px；激活态用 accent-soft 底 + accent 文字 + 强调边框，不沿用桌面左侧竖线。桌面 ≥601px 分组布局不变。
+- **键盘**：`SettingsView.vue` 增加 Escape 关闭（窗口 keydown，组件卸载移除）；关闭按钮、遮罩行为不变。问答顶栏齿轮与工作台齿轮共用同一组件。
+- **实测**：390 弹层 366×720，8 项全在弹层内、两行（行高 36px）、外观默认高亮可见；320×720 八项两行全部可见、无横向溢出；390/320 切换模型/记忆/外观后激活项与面板标题同步；导航文字对比度采样 0 失败；桌面 1600 分组仍为概览/模型与智能体/连接与工具/运行环境/个性化。
+
+### 2. /trace：默认可信来源 + 筛选/搜索 + 每页 50 条
+
+- **数据事实（2026-12-27 真实账本）**：665 轮中真实模型仅 opencode 2 轮（均 401 失败、0 token）；测试/模拟 fake 520 + mock 90 + stub 2 = 612 轮（136,408 tokens、121 条错误）；未标注 51 轮。旧视图默认把它们合计成 665 轮/136,408 tokens。
+- **后端**（`agent_trace.py`、`api_routes/misc.py`）：
+  - `trace_source` 按 provider 分类：fake/mock/stub/test → test；空白 → unknown；其他 → real。只用于查询展示，不改账本。
+  - 抽出 `_aggregate(rows)`，`summary()` 保持原契约；新增 `query_trace(source,result,q,page,page_size)`：source=all/real/unknown/test；result=all/ok(completed、verbatim)/issue(其余)；q 最长 80 字、大小写不敏感的字面子串，匹配 session_id、turn_id、provider、model；最新在前；每页默认 50（1–100），页码越界落末页，空结果 total_pages=0；source_counts 永远是全账本分布，summary 聚合筛选后的全部记录而非当前页。
+  - `/api/trace` **只传 limit 时保持旧行为**（正序最近 N 条 + 全账本 summary，旧聊天/工作台/FlowCanvas 调用不受影响）；请求出现 page / page_size / source / result / q 任意一个新参数才进入查询模式。非法枚举回退 all，数值钳制。
+- **/trace 页面**（`web/trace.html`）：
+  - 顶部固定工具条：来源 tabs（真实模型 / 未标注 / 测试·模拟 / 全部账本，带全账本计数与 aria-pressed）；结果下拉（全部结果 / 正常完成 / 异常或未完成）；搜索框（300ms 防抖、Enter 立即、Esc 清空）；非默认筛选出现「重置筛选」。
+  - **默认来源=真实模型**。范围说明常显：真实来源注明测试/模拟与未标注条数未计入；测试或全部来源用琥珀警示「上方指标包含测试数据，请勿当作真实用量」；补充结果/搜索命中条数。KPI、列表、分页全部取当前筛选响应。
+  - 行内模型单元格加来源标签（真实模型 / 未标注 / 测试·模拟）；错误行仍由长错误展开。
+  - 每页 50 条；底部「上一页 / 第 x / y 页 · 共 N 条 / 下一页」，≤760px 多页时在范围条下方额外显示顶部 pager，翻页后回到工具条顶部，不必先滚过 50 张卡片。
+  - 空态区分「账本确实为空」与「当前筛选无匹配」；后者展示「查看全部账本」并重置 source/result/q。错误响应保留工具条、清空旧数据并可刷新重试；网络异常离线回退 3 条演示数据时禁用筛选/分页并保留示例标记。请求序号防止旧响应覆盖新筛选；自动刷新保留 source/result/q/page/page_size。
+  - **令牌**：访问令牌由 localStorage 改为 sessionStorage（docmind.token）；首次读取旧 localStorage 令牌迁移到 sessionStorage 并移除旧键；不再写 localStorage。清空确认改为「将清空全部来源的账本（不受当前筛选限制），不可恢复。确定清空吗？」。
+  - 版式：`.table-scroll` max-height 改为 calc(100vh - 432px)；工具条/来源标签/范围条/错误文字/分页字号 ≥11px；桌面表头 sticky、独立内滚不变，手机仍为卡片且错误整行。
+
+### 3. 可读性字号下限
+
+- **范围**：`insights.css`、`ask-harness.css`（六页签、知识库、顶栏、右栏共用组件），以及设置分组标签；不重排工作台其他旧字号、不改配色。
+- `insights.css` 150 条 font-size 声明中 93 条 <11px（最小 8.5px）：全部提升到至少 11px（原 10.5→11.5 的标签保留稍大），删除 ≤700px 回缩到 11px 以下的覆盖。说明性正文（卡片说明、空态、范围条、上下文说明、边界列表、单控/协作说明、历史说明、错误提示等）统一 12px；KPI 辅助说明 11.5px、模型行 11.5px、更新时间 11.5px。
+- 控件随字号调整：chip 26px、pill 22px、mini-stat 30px、toggle 30px、solo badge 26px、行内重试按钮 32px；角色分布列 18→24px（≤390 为 22px）；移动端会话统计改 2×2，避免四个 11px 标签挤在一行。
+- **SVG 网络/图表**：节点标签 11.5→12.5px、副文 9.5→11px、节点字 16/19→17/20px；时间轴纵轴 9→11px、宽 44→52px（手机 50px）。历史账本网络用容器查询：卡片内容宽 <680px 时画布保持 760px 并显示「左右滑动可查看完整编队网络」，较宽卡片内自适应缩小；实测 390/1024/1600 节点文字两两重叠 0。
+- `ask-harness.css` 的 13 条 <11px 声明全部提升：顶栏徽标/页签计数/侧栏徽标/rail 标题/知识库范围说明等；对应高度 17→20、20→22、16→19px 等。`.kn-scope-note > div` 基准与 ≤920px 均 12px。设置分组标题 10→11px，分组对比度仍通过。
+- 字号守卫并入 `frontend/tests/insightsFormat.test.mjs`（该文件已引用生产模块，符合前端生产引用守卫）：静态断言两份 CSS 无 <11px 声明、正文规则/知识库说明 ≥12px、分组标签 ≥11px、网络标签与 760px 画布存在；/trace 不再 localStorage.setItem、令牌只写 sessionStorage。
+
+### 4. 修改文件
+
+| 文件 | 说明 |
+| --- | --- |
+| `frontend/src/workbench/workbench-redesign.css`、`SettingsView.vue` | 手机换行胶囊导航、分组隐藏与激活态；Escape 关闭；分组标签 11px |
+| `agent_trace.py`、`api_routes/misc.py` | 来源分类、共享聚合、筛选/搜索/分页查询；旧 limit 契约不变 |
+| `web/trace.html` | 默认真实来源、工具条、范围说明、来源标签、分页/手机顶部 pager、空态/错误/离线、sessionStorage 令牌 |
+| `frontend/src/ask/insights.css`、`ask-harness.css` | 字号下限、正文 12px、控件/网格自适应、网络 760px 容器查询 |
+| `tests/test_trace_query.py` | 新增：分类/筛选/搜索/分页/非法参数/空态/API 双模式/清空/旧契约 9 项 |
+| `frontend/tests/product-ui.browser.mjs` | 手机设置 390/320、真实性/搜索/分页/自动刷新保持筛选/空态/错误/离线、平板 1024、手机顶部翻页与字号审计 |
+| `frontend/tests/insightsFormat.test.mjs` | 并入字号/令牌静态守卫 3 项（原 5 项 → 8 项） |
+| `artifacts/page-fixes-r9-20261227/` | 21 张真实构建截图 + summary.json（仅本地验收） |
+
+### 5. 验证（2026-12-27，生产构建已重建，后端 8000 在线）
+
+- **静态/单测**：`npm run typecheck`、`npx eslint src/workbench/components/SettingsView.vue`、`npm run build`、`py_compile` 通过；**Node 207/207**（原 204 + 并入 3 条守卫）；**pytest 103 passed**（trace_query、agent_trace、cache_display、pricing_state、insights_overview、api_routes、desktop_entry、frontend_node_tests；1 条 pynvml FutureWarning，无失败）。
+- **product-ui.browser.mjs**：**64 cases / 21 interactions / 0 errors / 0 failures / 0 writes**，最低对比度 **4.41**（设计大字阈值）。新增结果：
+  - 手机设置：390/320 均 8 项在弹层内、nowrap、高 36/34px、字号 ≥11px、无裁切；外观默认激活且可见；分组全部 display:none；切模型/记忆/外观后面板标题同步；Escape 关闭；问答与工作台入口均通过；新增导航对比度采样 0 失败。
+  - /trace（夹具 61 条 = 真实 1 + 未标注 2 + 测试 58，测试含最新错误）：默认真实 1 条/0 token/1 错误，真实范围说明与计数正确；切测试 50 条/2 页、token 435、错误 1，第二页 8 条；来源/结果（异常 3 条）/搜索/空态 CTA/重置均按接口返回；自动刷新请求保留 source=test&page=2；401/长错误卡片、空态与离线演示恢复通过；确认文案包含「全部来源」「不受当前筛选限制」；旧令牌迁移到 sessionStorage 后 localStorage 为 null。
+  - 桌面：50 行时表格容器内滚，表头贴顶（差 ≤2px）且不压首行，滚动 160px 后表头仍钉住；平板 scrollW 1220 > clientW 982 且有提示；手机真实错误卡结果占满整行、7 字段标签齐全，测试来源顶部 pager display:flex、来源/结果/搜索/上下页触控高度 ≥36px，下一页后回到列表顶部。
+  - 字号审计：7 个问答皮肤 ×3 宽度（ask 21 cases）与 3 皮肤洞察/知识库 cases **typeMin=11、bodyMin=12、0 违规**。工作台旧概览区仍有 9–10px 小字（既有遗留，不属本轮三个范围，报告保留原始采样）。
+- **ask-conversation.browser.mjs**：18 项交互 / 13 个对比度 case、最低 **5.09**、0 errors / 0 writes；字号/徽章高度调整未影响消息、引用、停止与断流交互。
+- **真实页面 E2E（`r9_final_e2e.py`，`artifacts/page-fixes-r9-20261227/summary.json`）**：**ok=true、21 张截图、0 page/console errors、会话 22→22、writes=[]**（只读 POST /api/fs/exists 已排除，不产生会话语义写入）。关键数据：
+  - /trace 真实账本：默认真实模型 2 条、0 token、2 错误；计数真实 2 / 未标注 51 / 测试·模拟 612 / 全部 665；切测试后第一页 50 条，分页 1/13、共 612 条；桌面容器 top 317→bottom 885、clientH 566 < scrollH 4296、无页面横向溢出；平板 clientW 982 / scrollW 1220 且提示可见；手机顶部 pager display:flex、第 1/13 页；点下一页后回到工具条 top 12、范围条 top 143、仍 50 条/页、无横向溢出。
+  - 手机设置 390：弹层 12–378，8 项两行全部在范围内，外观默认激活；320：8 项全部在范围内，外观激活，无横向溢出。
+  - 真实洞察/知识库页面可见文字最小字号 **11px**、说明正文最小 **12px**；390 历史编队网络 16 个文字框重叠 **0**、画布 764 / 视口 320 / 横滑提示为 flex。
+- **截图索引**：桌面 1600：01 当前上下文、02 历史上下文、03 历史编队网络、04 单控编队、05 知识库、06 设置、07 /trace 真实来源、08 测试来源、09 空筛选、09b 上下文下半屏；手机 390：10 当前上下文、11 单控编队、12 历史编队网络、13 知识库、14 设置默认、15 设置切模型、16 /trace 真实来源、17 测试来源、18 测试第 2 页；平板 1024：19 /trace 测试来源；320：20 设置默认。
+- **遗留说明**：本轮未删除/改写账本数据；测试/模拟记录仍可经来源筛选查看。自动刷新测试用 route 夹具记录查询参数验证，不调用真实模型。工作台其他旧字号、轨迹内页（对话「轨迹」页签）不在本轮范围。

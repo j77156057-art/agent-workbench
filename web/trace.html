@@ -24,8 +24,8 @@
   .brand{display:inline-flex;align-items:center;gap:7px;color:var(--text);text-decoration:none;white-space:nowrap}
   .brand svg{width:27px;height:27px;color:var(--accent)}
   .brand strong{font-size:19px;font-weight:800;letter-spacing:-.03em;line-height:1}
-  .brand-badge{display:inline-flex;align-items:center;height:20px;padding:0 7px;border-radius:6px;
-    background:var(--accent);color:var(--accent-ink);font-size:10.5px;font-weight:600;letter-spacing:.04em;line-height:1}
+  .brand-badge{display:inline-flex;align-items:center;height:22px;padding:0 7px;border-radius:6px;
+    background:var(--accent);color:var(--accent-ink);font-size:11px;font-weight:600;letter-spacing:.04em;line-height:1}
   .head-divider{width:1px;height:26px;background:var(--border)}
   .head-title{display:flex;flex-direction:column;gap:1px;min-width:0}
   header h1{font-size:15px;font-weight:650;margin:0;letter-spacing:-.01em;line-height:1.35;color:var(--text)}
@@ -45,10 +45,34 @@
   .nav-link:hover{background:var(--bg-hover,#edf4f2);color:var(--text);text-decoration:none}
   .nav-link.primary{background:var(--accent);color:var(--accent-ink);font-weight:600}
   .nav-link.primary:hover{background:var(--accent-strong);color:var(--accent-ink)}
-  main{padding:18px 20px 44px;max-width:1680px;margin:0 auto}
+  main{padding:18px 20px 28px;max-width:1680px;margin:0 auto}
   .demo-note{display:none;background:var(--accent-soft);border:1px solid color-mix(in srgb,var(--accent) 28%,transparent);
     color:var(--accent-strong);border-radius:10px;padding:9px 13px;font-size:12px;line-height:1.6;margin-bottom:14px}
   .demo-note.show{display:block}
+  [hidden]{display:none !important}
+  .trace-tools{display:flex;flex-direction:column;gap:8px;margin:0 0 9px}
+  .source-tabs{display:flex;flex-wrap:wrap;gap:6px}
+  .source-tab{display:inline-flex;align-items:center;gap:6px;height:36px;padding:0 11px;border-radius:999px;
+    border:1px solid var(--border-strong);background:var(--bg-raised);color:var(--muted);
+    font-size:12px;font-weight:600;line-height:1.4;white-space:nowrap;cursor:pointer}
+  .source-tab b{font-size:11.5px;font-weight:600;font-variant-numeric:tabular-nums;color:var(--dim)}
+  .source-tab:hover{border-color:var(--accent);color:var(--text)}
+  .source-tab[aria-pressed="true"]{background:var(--accent-strong);border-color:var(--accent-strong);color:var(--accent-ink)}
+  .source-tab[aria-pressed="true"] b{color:var(--accent-ink);opacity:.9}
+  .trace-filters{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+  .filter-field{display:inline-flex;align-items:center;gap:6px;color:var(--muted);font-size:11.5px;font-weight:600}
+  select{height:36px;background:var(--bg-raised);color:var(--text);border:1px solid var(--border-strong);
+    border-radius:9px;padding:0 28px 0 10px;font:inherit;font-size:12px;font-weight:500;cursor:pointer}
+  select:focus-visible,input[type=search]:focus-visible,button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+  input[type=search]{flex:1 1 220px;min-width:160px;height:36px;background:var(--bg-raised);color:var(--text);
+    border:1px solid var(--border-strong);border-radius:9px;padding:0 11px;font:inherit;outline:none}
+  input[type=search]:focus{border-color:var(--accent);box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 15%,transparent)}
+  #resetFilters{height:36px;padding:0 11px;font-size:11.5px;white-space:nowrap}
+  button:disabled,select:disabled,input:disabled{opacity:.55;cursor:not-allowed}
+  .scope-note{margin:0 0 12px;padding:9px 12px;border:1px solid color-mix(in srgb,var(--accent) 24%,var(--border));
+    border-radius:11px;background:var(--accent-soft);color:var(--accent-strong);
+    font-size:12px;line-height:1.65;overflow-wrap:anywhere}
+  .scope-note.is-warn{background:#fdf6e9;border-color:#ecd3a0;color:#6b4600}
   .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-bottom:16px}
   .card{background:var(--bg-raised);border:1px solid var(--border);border-radius:14px;padding:12px 14px;
     box-shadow:0 1px 2px rgba(11,52,47,.04),0 6px 16px color-mix(in srgb,var(--accent) 5%,transparent)}
@@ -59,7 +83,7 @@
   /* 表格在该卡片内独立纵向滚动：表头 sticky 相对 .table-scroll 生效，
      不再被外层滚动容器 offset 到首行上面。窄屏下改为卡片行（见文件末尾媒体查询）。 */
   .table-scroll{
-    overflow:auto;max-height:calc(100vh - 214px);min-height:320px;
+    overflow:auto;max-height:calc(100vh - 432px);
     border:1px solid var(--border);border-radius:14px;background:var(--bg-raised);
     box-shadow:0 1px 2px rgba(11,52,47,.04),0 6px 16px color-mix(in srgb,var(--accent) 4%,transparent);
     scrollbar-width:thin;overscroll-behavior:contain;
@@ -78,18 +102,29 @@
   .c-token{width:130px}
   .c-total{width:200px}
   .c-result{width:250px;min-width:220px}
-  .cell-sub{color:var(--dim);font-family:var(--mono);font-size:10px;line-height:1.55;margin-top:2px;white-space:normal}
-  .err-line{color:var(--red);font-family:var(--mono);font-size:10px;line-height:1.55;margin-top:4px;overflow-wrap:anywhere}
+  .cell-sub{color:var(--dim);font-family:var(--mono);font-size:11px;line-height:1.55;margin-top:2px;white-space:normal}
+  .err-line{color:var(--red);font-family:var(--mono);font-size:11px;line-height:1.55;margin-top:4px;overflow-wrap:anywhere}
+  .src-tag{display:inline-flex;align-items:center;margin-top:5px;padding:1px 6px;border-radius:999px;border:1px solid;font-family:var(--mono);font-size:11px;line-height:1.5;white-space:nowrap}
+  .src-tag.real{color:#116340;border-color:#9fd8c4;background:#e8f6f0}
+  .src-tag.test{color:#7a5000;border-color:#ecd3a0;background:#fdf2e0}
+  .src-tag.unknown{color:#4a5a58;border-color:#d4e0dd;background:#eef3f2}
   .pill{display:inline-block;padding:1px 9px;border-radius:999px;font-size:11px;font-weight:700;border:1px solid;white-space:nowrap}
   .pill.ok{color:#116340;border-color:#9fd8c4;background:#e8f6f0}
   .pill.warn{color:#7a5000;border-color:#ecd3a0;background:#fdf2e0}
   .pill.bad{color:#9b1c13;border-color:#efc4c6;background:#fdecec}
   .chips{display:flex;flex-wrap:wrap;gap:4px}
-  .chip{font-family:var(--mono);font-size:10px;color:var(--accent-strong);border:1px solid color-mix(in srgb,var(--accent) 24%,transparent);
+  .chip{font-family:var(--mono);font-size:11px;color:var(--accent-strong);border:1px solid color-mix(in srgb,var(--accent) 24%,transparent);
     border-radius:5px;padding:1px 6px;background:var(--accent-soft);white-space:nowrap}
+  .pager{display:flex;align-items:center;justify-content:center;gap:12px;flex-wrap:wrap;margin-top:12px}
+  .pager-top{display:none;margin:0 0 10px}
+  .pager button{min-height:36px;padding:6px 12px;font-size:12px}
+  .pager-info{color:var(--muted);font-size:12px;line-height:1.6;font-variant-numeric:tabular-nums}
   .foot{color:var(--muted);margin-top:14px;font-size:11px;line-height:1.7}
   .empty{color:var(--muted);padding:26px;text-align:center;border:1px dashed var(--border-strong);border-radius:14px;background:var(--bg-raised)}
-  .table-hint{display:none;margin:0 0 8px;text-align:right;font-size:10.5px;line-height:1.6;color:var(--muted)}
+  .empty strong{display:block;margin-bottom:4px;color:var(--text);font-size:13px}
+  .empty p{margin:0 0 11px;font-size:12px;line-height:1.65}
+  .empty .empty-btn{min-height:36px;font-size:12px}
+  .table-hint{display:none;margin:0 0 8px;text-align:right;font-size:11px;line-height:1.6;color:var(--muted)}
   a{color:var(--accent-strong);text-decoration:none}
   a:hover{text-decoration:underline}
   @media (min-width:761px) and (max-width:1240px){
@@ -103,6 +138,15 @@
     header .sp{display:none}
     input[type=text]{flex:1 1 130px;width:auto !important;min-width:110px}
     main{padding:14px 12px 32px}
+    .trace-tools{gap:7px;margin-bottom:8px}
+    .source-tabs{gap:5px}
+    .source-tab{height:36px;padding:0 9px;font-size:11.5px;gap:5px}
+    .source-tab b{font-size:11px}
+    .filter-field{gap:5px}
+    select{height:36px}
+    input[type=search]{height:36px;flex:1 1 170px;min-width:0}
+    #resetFilters{height:36px}
+    .scope-note{padding:8px 10px;font-size:11.5px;line-height:1.65;margin-bottom:10px}
     .cards{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-bottom:12px}
     .card{padding:11px 12px;border-radius:12px}
     .card .v{font-size:20px}
@@ -118,7 +162,7 @@
     }
     tbody tr:hover{background:var(--bg-raised);border-color:color-mix(in srgb,var(--accent) 24%,var(--border))}
     tbody td{display:block;width:auto !important;min-width:0 !important;padding:0;border:0;white-space:normal;overflow-wrap:anywhere}
-    tbody td::before{content:attr(data-label);display:block;margin-bottom:3px;color:var(--muted);font-family:inherit;font-size:9.5px;font-weight:600;letter-spacing:.05em;line-height:1.4}
+    tbody td::before{content:attr(data-label);display:block;margin-bottom:3px;color:var(--muted);font-family:inherit;font-size:11px;font-weight:600;letter-spacing:.03em;line-height:1.4}
     td.c-time{order:1}
     td.c-result{order:2}
     tbody tr.has-error td.c-result{grid-column:1 / -1}
@@ -129,6 +173,11 @@
     td.c-token{order:7;grid-column:1 / -1}
     td.c-result .err-line{margin-top:4px}
     .chip{padding:2px 6px;line-height:1.5}
+    .pager{gap:8px;margin-top:12px}
+    .pager button{min-height:38px;padding:7px 12px;font-size:12px}
+    .pager-info{flex:1 1 100%;text-align:center;order:-1}
+    .pager-top:not([hidden]){display:flex}
+    .pager-top .pager-info{flex:0 1 auto;order:0}
     .foot{margin-top:16px}
   }
 </style>
@@ -161,9 +210,34 @@
 </header>
 <main>
   <div class="demo-note" id="demoNote"></div>
+  <div class="trace-tools" id="traceTools" role="group" aria-label="筛选运行轨迹">
+    <div class="source-tabs" id="sourceTabs" role="group" aria-label="记录来源"></div>
+    <div class="trace-filters">
+      <label class="filter-field" for="resultFilter"><span>结果</span>
+        <select id="resultFilter" aria-label="按结果筛选">
+          <option value="all">全部结果</option>
+          <option value="ok">正常完成</option>
+          <option value="issue">异常或未完成</option>
+        </select>
+      </label>
+      <input type="search" id="traceSearch" placeholder="搜索会话 / 模型 / 轮次" maxlength="80" autocomplete="off" aria-label="搜索会话、轮次、模型或 provider" />
+      <button id="resetFilters" type="button" hidden>重置筛选</button>
+    </div>
+  </div>
+  <p class="scope-note" id="scopeNote" role="status" aria-live="polite">正在读取账本筛选结果…</p>
+  <div class="pager pager-top" id="pagerTop" hidden>
+    <button id="prevPageTop" type="button">← 上一页</button>
+    <span class="pager-info" id="pagerInfoTop"></span>
+    <button id="nextPageTop" type="button">下一页 →</button>
+  </div>
   <div class="cards" id="cards"></div>
   <p class="table-hint" id="tableHint" hidden>表格可左右滑动，查看完整列（含「结果」）</p>
   <div id="tablewrap"></div>
+  <div class="pager" id="pager" hidden>
+    <button id="prevPage" type="button">← 上一页</button>
+    <span class="pager-info" id="pagerInfo"></span>
+    <button id="nextPage" type="button">下一页 →</button>
+  </div>
   <p class="foot">隐私说明：这里只记操作元数据（问题/回答的长度、用了什么工具、耗时与 token 数），不保存你的提问内容和回答正文。</p>
 </main>
 <script>
@@ -201,8 +275,37 @@ const DEMO = {
 
 let timer = null;
 
-function tok(){ return (document.getElementById('token').value || localStorage.getItem('docmind.token') || '').trim(); }
-function hdr(){ const t = tok(); if (!t) return {}; localStorage.setItem('docmind.token', t); return {'x-docmind-token': t}; }
+const TOKEN_KEY = 'docmind.token';
+const TEST_PROVIDERS = new Set(['fake','mock','stub','test']);
+const SOURCE_DEFS = [
+  {key:'real', label:'真实模型'}, {key:'unknown', label:'未标注'},
+  {key:'test', label:'测试 / 模拟'}, {key:'all', label:'全部账本'},
+];
+const STATE = {source:'real', result:'all', q:'', page:1, page_size:50};
+let lastCounts = null;
+let demoMode = false;
+let reqSeq = 0;
+let searchTimer = null;
+
+function migrateToken(){
+  let legacy = null, current = '';
+  try{ legacy = localStorage.getItem(TOKEN_KEY); }catch(e){}
+  try{ current = sessionStorage.getItem(TOKEN_KEY) || ''; }catch(e){}
+  if (!current && legacy){
+    current = legacy;
+    try{ sessionStorage.setItem(TOKEN_KEY, current); }catch(e){}
+  }
+  // 旧版本把令牌写进 localStorage；迁移后清掉，之后只保留本标签页会话。
+  try{ if (legacy !== null) localStorage.removeItem(TOKEN_KEY); }catch(e){}
+  return current;
+}
+function tok(){ return (document.getElementById('token').value || sessionStorage.getItem(TOKEN_KEY) || '').trim(); }
+function hdr(){
+  const t = tok();
+  if (!t) return {};
+  try{ sessionStorage.setItem(TOKEN_KEY, t); }catch(e){}
+  return {'x-docmind-token': t};
+}
 
 function esc(s){ return String(s==null?'':s).replace(/[&<>"]/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
 
@@ -215,13 +318,92 @@ function outcomePill(o){
 
 function toolName(a){ return TOOL_CN[a] || a || '—'; }
 
-function renderTrace(data, isDemo){
+function sourceOf(r){
+  if (r && ['real','unknown','test'].includes(r.source)) return r.source;
+  const p = String((r && r.provider) || '').trim().toLowerCase();
+  if (!p) return 'unknown';
+  return TEST_PROVIDERS.has(p) ? 'test' : 'real';
+}
+function sourceLabel(k){ return k === 'real' ? '真实模型' : (k === 'test' ? '测试 / 模拟' : '未标注'); }
+
+function demoPayload(){
+  const items = DEMO.items.map(r=>({...r, source:'real'}));
+  return {
+    items, summary: DEMO.summary,
+    source_counts:{all:items.length, real:items.length, unknown:0, test:0},
+    page:1, page_size:50, total:items.length, total_pages:1,
+    filters:{source:'real', result:'all', q:''},
+  };
+}
+
+function renderSourceTabs(){
+  const counts = demoMode ? {all:DEMO.items.length, real:DEMO.items.length, unknown:0, test:0} : lastCounts;
+  document.getElementById('sourceTabs').innerHTML = SOURCE_DEFS.map(d=>{
+    const n = counts ? counts[d.key] : null;
+    return `<button type="button" class="source-tab" data-source="${d.key}" aria-pressed="${!demoMode && STATE.source===d.key}"${demoMode?' disabled':''}><span>${esc(d.label)}</span><b>${n == null ? '…' : esc(n)}</b></button>`;
+  }).join('');
+}
+
+function updateControls(){
+  const res = document.getElementById('resultFilter');
+  const search = document.getElementById('traceSearch');
+  const reset = document.getElementById('resetFilters');
+  if (demoMode){
+    res.value = 'all'; search.value = '';
+  } else {
+    res.value = STATE.result;
+    if (document.activeElement !== search) search.value = STATE.q;
+  }
+  res.disabled = demoMode; search.disabled = demoMode; reset.disabled = demoMode;
+  reset.hidden = demoMode || (STATE.source === 'real' && STATE.result === 'all' && !STATE.q);
+}
+
+function scopeText(data){
+  if (demoMode) return '示例演示数据：仅展示 3 条演示记录，筛选与分页已停用。';
+  const c = data.source_counts || {}, s = data.filters || {};
+  const n = k => Number(c[k] || 0);
+  const src = s.source || 'real';
+  let text;
+  if (src === 'real'){
+    text = `当前只统计真实模型 ${n('real')} 条；全账本共 ${n('all')} 条，其中测试 / 模拟 ${n('test')} 条、未标注 ${n('unknown')} 条未计入当前范围。`;
+  } else if (src === 'test'){
+    text = `当前只统计测试 / 模拟 ${n('test')} 条（fake / mock / stub 等），它们不计入真实模型用量；真实模型 ${n('real')} 条、未标注 ${n('unknown')} 条未计入。`;
+  } else if (src === 'unknown'){
+    text = `当前只统计未标注来源 ${n('unknown')} 条（缺少 provider 的旧记录或未标注记录），不当作真实模型记录；真实模型 ${n('real')} 条、测试 / 模拟 ${n('test')} 条未计入。`;
+  } else {
+    text = `当前为全部账本 ${n('all')} 条：真实模型 ${n('real')} 条、测试 / 模拟 ${n('test')} 条、未标注 ${n('unknown')} 条。${n('test') ? '上方指标包含测试数据，请勿当作真实用量。' : ''}`;
+  }
+  const extra = [];
+  if (s.result === 'ok') extra.push('只看正常完成');
+  else if (s.result === 'issue') extra.push('只看异常或未完成');
+  if (s.q) extra.push('搜索「' + s.q + '」');
+  if (extra.length) text += ` 当前筛选：${extra.join('、')}，命中 ${Number(data.total || 0)} 条。`;
+  return text;
+}
+
+function renderData(data, isDemo){
+  demoMode = !!isDemo;
+  if (!demoMode){
+    const f = data.filters || {};
+    STATE.source = f.source || 'all';
+    STATE.result = f.result || 'all';
+    STATE.q = f.q || '';
+    STATE.page = data.page || 1;
+    STATE.page_size = data.page_size || 50;
+    lastCounts = data.source_counts || lastCounts;
+  }
   const note = document.getElementById('demoNote');
-  const hint = document.getElementById('tableHint');
-  note.classList.toggle('show', !!isDemo);
-  note.innerHTML = isDemo
+  note.classList.toggle('show', demoMode);
+  note.innerHTML = demoMode
     ? '🧪 <b>示例演示数据</b>：当前页面没有连接到本机 DocMind 本地服务（比如正在看静态预览）。在本机启动服务后，这里会显示真实的 AI 操作记录。'
     : '';
+  renderSourceTabs();
+  updateControls();
+
+  const scope = document.getElementById('scopeNote');
+  scope.textContent = scopeText(data);
+  scope.className = 'scope-note' + (!demoMode && (STATE.source === 'all' || STATE.source === 'test') ? ' is-warn' : '');
+
   const s = data.summary || {};
   document.getElementById('cards').innerHTML = Object.keys(S).map(key=>{
     const meta = S[key];
@@ -229,25 +411,48 @@ function renderTrace(data, isDemo){
     return `<div class="card ${meta.cls||''}"><div class="k">${meta.k}</div><div class="v">${esc(val)}</div></div>`;
   }).join('');
 
-  const rows = (data.items || []).slice().reverse();
-  if (hint) hint.hidden = !rows.length;
+  const rows = data.items || [];
+  const hint = document.getElementById('tableHint');
+  const pager = document.getElementById('pager');
+  hint.hidden = demoMode || !rows.length;
+  const total = Number(data.total || 0);
+  const pages = Number(data.total_pages || 0);
+  pager.hidden = demoMode || !total;
+  const info = `第 ${data.page} / ${Math.max(1, pages)} 页 · 共 ${total} 条`;
+  const topPager = document.getElementById('pagerTop');
+  topPager.hidden = demoMode || pages <= 1;
+  if (!topPager.hidden){
+    document.getElementById('pagerInfoTop').textContent = info;
+    document.getElementById('prevPageTop').disabled = data.page <= 1;
+    document.getElementById('nextPageTop').disabled = data.page >= pages;
+  }
+  if (!pager.hidden){
+    document.getElementById('pagerInfo').textContent = info;
+    document.getElementById('prevPage').disabled = data.page <= 1;
+    document.getElementById('nextPage').disabled = data.page >= pages;
+  }
   if (!rows.length){
-    document.getElementById('tablewrap').innerHTML =
-      `<div class="empty">还没有记录。去<a href="/">AI 问答</a>问一次，AI 每次「翻代码、查资料」的过程都会自动记在这里。</div>`;
+    const emptyLedger = !total && !((data.source_counts || {}).all);
+    document.getElementById('tablewrap').innerHTML = emptyLedger
+      ? '<div class="empty">还没有记录。去<a href="/">AI 问答</a>问一次，AI 每次「翻代码、查资料」的过程都会自动记在这里。</div>'
+      : '<div class="empty"><strong>当前筛选下没有记录</strong><p>可以切换来源、结果条件，或清空搜索查看全部账本。</p><button type="button" class="empty-btn" id="emptyShowAll">查看全部账本</button></div>';
     return;
   }
   const body = rows.map(r=>{
+    const kind = sourceOf(r);
     const steps = (r.steps||[]).map(st=>
-      `<span class="chip" title="${esc(st.action)}（${st.latency_ms}毫秒${st.ok?'':' · 这一步失败了'}）">${esc(toolName(st.action))} ${st.latency_ms}ms</span>`
+      `<span class="chip" title="${esc(st.action)}（${st.latency_ms}毫秒${st.ok?'':' · 这一步失败了'}）">${esc(toolName(st.action))} ${st.latency_ms ?? 0}ms</span>`
     ).join('');
-    return `<tr${r.error ? ' class="has-error"' : ''}>
+    const error = String(r.error || '');
+    const errHtml = error ? '<div class="err-line">' + esc(error.slice(0,90)) + (error.length > 90 ? '…' : '') + '</div>' : '';
+    return `<tr${error ? ' class="has-error"' : ''}>
       <td data-label="时间" class="mono c-time">${esc((r.ts||'').replace('T',' '))}</td>
       <td data-label="会话 / 轮次编号" class="mono c-session">${esc(r.session_id)}<div class="cell-sub">${esc(r.turn_id)}</div></td>
-      <td data-label="模型" class="mono c-model">${esc(r.provider)}<div class="cell-sub">${esc(r.model)}</div></td>
+      <td data-label="模型" class="mono c-model">${esc(r.provider || '未标注')}<div class="cell-sub">${esc(r.model || '—')}</div><span class="src-tag ${kind}">${esc(sourceLabel(kind))}</span></td>
       <td data-label="AI 做了哪些动作（耗时）" class="c-actions"><div class="chips">${steps || '<span style="color:var(--dim)">—</span>'}</div></td>
       <td data-label="token：提问 / 回答" class="mono c-token">${r.prompt_tokens ?? 0} / ${r.completion_tokens ?? 0}<div class="cell-sub">合计 ${r.total_tokens ?? 0}</div></td>
       <td data-label="总耗时" class="mono c-total">${r.elapsed_ms ?? 0}ms<div class="cell-sub">模型思考 ${r.llm_ms ?? 0}ms · 调用 ${r.llm_calls ?? 0} 次</div></td>
-      <td data-label="结果" class="c-result">${outcomePill(r.outcome)}${r.error?'<div class="err-line">'+esc(r.error).slice(0,90)+'</div>':''}</td>
+      <td data-label="结果" class="c-result">${outcomePill(r.outcome)}${errHtml}</td>
     </tr>`;
   }).join('');
   document.getElementById('tablewrap').innerHTML = `<div class="table-scroll"><table>
@@ -255,37 +460,134 @@ function renderTrace(data, isDemo){
     <tbody>${body}</tbody></table></div>`;
 }
 
-async function load(){
-  let data;
-  try{
-    const r = await fetch('/api/trace?limit=200', {headers: hdr()});
-    data = await r.json();
-  }catch(e){
-    // 连不上本地服务（静态托管/服务没启动）→ 展示示例数据
-    renderTrace(DEMO, true);
-    return;
-  }
-  if (!data || data.ok === false){
-    document.getElementById('demoNote').classList.remove('show');
-    const hint = document.getElementById('tableHint'); if (hint) hint.hidden = true;
-    document.getElementById('tablewrap').innerHTML =
-      `<div class="empty">读取失败：${esc(data && data.error || '未知错误')}${tok()?'':'（如果服务设置了访问令牌，请在右上角填写）'}</div>`;
-    return;
-  }
-  renderTrace(data, false);
+function renderError(data){
+  demoMode = false; lastCounts = null;
+  document.getElementById('demoNote').classList.remove('show');
+  renderSourceTabs(); updateControls();
+  const scope = document.getElementById('scopeNote');
+  scope.textContent = '读取失败：当前筛选的统计与记录没有加载，请检查本地服务后点刷新重试。';
+  scope.className = 'scope-note is-warn';
+  document.getElementById('cards').innerHTML = '';
+  document.getElementById('tableHint').hidden = true;
+  document.getElementById('pager').hidden = true;
+  document.getElementById('tablewrap').innerHTML =
+    `<div class="empty">读取失败：${esc(data && data.error || '未知错误')}${tok()?'':'（如果服务设置了访问令牌，请在右上角填写）'}</div>`;
 }
 
-document.getElementById('refresh').onclick = load;
+function traceUrl(){
+  const p = new URLSearchParams({
+    page:String(STATE.page), page_size:String(STATE.page_size),
+    source:STATE.source, result:STATE.result, q:STATE.q,
+  });
+  return '/api/trace?' + p.toString();
+}
+
+async function load(opts){
+  const seq = ++reqSeq;
+  const cards = document.getElementById('cards');
+  cards.setAttribute('aria-busy', 'true');
+  let data = null, offline = false;
+  try{
+    const r = await fetch(traceUrl(), {headers: hdr()});
+    data = await r.json();
+  }catch(e){
+    offline = true;
+  }
+  if (seq !== reqSeq) return; // 旧筛选/页的迟到响应不得覆盖新视图
+  cards.setAttribute('aria-busy', 'false');
+  if (offline){
+    // 连不上本地服务（静态托管/服务没启动）→ 展示演示数据并停用筛选
+    renderData(demoPayload(), true);
+    return;
+  }
+  if (!data || data.ok === false){ renderError(data); return; }
+  renderData(data, false);
+  if (opts && opts.pageJump){
+    const top = document.getElementById('traceTools').getBoundingClientRect().top + window.scrollY - 12;
+    window.scrollTo({top:Math.max(0, top), behavior:'auto'});
+  }
+}
+
+const sourceTabs = document.getElementById('sourceTabs');
+const resultFilter = document.getElementById('resultFilter');
+const searchInput = document.getElementById('traceSearch');
+
+function applyTypedSearch(){
+  clearTimeout(searchTimer);
+  STATE.q = searchInput.value.trim().slice(0, 80);
+}
+function goPage(delta){
+  if (demoMode) return;
+  applyTypedSearch();
+  const target = STATE.page + delta;
+  if (target < 1) return;
+  STATE.page = target;
+  load({pageJump:true});
+}
+function showAllLedger(){
+  clearTimeout(searchTimer);
+  STATE.source = 'all'; STATE.result = 'all'; STATE.q = ''; STATE.page = 1;
+  searchInput.value = '';
+  renderSourceTabs(); updateControls(); load();
+}
+
+sourceTabs.addEventListener('click', e=>{
+  const b = e.target.closest('button[data-source]');
+  if (!b || b.disabled || demoMode) return;
+  applyTypedSearch();
+  STATE.source = b.dataset.source; STATE.page = 1;
+  renderSourceTabs(); updateControls(); load();
+});
+resultFilter.addEventListener('change', e=>{
+  if (demoMode) return;
+  applyTypedSearch();
+  STATE.result = e.target.value; STATE.page = 1;
+  updateControls(); load();
+});
+searchInput.addEventListener('input', ()=>{
+  if (demoMode) return;
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(()=>{
+    STATE.q = searchInput.value.trim().slice(0, 80); STATE.page = 1;
+    load();
+  }, 300);
+});
+searchInput.addEventListener('keydown', e=>{
+  if (e.key === 'Enter'){
+    e.preventDefault();
+    applyTypedSearch(); STATE.page = 1; load();
+  } else if (e.key === 'Escape' && searchInput.value){
+    e.preventDefault();
+    searchInput.value = ''; applyTypedSearch(); STATE.page = 1; load();
+  }
+});
+document.getElementById('resetFilters').onclick = ()=>{
+  clearTimeout(searchTimer);
+  STATE.source = 'real'; STATE.result = 'all'; STATE.q = ''; STATE.page = 1;
+  searchInput.value = '';
+  renderSourceTabs(); updateControls(); load();
+};
+document.getElementById('tablewrap').addEventListener('click', e=>{
+  if (e.target.closest('#emptyShowAll')) showAllLedger();
+});
+document.getElementById('prevPage').onclick = ()=>goPage(-1);
+document.getElementById('nextPage').onclick = ()=>goPage(1);
+document.getElementById('prevPageTop').onclick = ()=>goPage(-1);
+document.getElementById('nextPageTop').onclick = ()=>goPage(1);
+document.getElementById('refresh').onclick = ()=>load();
 document.getElementById('clear').onclick = async ()=>{
-  if (!confirm('确定清空全部操作记录吗？此操作不能撤销。')) return;
-  await fetch('/api/trace/clear', {method:'POST', headers: hdr()});
+  if (!confirm('将清空全部来源的账本（不受当前筛选限制），不可恢复。确定清空吗？')) return;
+  try{
+    await fetch('/api/trace/clear', {method:'POST', headers: hdr()});
+  }catch(e){}
   load();
 };
 document.getElementById('auto').onchange = (e)=>{
   if (timer){ clearInterval(timer); timer = null; }
-  if (e.target.checked) timer = setInterval(load, 4000);
+  if (e.target.checked) timer = setInterval(()=>load(), 4000);
 };
-document.getElementById('token').value = localStorage.getItem('docmind.token') || '';
+document.getElementById('token').value = migrateToken();
+renderSourceTabs(); updateControls();
 load();
 </script>
 </body>

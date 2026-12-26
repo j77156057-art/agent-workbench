@@ -231,9 +231,32 @@
   #app .ov-tool + .ov-tool { border-left: 0; border-top: 1px solid var(--wb-soft-line); }
   #app .sv-box { width: calc(100vw - 20px); height: min(86vh, 800px); }
   #app .sv-body { flex-direction: column; }
-  #app .sv-nav { width: 100%; flex-direction: row; overflow-x: auto; border-right: 0; border-bottom: 1px solid var(--border); }
-  #app .sv-nav-item { flex: 0 0 auto; width: auto; }
+  /* 手机设置导航：全部入口换行可见的 pill chips。旧版只改横向滚动，
+     中文按钮被逐字竖排，且当前激活的「外观」被推到屏幕外。 */
+  #app .sv-nav {
+    width: 100%; flex-direction: row; flex-wrap: wrap; align-items: center; gap: 6px;
+    overflow: visible; padding: 10px 12px; border-right: 0; border-bottom: 1px solid var(--border);
+    height: auto;
+  }
+  #app .sv-nav-group { display: none; }
+  #app .sv-nav-item {
+    flex: 0 0 auto; width: auto; min-height: 36px; padding: 7px 11px;
+    border: 1px solid color-mix(in srgb, var(--border) 88%, transparent);
+    border-radius: 999px; background: color-mix(in srgb, var(--surface) 72%, transparent);
+    font-size: 11.5px; line-height: 1.4; white-space: nowrap;
+  }
+  #app .sv-nav-item:hover { background: var(--surface); color: var(--text); }
+  #app .sv-nav-item.on {
+    background: var(--accent-soft); color: var(--accent-text);
+    border-color: color-mix(in srgb, var(--accent) 30%, var(--border));
+    box-shadow: none; font-weight: 600;
+  }
   #app .sv-content { padding: 16px; }
+}
+
+@media (max-width: 360px) {
+  #app .sv-nav { gap: 5px; padding: 9px 10px; }
+  #app .sv-nav-item { min-height: 34px; padding: 6px 9px; font-size: 11px; }
 }
 
 /* The explorer takes part of the viewport, so adapt the overview to its own

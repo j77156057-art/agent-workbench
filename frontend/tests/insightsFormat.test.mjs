@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import path from 'node:path'
 import { test } from 'node:test'
+import { fileURLToPath } from 'node:url'
 import {
   INSIGHT_PALETTE, fmtAgo, fmtAvg, fmtCompact, fmtDate, fmtDuration, fmtInt, fmtPct,
   fmtShortDuration, fmtTs, outcomeColor, outcomeTone, providerLabel, roleColor, roleLabel,
@@ -72,4 +75,40 @@ test('会话 id 与文本摘要：长 id 中间省略，正文压缩空白并截
   assert.equal(snippet('  第一行\n\n第二行   第三行  ', 50), '第一行 第二行 第三行')
   assert.equal(snippet('0123456789', 6), '01234…')
   assert.equal(snippet('', 20), '')
+})
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
+const read = (rel) => fs.readFileSync(path.join(root, rel), 'utf8')
+const stripComments = (css) => css.replace(/\/\*[\s\S]*?\*\//g, '')
+const fontPx = (css) => [...stripComments(css).matchAll(/font-size\s*:\s*([0-9.]+)px/g)].map((m) => Number(m[1]))
+
+test('可读性下限：洞察与共用顶栏/知识库样式不再声明小于 11px 的字号', () => {
+  for (const rel of ['src/ask/insights.css', 'src/ask/ask-harness.css']) {
+    const decls = fontPx(read(rel))
+    assert.ok(decls.length > 100, rel + ' 应包含样式字号声明')
+    const tiny = decls.filter((px) => px < 11)
+    assert.deepEqual(tiny, [], rel + ' 仍有小字声明: ' + tiny.slice(0, 12).join(', '))
+  }
+})
+
+test('说明正文与设置分组标签：不低于 12px / 11px，SVG 网络标签随移动端画布等比提升', () => {
+  const ins = stripComments(read('src/ask/insights.css'))
+  const bodyList = ins.match(/\.ins-card-title p,\s*\n?\.ins-empty-panel p,[\s\S]*?\.ins-scope-strip \{ font-size: ([0-9.]+)px; \}/)
+  assert.ok(bodyList, '应保留说明正文的 12px 基线规则')
+  assert.ok(Number(bodyList[1]) >= 12)
+  const noteRules = [...stripComments(read('src/ask/ask-harness.css')).matchAll(/\.kn-scope-note > div \{[^}]*font-size:\s*([0-9.]+)px/g)]
+  assert.ok(noteRules.length >= 2)
+  for (const m of noteRules) assert.ok(Number(m[1]) >= 12, '知识库范围说明应至少 12px')
+  const group = stripComments(read('src/workbench/components/SettingsView.vue')).match(/\.sv-nav-group \{[^}]*?font-size:\s*([0-9.]+)px/s)
+  assert.ok(group && Number(group[1]) >= 11, '设置分组标题应至少 11px')
+  assert.match(ins, /\.ins-net-label[^{]*\{[^}]*font-size:\s*12\.5px/)
+  assert.match(ins, /\.ins-net-sub \{[^}]*font-size:\s*11px/)
+  assert.match(ins, /@container \(max-width: 679px\)[\s\S]*?\.ins-net-inner \{ min-width: 760px; \}/)
+})
+
+test('/trace 访问令牌只写 sessionStorage，旧 localStorage 令牌仅迁移后移除', () => {
+  const html = read('../web/trace.html')
+  assert.doesNotMatch(html, /localStorage\.setItem\s*\(/)
+  assert.match(html, /sessionStorage\.setItem\(TOKEN_KEY/)
+  assert.match(html, /localStorage\.removeItem\(TOKEN_KEY\)/)
 })

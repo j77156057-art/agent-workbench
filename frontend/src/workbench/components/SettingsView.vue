@@ -3,7 +3,7 @@
 // 网络搜索与 URL 获取走 settingsApi 的专用端点 /api/web-settings（密钥不回显）；
 // 不能复用 /api/config —— 只带 web_* 的局部请求会按默认 provider="mock" 切走模型。
 // MCP 走 mcpApi；智能体为本地预设（localStorage），后续可升级为后端持久化。
-import { reactive, ref, watch, computed, onUnmounted } from 'vue'
+import { reactive, ref, watch, computed, onMounted, onUnmounted } from 'vue'
 import {
   settingsApi, agentCapacityApi, memorySettingsApi, mcpApi, harnessApi,
   agentApi, modelResidencyApi,
@@ -1615,11 +1615,19 @@ watch(() => props.initialTab, (value) => {
 watch(regOpen, (open) => { if (!open) stopRegPoll() })
 
 onUnmounted(() => {
+  window.removeEventListener('keydown', onSettingsKeydown)
   stopRegPoll()
   if (mcpNoticeTimer !== null) window.clearTimeout(mcpNoticeTimer)
 })
 
 function close() { emit('close') }
+/** 弹窗统一支持 Escape 关闭（手机/键盘用户不必精准点右上角）。 */
+function onSettingsKeydown(e: KeyboardEvent) {
+  if (e.key !== 'Escape' || !props.visible) return
+  e.preventDefault()
+  close()
+}
+onMounted(() => window.addEventListener('keydown', onSettingsKeydown))
 /** 统一页：旧「去问答页管理记忆」链接改为页内动作，由 AskApp 切换到顶部「上下文」面板。 */
 function goAskMemory() {
   window.dispatchEvent(new CustomEvent('docmind:go-ask-memory'))
@@ -3078,7 +3086,7 @@ async function powerAction(action: 'on' | 'off') {
   margin: 14px 12px 3px; padding-top: 11px;
   border-top: 1px solid color-mix(in srgb, var(--border) 75%, transparent);
   color: var(--text-faint); font-family: var(--ui2-font-mono, var(--font-mono));
-  font-size: 10px; font-weight: 600; letter-spacing: .1em; line-height: 1.5;
+  font-size: 11px; font-weight: 600; letter-spacing: .1em; line-height: 1.5;
   user-select: none; cursor: default;
 }
 .sv-nav-group:first-child { margin-top: 0; padding-top: 0; border-top: 0; }
