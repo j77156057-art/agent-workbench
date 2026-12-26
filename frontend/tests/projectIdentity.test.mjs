@@ -10,7 +10,9 @@ import { projectIdentity, projectIdentityDigest } from '../projectIdentity.ts'
 
 const FRONTEND = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const ROOT = resolve(FRONTEND, '..')
-const ENTRIES = ['index.html', 'landing.html', 'workbench.html']
+// 2026-12 两页融合后只有统一页的两个入口别名：/（index.html）与 /workbench（workbench.html）。
+// 旧的 landing.html 引用不存在的 src/landing/main.ts，已删除，避免再被误当可用入口。
+const ENTRIES = ['index.html', 'workbench.html']
 
 function transform(plugin, html) {
   assert.equal(typeof plugin.transformIndexHtml, 'function')
@@ -23,7 +25,7 @@ test('插件只在 dev server 生效，生产构建不注入', () => {
   assert.equal(plugin.name, 'docmind-project-identity')
 })
 
-test('三个入口在 dev 下都注入同一个项目指纹', () => {
+test('两个入口在 dev 下都注入同一个项目指纹', () => {
   const plugin = projectIdentity(ROOT)
   const digest = projectIdentityDigest(ROOT)
   assert.match(digest, /^[0-9a-f]{12}$/)
@@ -44,7 +46,7 @@ test('同一 root 两次计算结果相同，不同 root 结果不同', () => {
 })
 
 test('Windows 下路径大小写与斜杠写法不影响指纹（后端用同一套归一化）', () => {
-  if (process.platform !== 'win32') return
+  if (globalThis.process?.platform !== 'win32') return
   const variant = ROOT.replace(/\\/g, '/').toLowerCase()
   assert.equal(projectIdentityDigest(ROOT), projectIdentityDigest(variant))
 })

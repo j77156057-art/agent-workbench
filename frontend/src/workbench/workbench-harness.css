@@ -1,0 +1,687 @@
+/* =============================================================
+   DocMind ·「知源白」工作台版式层（2026-12 重构）
+
+   只在 harness 皮肤（默认）下生效，把原来的「IDE 三栏 + 底部聊天抽屉」
+   统一到与问答页一致的「知源白」观感（雾青 + 纯白 + 松石绿 + 琥珀出处色）：
+     · 顶栏：纯白、轻分隔、圆角胶囊项目/视图切换、幽灵图标按钮
+     · 左侧：雾白资源管理器（圆角文件行、悬停浅灰）
+     · 主区：纯白画布，概览卡片改为圆角轻阴影的知源白卡片
+     · 对话坞：白底圆角面板 + 圆角输入框 + 圆形蓝色发送键 + 幽灵工具条
+   历史皮肤（zinc / graphite / …）不进入本文件规则，仍是原有外观。
+   ============================================================= */
+
+/* ============================================================
+   1. 外壳与顶栏
+   ============================================================ */
+html[data-skin='harness'] #app .wb-shell {
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-ui);
+}
+html[data-skin='harness'] #app .wb-topbar {
+  min-height: 58px;
+  padding: 0 20px;
+  gap: 12px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  box-shadow: none;
+}
+html[data-skin='harness'] #app .wb-brand { gap: 8px; transition: none; }
+html[data-skin='harness'] #app .wb-brand:hover { transform: none; }
+html[data-skin='harness'] #app .wb-mark { color: var(--ink); width: 26px; height: 26px; }
+html[data-skin='harness'] #app .wb-mark svg { width: 26px; height: 26px; }
+html[data-skin='harness'] #app .wb-brand-name { display: flex; align-items: center; gap: 8px; font-family: var(--font-ui); font-size: 18px; font-weight: 800; letter-spacing: -.03em; color: var(--ink); }
+html[data-skin='harness'] #app .wb-brand-home { font-family: var(--font-ui); font-size: 18px; font-weight: 800; letter-spacing: -.03em; color: var(--ink); text-decoration: none; }
+html[data-skin='harness'] #app .wb-brand-home:hover { color: var(--ink); text-decoration: none; }
+html[data-skin='harness'] #app .wb-brand-name em {
+  margin: 0;
+  padding: 0 0 0 10px;
+  border-left: 1px solid var(--border);
+  color: var(--text-muted);
+  font-family: var(--font-ui);
+  font-size: 12px;
+  font-weight: 400;
+  font-style: normal;
+  letter-spacing: 0;
+  line-height: 1.2;
+}
+html[data-skin='harness'] #app .wb-topbar-meta { gap: 8px; }
+
+/* 项目 / 视图 / 功能按钮：白底圆角小胶囊 */
+html[data-skin='harness'] #app .wb-topbar .wb-proj-btn,
+html[data-skin='harness'] #app .wb-topbar .wb-view-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 11px;
+  border: 1px solid var(--border) !important;
+  border-radius: 10px !important;
+  background: var(--surface) !important;
+  color: var(--ink) !important;
+  font-family: var(--font-ui) !important;
+  font-size: 13px !important;
+  font-weight: 500 !important;
+  box-shadow: none !important;
+  transform: none !important;
+  transition: background .14s, border-color .14s;
+}
+html[data-skin='harness'] #app .wb-topbar .wb-proj-btn:hover,
+html[data-skin='harness'] #app .wb-topbar .wb-view-btn:hover { background: var(--bg-hover) !important; border-color: var(--border-strong) !important; box-shadow: none !important; transform: none !important; }
+html[data-skin='harness'] #app .wb-topbar .wb-view-btn.on { background: var(--accent-soft) !important; border-color: color-mix(in srgb, var(--accent) 30%, var(--border)) !important; color: var(--accent-text) !important; }
+html[data-skin='harness'] #app .wb-topbar .wb-proj-icon { color: var(--accent-text); }
+html[data-skin='harness'] #app .wb-topbar .wb-proj-name { max-width: 200px; font-family: var(--font-ui); }
+html[data-skin='harness'] #app .wb-topbar .wb-proj-caret { color: var(--text-muted); }
+
+/* 顶栏右侧：幽灵按钮，仅悬停出现浅底 */
+html[data-skin='harness'] #app .wb-topbar-right { gap: 4px; }
+html[data-skin='harness'] #app .wb-topbar-right > a,
+html[data-skin='harness'] #app .wb-topbar-right > span > button,
+html[data-skin='harness'] #app .wb-topbar-right > button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 34px;
+  min-height: 34px;
+  padding: 0 10px !important;
+  border: 0 !important;
+  border-radius: 9px !important;
+  background: transparent !important;
+  color: var(--ink) !important;
+  font-family: var(--font-ui) !important;
+  font-size: 13px !important;
+  font-weight: 500 !important;
+  box-shadow: none !important;
+  transition: background .14s, color .14s !important;
+}
+html[data-skin='harness'] #app .wb-topbar-right > a:hover,
+html[data-skin='harness'] #app .wb-topbar-right > span > button:hover,
+html[data-skin='harness'] #app .wb-topbar-right > button:hover,
+html[data-skin='harness'] #app .wb-topbar-right .wb-menu-trigger.wb-menu-on {
+  background: var(--bg-hover) !important;
+  color: var(--ink) !important;
+  transform: none !important;
+  box-shadow: none !important;
+}
+html[data-skin='harness'] #app .wb-topbar-right .wb-icon-btn { width: 34px; padding: 0 !important; }
+html[data-skin='harness'] #app .wb-topbar-right .wb-menu-caret { opacity: .65; }
+
+/* 顶栏中央的大白话定位框 */
+html[data-skin='harness'] #app .wb-topbar .lb.wb-locate-slot { width: 420px; max-width: 100%; }
+html[data-skin='harness'] #app .wb-topbar .lb-box {
+  width: 100%;
+  height: 36px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 12px;
+  border: 1px solid var(--border) !important;
+  border-radius: 10px !important;
+  background: var(--bg) !important;
+  color: var(--text-muted);
+  box-shadow: none !important;
+  transition: border-color .14s, background .14s, box-shadow .14s;
+}
+html[data-skin='harness'] #app .wb-topbar .lb-box:focus-within {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border)) !important;
+  background: var(--surface) !important;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 10%, transparent) !important;
+}
+html[data-skin='harness'] #app .wb-topbar .lb-box .lb-input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0 !important;
+  background: transparent !important;
+  color: var(--text) !important;
+  font-family: var(--font-ui);
+  font-size: 13px;
+  outline: none;
+  box-shadow: none !important;
+}
+html[data-skin='harness'] #app .wb-topbar .lb-box .lb-input::placeholder { color: var(--text-muted); opacity: 1; }
+html[data-skin='harness'] #app .wb-topbar .lb-box svg { color: var(--text-muted); flex: none; }
+
+/* ============================================================
+   2. 左侧资源管理器
+   ============================================================ */
+html[data-skin='harness'] #app .wb-body { background: var(--surface); }
+html[data-skin='harness'] #app .wb-body > .ft-panel {
+  width: 264px;
+  flex: 0 0 264px;
+  background: var(--bg);
+  border-right: 0;
+  box-shadow: none;
+  z-index: 2;
+}
+html[data-skin='harness'] #app .ft-panel .ft-head {
+  min-height: 0;
+  align-items: center;
+  gap: 8px;
+  padding: 14px 14px 8px 18px;
+  border-bottom: 0;
+}
+html[data-skin='harness'] #app .ft-panel .ft-head-title { gap: 2px; }
+html[data-skin='harness'] #app .ft-panel .ft-head-label {
+  color: var(--text-muted);
+  font-family: var(--font-ui);
+  font-size: 12px;
+  font-weight: 400;
+  letter-spacing: .03em;
+  text-transform: none;
+}
+html[data-skin='harness'] #app .ft-panel .ft-head-root {
+  margin-top: 1px;
+  color: var(--ink);
+  font-family: var(--font-ui);
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -.01em;
+  line-height: 1.45;
+}
+html[data-skin='harness'] #app .ft-panel .ft-head-actions { gap: 1px; }
+html[data-skin='harness'] #app .ft-panel .ft-iconbtn {
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-muted);
+  box-shadow: none;
+  transform: none;
+  transition: background .12s, color .12s;
+}
+html[data-skin='harness'] #app .ft-panel .ft-iconbtn:hover:not(:disabled) {
+  border-color: transparent;
+  background: var(--bg-hover);
+  color: var(--ink);
+  transform: none;
+  box-shadow: none;
+}
+html[data-skin='harness'] #app .ft-panel .ft-iconbtn.ft-iconbtn-on { background: var(--bg-selected); color: var(--ink); border: 0; }
+html[data-skin='harness'] #app .ft-panel .ft-body { padding: 4px 10px 14px; }
+html[data-skin='harness'] #app .ft-panel .ft-row {
+  height: 32px;
+  gap: 6px;
+  margin: 1px 0;
+  padding-right: 10px;
+  border: 0;
+  border-radius: 8px;
+  color: var(--ink);
+  font-family: var(--font-ui);
+  font-size: 13.5px;
+  line-height: 1.4;
+  transition: background .12s;
+}
+html[data-skin='harness'] #app .ft-panel .ft-row:hover {
+  background: var(--bg-hover);
+  border-color: transparent;
+  box-shadow: none;
+  transform: none;
+}
+html[data-skin='harness'] #app .ft-panel .ft-row.ft-selected,
+html[data-skin='harness'] #app .ft-panel .ft-selected {
+  background: var(--bg-selected) !important;
+  border-color: transparent !important;
+  box-shadow: none !important;
+}
+html[data-skin='harness'] #app .ft-panel .ft-name { color: var(--ink); font-family: var(--font-ui); font-size: 13.5px; font-weight: 400; }
+html[data-skin='harness'] #app .ft-panel .ft-chevron,
+html[data-skin='harness'] #app .ft-panel .ft-folder { color: var(--text-muted); }
+html[data-skin='harness'] #app .ft-panel .ft-row.ft-dir .ft-name { font-weight: 500; }
+html[data-skin='harness'] #app .ft-panel .ft-rail { top: 6px; bottom: 6px; left: 2px; width: 2px; border-radius: 2px; }
+html[data-skin='harness'] #app .ft-panel .ft-region-root { background: transparent; border: 0; }
+html[data-skin='harness'] #app .ft-panel .ft-empty,
+html[data-skin='harness'] #app .ft-panel .ft-truncated { color: var(--text-muted); font-family: var(--font-ui); font-size: 12px; }
+html[data-skin='harness'] #app .ft-panel .ft-chip { font-family: var(--font-mono); font-size: 10px; color: var(--text-muted); }
+html[data-skin='harness'] #app .ft-panel .ft-chip-code { color: var(--accent-text); }
+html[data-skin='harness'] #app .ft-panel .ft-tagbadge { background: var(--bg-selected); color: var(--text-muted); }
+
+/* 打开代码文件时：编辑区、标签栏、状态栏 */
+html[data-skin='harness'] #app .wb-main { background: var(--surface); }
+html[data-skin='harness'] #app .wb-editor-row { background: var(--surface); }
+html[data-skin='harness'] #app .wb-statusbar { background: var(--bg); border-top: 1px solid var(--border); color: var(--text-muted); }
+html[data-skin='harness'] #app .et-bar { background: var(--surface); border-bottom: 1px solid var(--border); }
+
+/* ============================================================
+   3. 概览（开始工作）—— 知源白卡片
+   ============================================================ */
+html[data-skin='harness'] #app .ov {
+  background: var(--surface) !important;
+  color: var(--text);
+  font-family: var(--font-ui);
+}
+html[data-skin='harness'] #app .ov .ov-inner {
+  width: min(100%, 1120px);
+  padding: 30px clamp(20px, 3vw, 40px) 40px;
+  gap: 18px;
+}
+html[data-skin='harness'] #app .ov .ov-page-head { align-items: flex-end; padding-bottom: 4px; }
+html[data-skin='harness'] #app .ov .ov-eyebrow {
+  margin: 0 0 8px;
+  color: var(--accent-text);
+  font-family: var(--font-ui);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: .04em;
+  text-transform: none;
+}
+html[data-skin='harness'] #app .ov .ov-page-head h1 {
+  color: var(--ink);
+  font-family: var(--font-ui);
+  font-size: clamp(28px, 2.4vw, 34px);
+  font-weight: 600;
+  line-height: 1.25;
+  letter-spacing: -.03em;
+}
+html[data-skin='harness'] #app .ov .ov-page-head p { margin-top: 6px; color: var(--text-muted); font-family: var(--font-ui); font-size: 14px; line-height: 1.65; }
+html[data-skin='harness'] #app .ov .ov-primary {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 38px;
+  min-height: 38px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-family: var(--font-ui);
+  font-size: 13px;
+  font-weight: 500;
+  box-shadow: none;
+  transition: background .14s;
+}
+html[data-skin='harness'] #app .ov .ov-primary:hover { background: var(--accent-deep); }
+html[data-skin='harness'] #app .ov .ov-grid { grid-template-columns: minmax(0, 1fr) 300px; gap: 16px; align-items: start; }
+html[data-skin='harness'] #app .ov .ov-panel {
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--surface);
+  box-shadow: 0 1px 2px rgba(16, 24, 40, .03), 0 10px 28px rgba(16, 24, 40, .035);
+}
+html[data-skin='harness'] #app .ov .ov-work { padding: 24px; }
+html[data-skin='harness'] #app .ov .ov-empty { min-height: 146px; }
+html[data-skin='harness'] #app .ov .ov-empty-mark { width: 42px; height: 42px; margin-bottom: 12px; border: 0; border-radius: 12px; background: var(--accent-soft); color: var(--accent-text); }
+html[data-skin='harness'] #app .ov .ov-empty h2 { color: var(--ink); font-family: var(--font-ui); font-size: 17px; font-weight: 600; letter-spacing: -.01em; }
+html[data-skin='harness'] #app .ov .ov-empty p { max-width: 520px; margin-top: 6px; color: var(--text-muted); font-size: 13px; line-height: 1.7; }
+html[data-skin='harness'] #app .ov .ov-cta { height: 36px; border: 0; border-radius: 10px; background: var(--accent); color: var(--accent-ink); font-size: 13px; font-weight: 500; }
+
+html[data-skin='harness'] #app .ov .ov-first-copy { gap: 12px; }
+html[data-skin='harness'] #app .ov .ov-first-copy > div { min-width: 0; }
+html[data-skin='harness'] #app .ov .ov-first-mark { width: 38px; height: 38px; flex: none; border-radius: 11px; background: var(--accent-soft); color: var(--accent-text); border: 0; }
+html[data-skin='harness'] #app .ov .ov-empty h2 { font-size: 17px; line-height: 1.4; }
+html[data-skin='harness'] #app .ov .ov-first-actions { gap: 10px; margin-top: 20px; }
+html[data-skin='harness'] #app .ov .ov-first-action {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  min-height: 96px;
+  padding: 13px 14px 12px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--font-ui);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color .15s, background .15s, box-shadow .15s, transform .15s;
+}
+html[data-skin='harness'] #app .ov .ov-first-action:hover {
+  border-color: color-mix(in srgb, var(--accent) 32%, var(--border));
+  background: color-mix(in srgb, var(--accent) 4%, var(--surface));
+  box-shadow: 0 6px 16px color-mix(in srgb, var(--accent) 8%, transparent);
+  transform: translateY(-1px);
+}
+html[data-skin='harness'] #app .ov .ov-first-index { color: var(--accent-text); font-family: var(--font-mono); font-size: 11px; font-weight: 600; line-height: 1; }
+html[data-skin='harness'] #app .ov .ov-first-label { display: flex; flex-direction: column; gap: 4px; }
+html[data-skin='harness'] #app .ov .ov-first-label strong { color: var(--ink); font-family: var(--font-ui); font-size: 13.5px; font-weight: 600; line-height: 1.4; }
+html[data-skin='harness'] #app .ov .ov-first-label small { color: var(--text-muted); font-family: var(--font-ui); font-size: 12px; line-height: 1.5; }
+
+html[data-skin='harness'] #app .ov .ov-tools { padding: 18px 12px 12px; }
+html[data-skin='harness'] #app .ov .ov-section-head { padding: 0 8px 8px; margin-bottom: 4px; }
+html[data-skin='harness'] #app .ov .ov-section-head h2 { color: var(--ink); font-family: var(--font-ui); font-size: 13px; font-weight: 600; letter-spacing: 0; }
+html[data-skin='harness'] #app .ov .ov-section-head > span { color: var(--text-muted); font-size: 12px; }
+html[data-skin='harness'] #app .ov .ov-tool {
+  min-height: 62px;
+  gap: 10px;
+  padding: 8px 8px;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  color: var(--ink);
+  font-family: var(--font-ui);
+  text-align: left;
+  cursor: pointer;
+  transition: background .14s;
+}
+html[data-skin='harness'] #app .ov .ov-tool + .ov-tool { border-top: 0; }
+html[data-skin='harness'] #app .ov .ov-tool:hover:not(:disabled) { background: var(--bg); }
+html[data-skin='harness'] #app .ov .ov-tool-glyph { width: 34px; height: 34px; flex: 0 0 34px; display: grid; place-items: center; border-radius: 10px; background: var(--bg); color: var(--accent-text); font-family: var(--font-mono); font-size: 14px; }
+html[data-skin='harness'] #app .ov .ov-tool-copy { gap: 2px; }
+html[data-skin='harness'] #app .ov .ov-tool-copy b { color: var(--ink); font-size: 13px; font-weight: 600; }
+html[data-skin='harness'] #app .ov .ov-tool-copy small { color: var(--text-muted); font-size: 12px; }
+html[data-skin='harness'] #app .ov .ov-tool-arrow { color: var(--text-muted); }
+html[data-skin='harness'] #app .ov .ov-tool:hover .ov-tool-arrow { color: var(--accent-text); }
+
+/* ============================================================
+   4. 底部 AI 对话坞
+   ============================================================ */
+html[data-skin='harness'] #app .wb-chat-host > .cd-dock {
+  margin: 0 16px 14px;
+  border: 1px solid var(--border) !important;
+  border-radius: 18px;
+  background: var(--surface);
+  box-shadow: 0 2px 6px rgba(16, 24, 40, .035), 0 14px 36px rgba(16, 24, 40, .055) !important;
+  overflow: hidden;
+  font-family: var(--font-ui);
+}
+html[data-skin='harness'] #app .wb-chat-host > .cd-dock > .cd-head {
+  height: 40px;
+  gap: 8px;
+  padding: 0 14px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+}
+html[data-skin='harness'] #app .wb-chat-host > .cd-dock .cd-head-toggle { align-items: center; gap: 6px; min-height: 30px; padding: 4px 8px; margin-left: -6px; border-radius: 8px; }
+html[data-skin='harness'] #app .wb-chat-host > .cd-dock .cd-head-toggle:hover { background: var(--bg-hover); }
+html[data-skin='harness'] #app .wb-chat-host > .cd-dock .cd-chevron { color: var(--text-muted); }
+html[data-skin='harness'] #app .wb-chat-host > .cd-dock .cd-title { color: var(--ink); font-family: var(--font-ui); font-size: 13px; font-weight: 600; letter-spacing: 0; }
+html[data-skin='harness'] #app .wb-chat-host > .cd-dock .cd-hint,
+html[data-skin='harness'] #app .wb-chat-host > .cd-dock .cd-root { color: var(--text-muted); font-family: var(--font-ui); font-size: 12px; }
+html[data-skin='harness'] #app .wb-chat-host > .cd-dock .cd-btn {
+  height: 26px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-muted);
+  font-family: var(--font-ui);
+  font-size: 12px;
+  font-weight: 400;
+  transition: background .12s, color .12s;
+}
+html[data-skin='harness'] #app .wb-chat-host > .cd-dock .cd-btn:hover { border-color: transparent; background: var(--bg-hover); color: var(--ink); }
+html[data-skin='harness'] #app .wb-chat-host > .cd-dock .cd-btn.cd-btn-on { background: var(--accent-soft); color: var(--accent-text); }
+html[data-skin='harness'] #app .wb-chat-host > .cd-dock .cd-body { padding: 12px 20px 10px; background: transparent; }
+html[data-skin='harness'] #app .wb-chat-host > .cd-dock .cd-empty { padding: 14px 2px; max-width: none; color: var(--text-muted); }
+html[data-skin='harness'] #app .wb-chat-host > .cd-dock .cd-empty-hint { margin: 0; color: var(--text-muted); font-family: var(--font-ui); font-size: 13px; line-height: 1.65; }
+html[data-skin='harness'] #app .wb-chat-host > .cd-dock .cd-msg { margin-bottom: 16px; }
+html[data-skin='harness'] #app .wb-chat-host > .cd-dock .cd-msg-user { display: flex; justify-content: flex-end; }
+html[data-skin='harness'] #app .wb-chat-host > .cd-dock .cd-user-bubble {
+  max-width: min(600px, 82%);
+  padding: 10px 15px;
+  border: 0;
+  border-radius: 16px 16px 4px 16px;
+  background: color-mix(in srgb, var(--accent) 7%, var(--bg));
+  color: var(--ink);
+  font-family: var(--font-ui);
+  font-size: 14px;
+  line-height: 1.7;
+}
+html[data-skin='harness'] #app .wb-chat-host > .cd-dock .cd-final-answer { max-width: none; }
+html[data-skin='harness'] #app .wb-chat-host > .cd-dock .cd-final-answer-head { display: none; }
+html[data-skin='harness'] #app .wb-chat-host > .cd-dock .cd-answer {
+  max-width: none;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font-family: var(--font-ui);
+  font-size: 14.5px;
+  line-height: 1.85;
+}
+html[data-skin='harness'] #app .wb-chat-host > .cd-dock .cd-answer .md-p { margin: 0 0 12px; line-height: 1.85; }
+html[data-skin='harness'] #app .wb-chat-host > .cd-dock .cd-answer .md-h { margin: 20px 0 8px; color: var(--ink); font-family: var(--font-ui); font-weight: 600; line-height: 1.4; letter-spacing: -.01em; }
+html[data-skin='harness'] #app .wb-chat-host > .cd-dock .cd-answer .md-h1 { font-size: 21px; }
+html[data-skin='harness'] #app .wb-chat-host > .cd-dock .cd-answer .md-h2 { font-size: 18px; }
+html[data-skin='harness'] #app .wb-chat-host > .cd-dock .cd-answer .md-h3,
+html[data-skin='harness'] #app .wb-chat-host > .cd-dock .cd-answer .md-h4 { font-size: 15.5px; }
+html[data-skin='harness'] #app .wb-chat-host > .cd-dock .cd-answer .md-ic { padding: 1px 6px; border: 0; border-radius: 6px; background: var(--bg-hover); color: #1f2937; font-family: var(--font-mono); font-size: .88em; }
+html[data-skin='harness'] #app .wb-chat-host > .cd-dock .cd-answer .md-pre { margin: 12px 0; padding: 13px 15px; border: 1px solid var(--border); border-radius: 12px; background: #f6f8fa; overflow-x: auto; }
+html[data-skin='harness'] #app .wb-chat-host > .cd-dock .cd-answer .md-pre code { color: #1c2b28; font-family: var(--font-mono); font-size: 12.5px; line-height: 1.75; }
+html[data-skin='harness'] #app .wb-chat-host > .cd-dock .cd-answer .md-link { color: var(--accent-text); border-bottom-color: color-mix(in srgb, var(--accent) 30%, transparent); }
+html[data-skin='harness'] #app .wb-chat-host > .cd-dock .cd-answer blockquote { border-left: 3px solid var(--border-strong); border-radius: 0; background: transparent; color: var(--text-muted); }
+html[data-skin='harness'] #app .wb-chat-host > .cd-dock .cd-trace-wrap { border: 1px solid var(--border); border-radius: 10px; background: var(--bg); }
+html[data-skin='harness'] #app .wb-chat-host > .cd-dock .cd-notice { border: 1px solid var(--border); border-radius: 10px; background: var(--bg); color: var(--text-muted); font-family: var(--font-ui); font-size: 12px; }
+
+/* —— 输入区：圆角输入框在上、幽灵工具条在下（与问答页同一套输入语言） —— */
+html[data-skin='harness'] #app .wb-chat-host > .cd-dock .cd-inputbar {
+  flex-direction: column-reverse;
+  gap: 0;
+  padding: 8px 14px 10px;
+  border-top: 1px solid var(--border);
+  background: var(--surface);
+}
+html[data-skin='harness'] #app .wb-chat-host > .cd-dock .cd-inputbar .cd-tools {
+  gap: 2px;
+  padding: 2px 2px 0;
+  flex-wrap: wrap;
+  align-items: center;
+}
+html[data-skin='harness'] #app .wb-chat-host > .cd-dock .cd-inputbar .cd-input-row {
+  position: relative;
+  display: block;
+  gap: 0;
+}
+html[data-skin='harness'] #app .wb-chat-host > .cd-dock .cd-input {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  min-height: 78px;
+  max-height: 160px;
+  margin: 0;
+  padding: 12px 54px 28px 14px;
+  border: 1px solid var(--border-strong) !important;
+  border-radius: 16px !important;
+  background: var(--surface) !important;
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: 15px !important;
+  line-height: 1.65;
+  outline: none;
+  resize: none;
+  box-shadow: 0 1px 2px rgba(16, 24, 40, .03) !important;
+  transition: border-color .14s, box-shadow .14s;
+}
+html[data-skin='harness'] #app .wb-chat-host > .cd-dock .cd-input:focus {
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--border-strong)) !important;
+  background: var(--surface) !important;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 12%, transparent), 0 1px 2px rgba(16, 24, 40, .03) !important;
+}
+html[data-skin='harness'] #app .wb-chat-host > .cd-dock .cd-input::placeholder { color: var(--text-muted); opacity: 1; }
+html[data-skin='harness'] #app .wb-chat-host > .cd-dock .cd-hint {
+  position: absolute;
+  left: 16px;
+  bottom: 9px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--text-muted);
+  font-family: var(--font-ui);
+  font-size: 11.5px;
+  line-height: 1.2;
+  pointer-events: none;
+}
+html[data-skin='harness'] #app .wb-chat-host > .cd-dock .cd-hint b { color: var(--text-muted); font-weight: 500; }
+html[data-skin='harness'] #app .wb-chat-host > .cd-dock .cd-send {
+  position: absolute;
+  right: 10px;
+  bottom: 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  min-height: 34px;
+  padding: 0;
+  border: 0 !important;
+  border-radius: 50% !important;
+  background: var(--accent) !important;
+  color: var(--accent-ink) !important;
+  font-family: var(--font-ui);
+  font-size: 0;
+  font-weight: 500;
+  box-shadow: none !important;
+  cursor: pointer;
+  transition: background .14s, transform .1s;
+}
+html[data-skin='harness'] #app .wb-chat-host > .cd-dock .cd-send:hover:not(:disabled) { background: var(--accent-deep) !important; transform: none; box-shadow: none !important; filter: none; }
+html[data-skin='harness'] #app .wb-chat-host > .cd-dock .cd-send:active:not(:disabled) { transform: scale(.95); }
+html[data-skin='harness'] #app .wb-chat-host > .cd-dock .cd-send:disabled {
+  background: color-mix(in srgb, var(--accent) 36%, var(--surface)) !important;
+  border-color: transparent !important;
+  color: #ffffff !important;
+  opacity: 1 !important;
+  cursor: not-allowed;
+  box-shadow: none !important;
+}
+html[data-skin='harness'] #app .wb-chat-host > .cd-dock .cd-send svg { width: 17px; height: 17px; }
+html[data-skin='harness'] #app .wb-chat-host > .cd-dock .cd-send.cd-stop {
+  position: absolute !important;
+  right: 10px;
+  bottom: 8px;
+  width: auto;
+  min-width: 54px;
+  height: 34px;
+  padding: 0 13px;
+  border-radius: 999px !important;
+  background: var(--ink) !important;
+  color: var(--surface) !important;
+  font-size: 12.5px !important;
+}
+
+/* 运行中：隐藏普通发送箭头，只保留「停止」胶囊（两者在 DOM 中同时存在） */
+html[data-skin='harness'] #app .wb-chat-host > .cd-dock:has(.cd-send.cd-stop) .cd-send:not(.cd-stop) { display: none; }
+
+/* 工具条芯片：幽灵文字按钮 + 胶囊开关 */
+html[data-skin='harness'] #app .wb-chat-host > .cd-dock .cd-tools > .cd-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: 0 0 auto;
+  height: 32px;
+  max-width: none;
+  padding: 0 9px;
+  border: 0 !important;
+  border-radius: 8px !important;
+  background: transparent;
+  color: var(--text-muted);
+  font-family: var(--font-ui);
+  font-size: 12.5px !important;
+  font-weight: 400;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background .14s, color .14s;
+}
+html[data-skin='harness'] #app .wb-chat-host > .cd-dock .cd-tools > .cd-chip:hover:not(:disabled) {
+  border-color: transparent !important;
+  background: var(--bg-hover);
+  color: var(--ink);
+  transform: none;
+}
+html[data-skin='harness'] #app .wb-chat-host > .cd-dock .cd-tools > .cd-chip:disabled { opacity: .5; }
+html[data-skin='harness'] #app .wb-chat-host > .cd-dock .cd-tools > .cd-chip.cd-chip-on,
+html[data-skin='harness'] #app .wb-chat-host > .cd-dock .cd-tools > .cd-chip.cd-chip-native {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font-weight: 500;
+}
+html[data-skin='harness'] #app .wb-chat-host > .cd-dock .cd-chip-text { font-family: var(--font-ui); font-weight: 500; }
+html[data-skin='harness'] #app .wb-chat-host > .cd-dock .cd-chip-model { flex: 0 1 auto; min-width: 0; max-width: 260px; }
+html[data-skin='harness'] #app .wb-chat-host > .cd-dock .cd-chip-badge { color: var(--text-muted); font-size: 11px; }
+html[data-skin='harness'] #app .wb-chat-host > .cd-dock .cd-tools .cd-switch {
+  position: relative;
+  flex: 0 0 auto;
+  width: 26px;
+  height: 15px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ink) 20%, transparent);
+  transition: background .15s;
+}
+html[data-skin='harness'] #app .wb-chat-host > .cd-dock .cd-tools .cd-switch i {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 1px 2px rgba(16, 24, 40, .22);
+  transition: left .15s;
+}
+html[data-skin='harness'] #app .wb-chat-host > .cd-dock .cd-tools .cd-switch.on { background: var(--accent); }
+html[data-skin='harness'] #app .wb-chat-host > .cd-dock .cd-tools .cd-switch.on i { left: 13px; }
+html[data-skin='harness'] #app .wb-chat-host > .cd-dock .cd-ctx-push { margin-left: auto; }
+html[data-skin='harness'] #app .wb-chat-host > .cd-dock .cd-more-menu {
+  right: 0;
+  bottom: calc(100% + 8px);
+  width: 226px;
+  padding: 6px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface);
+  box-shadow: 0 16px 44px rgba(15, 23, 42, .14), 0 2px 6px rgba(15, 23, 42, .05);
+}
+html[data-skin='harness'] #app .wb-chat-host > .cd-dock .cd-more-item { border-radius: 9px; color: var(--ink); font-family: var(--font-ui); }
+html[data-skin='harness'] #app .wb-chat-host > .cd-dock .cd-more-item:hover { background: var(--bg-hover); }
+html[data-skin='harness'] #app .wb-chat-host > .cd-dock .cd-more-item b { color: var(--ink); font-weight: 500; }
+html[data-skin='harness'] #app .wb-chat-host > .cd-dock .cd-more-item small { color: var(--text-muted); }
+html[data-skin='harness'] #app .wb-chat-host > .cd-dock .cd-attachment { border-radius: 7px; border-color: var(--border); background: var(--bg); color: var(--text-muted); }
+html[data-skin='harness'] #app .wb-chat-host > .cd-dock .cd-attachment-error { color: var(--danger); }
+
+/* ============================================================
+   5. 弹出层 / 菜单 / 对话框外壳（跟随知源白令牌）
+   ============================================================ */
+html[data-skin='harness'] #app .wb-menu,
+html[data-skin='harness'] #app .wb-proj-menu {
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface);
+  box-shadow: 0 16px 44px rgba(15, 23, 42, .14), 0 2px 6px rgba(15, 23, 42, .05);
+}
+html[data-skin='harness'] #app .wb-menu-item { border-radius: 9px; font-family: var(--font-ui); color: var(--ink); }
+html[data-skin='harness'] #app .wb-menu-item:hover { border-color: transparent; background: var(--bg-hover); }
+html[data-skin='harness'] #app .wb-menu-item-name { font-weight: 500; }
+html[data-skin='harness'] #app .wb-menu-label { color: var(--text-muted); font-family: var(--font-ui); font-size: 11.5px; letter-spacing: .04em; }
+html[data-skin='harness'] #app .wb-proj-item { border-radius: 9px; }
+
+/* ============================================================
+   6. 响应式
+   ============================================================ */
+@media (max-width: 1100px) {
+  html[data-skin='harness'] #app .wb-topbar .lb.wb-locate-slot { width: 260px; }
+}
+@media (max-width: 900px) {
+  html[data-skin='harness'] #app .wb-topbar { min-height: 0; padding: 8px 12px; gap: 8px; flex-wrap: wrap; }
+  html[data-skin='harness'] #app .wb-topbar .lb.wb-locate-slot { order: 3; width: 100%; flex: 1 0 100%; }
+  html[data-skin='harness'] #app .wb-body > .ft-panel { width: min(300px, calc(100vw - 48px)); flex-basis: auto; box-shadow: 12px 0 48px rgba(15, 23, 42, .18); }
+  html[data-skin='harness'] #app .wb-brand-name em { display: none; }
+  html[data-skin='harness'] #app .wb-topbar-right { gap: 2px; }
+  html[data-skin='harness'] #app .wb-topbar-right > a { display: none; }
+  html[data-skin='harness'] #app .ov .ov-inner { padding: 20px 16px 28px; }
+  html[data-skin='harness'] #app .wb-chat-host > .cd-dock { margin: 0 8px 8px; }
+  html[data-skin='harness'] #app .wb-chat-host > .cd-dock .cd-inputbar { padding: 6px 8px 8px; }
+  html[data-skin='harness'] #app .wb-chat-host > .cd-dock .cd-body { padding-inline: 12px; }
+  html[data-skin='harness'] #app .wb-chat-host > .cd-dock .cd-btn span { display: none; }
+  html[data-skin='harness'] #app .wb-chat-host > .cd-dock .cd-btn { padding-inline: 6px; }
+  html[data-skin='harness'] #app .wb-chat-host > .cd-dock .cd-tools { gap: 0; flex-wrap: wrap; }
+  html[data-skin='harness'] #app .wb-chat-host > .cd-dock .cd-tools > .cd-chip { padding-inline: 7px; font-size: 12px !important; height: 30px; }
+  html[data-skin='harness'] #app .wb-chat-host > .cd-dock .cd-chip-model { max-width: 170px; }
+}
+@media (max-width: 640px) {
+  html[data-skin='harness'] #app .ov .ov-grid { grid-template-columns: minmax(0, 1fr); }
+  html[data-skin='harness'] #app .ov .ov-first-actions { grid-template-columns: minmax(0, 1fr); }
+  html[data-skin='harness'] #app .ov .ov-first-action { min-height: 56px; flex-direction: row; align-items: center; justify-content: flex-start; gap: 10px; padding: 10px 12px; }
+  html[data-skin='harness'] #app .ov .ov-first-label { gap: 1px; }
+  html[data-skin='harness'] #app .ov .ov-tools { grid-template-columns: minmax(0, 1fr); }
+  html[data-skin='harness'] #app .ov .ov-page-head { flex-direction: column; align-items: flex-start; gap: 10px; }
+  html[data-skin='harness'] #app .ov .ov-tool { min-height: 52px; }
+  html[data-skin='harness'] #app .wb-chat-host > .cd-dock { margin: 0 6px 6px; border-radius: 14px; }
+  html[data-skin='harness'] #app .wb-chat-host > .cd-dock .cd-tools > .cd-chip:nth-child(n+5) { display: none; }
+}

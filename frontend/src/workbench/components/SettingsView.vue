@@ -82,6 +82,7 @@ onMaterialChange((m) => { material.value = m })
 // 2026-11-09：工作台此前把配色写死成深色观测舱，首次打开也是黑的。
 // 两档只换颜色令牌（memory-inspector-tokens.css），布局 / 造型 / 材质不受影响。
 const PALETTES: { key: PaletteKey; name: string; desc: string }[] = [
+  { key: 'harness', name: '知源白 · DocMind', desc: '雾青侧栏 + 纯白画布 + 松石绿强调，琥珀色标记出处；回答可溯源、轨迹可见。当前默认。' },
   { key: 'moyu', name: '暖白 · 砖橙', desc: '暖白底 + 砖橙强调 + 衬线正文，长文按书读。' },
   { key: 'moyu-night', name: '深墨 · 砖橙', desc: '深墨底 + 砖橙强调 + 衬线正文，夜间写作。' },
   { key: 'light', name: '浅色 · 中性白', desc: '白底深字；记忆面板与主工作区共用同一套浅色令牌。' },
@@ -1619,6 +1620,10 @@ onUnmounted(() => {
 })
 
 function close() { emit('close') }
+/** 统一页：旧「去问答页管理记忆」链接改为页内动作，由 AskApp 切换到顶部「上下文」面板。 */
+function goAskMemory() {
+  window.dispatchEvent(new CustomEvent('docmind:go-ask-memory'))
+}
 function openModelSettings() {
   // 先关闭统一设置壳，再打开对话台里的完整模型参数弹窗，避免两个遮罩叠加。
   emit('close')
@@ -1859,7 +1864,7 @@ async function powerAction(action: 'on' | 'off') {
           <!-- MCP -->
           <section v-show="tab === 'mcp'" class="sv-panel" data-wizard="mcp-autoconnect">
             <h4 class="sv-h4">MCP 自动连接</h4>
-            <p class="sv-hint">描述你想要的能力，Agent 工作台 会读取官方文档、提取连接命令、试连并请你确认后写入本机。</p>
+            <p class="sv-hint">描述你想要的能力，DocMind 会读取官方文档、提取连接命令、试连并请你确认后写入本机。</p>
             <p v-if="mcpError" class="sv-err">{{ mcpError }}</p>
             <p v-if="mcpNotice" class="sv-ok" data-role="mcp-notice">{{ mcpNotice }}</p>
 
@@ -2002,7 +2007,7 @@ async function powerAction(action: 'on' | 'off') {
                 <div class="sv-dialog-head wb-modal-head">
                   <Icon name="shield-check" :size="24" />
                   <div><h3 class="sv-title">确认添加这个连接器？</h3>
-                  <p class="sv-hint">Agent 工作台 会把下面这条配置写入本机并立即启用，之后你可以在对话里调用它的工具。</p></div>
+                  <p class="sv-hint">DocMind 会把下面这条配置写入本机并立即启用，之后你可以在对话里调用它的工具。</p></div>
                 </div>
                 <div class="sv-dialog-body" v-if="acSelected">
                   <template v-if="!isHttpTransport(acSelected)">
@@ -2051,7 +2056,7 @@ async function powerAction(action: 'on' | 'off') {
                 <div class="sv-dialog-body">
                   <!-- 自动进行中（L0 填表 / L1 续跑）：进度态 -->
                   <template v-if="regView === 'running'">
-                    <p class="sv-hint">Agent 工作台 正在官方页面按文档结构填入并提交，全程限定在可信域内完成；凭证不会进入对话上下文。</p>
+                    <p class="sv-hint">DocMind 正在官方页面按文档结构填入并提交，全程限定在可信域内完成；凭证不会进入对话上下文。</p>
                     <div class="sv-ac-state" data-role="l0-progress">
                       <Icon name="loader" :size="20" class="dm-spin" />
                       <span>自动填充中{{ regStep ? '：' + regStepText : '…' }}</span>
@@ -2068,7 +2073,7 @@ async function powerAction(action: 'on' | 'off') {
                     <p v-if="regL1Extra" class="sv-note" data-tone="neutral" data-role="l1-prompt-extra">{{ regL1Extra }}</p>
                     <div class="sv-l1-wait" data-role="l1-wait">
                       <Icon name="user-check" :size="20" />
-                      <span>浏览器窗口保持打开，Agent 工作台 会在你完成后继续。</span>
+                      <span>浏览器窗口保持打开，DocMind 会在你完成后继续。</span>
                     </div>
                     <a v-if="regUrl" class="sv-btn sv-primary sv-ext" :href="regUrl" target="_blank" rel="noreferrer">
                       <Icon name="external-link" :size="16" />在浏览器打开注册页
@@ -2392,13 +2397,13 @@ async function powerAction(action: 'on' | 'off') {
               <label class="sv-field"><span>所在地</span><input v-model="profile.location" class="sv-input" placeholder="例如：南宁" /></label>
             </div>
             <label class="sv-label">长期目标（每行一项）</label>
-            <textarea :value="profile.goals.join('\n')" class="sv-input sv-textarea" rows="3" placeholder="例如：完成 Agent 工作台 游戏项目\n建立可复用的工作流" @input="updateGoals" />
+            <textarea :value="profile.goals.join('\n')" class="sv-input sv-textarea" rows="3" placeholder="例如：完成游戏原型开发\n建立可复用的工作流" @input="updateGoals" />
             <label class="sv-label">补充偏好与备注</label>
             <textarea v-model="profile.notes" class="sv-input sv-textarea" rows="3" placeholder="只填写你希望 Agent 长期记住的内容" />
             <p v-if="profileError" class="sv-err">{{ profileError }}</p>
             <p v-if="profileSaved" class="sv-ok">{{ profileSaved }}</p>
             <div class="sv-actions"><button class="sv-btn sv-primary" :disabled="profileSaving" @click="saveMemoryProfile">{{ profileSaving ? '保存中…' : '保存画像' }}</button></div>
-            <p class="sv-hint">查看或删除具体记了哪些内容、各子 Agent 各自的记忆，统一在问答页左侧「记忆与上下文」里管理（含「记住了什么」一键删除）。<a href="/">去问答页管理记忆 ↗</a></p>
+            <p class="sv-hint">查看或删除具体记了哪些内容、各子 Agent 各自的记忆，统一在顶部导航「上下文」里管理（含「记住了什么」一键删除）。<a href="/" data-docmind-intent="ask-memory" @click.prevent="goAskMemory">打开上下文洞察 ↗</a></p>
             <div class="sv-sep"></div>
             <div class="sv-section-head">
               <div>
@@ -2499,7 +2504,7 @@ async function powerAction(action: 'on' | 'off') {
             <div class="sv-section-head">
               <div>
                 <h4 class="sv-h4">外观</h4>
-                <p class="sv-hint">默认冷白（锌白细线）；深色与暖色是可选档。各档共用同一套布局与材质，只换颜色令牌。配色与皮肤是同一个偏好 —— 问答页与工作台共用，切一处两处都变。</p>
+                <p class="sv-hint">默认「知源白 · DocMind」（雾青侧栏 + 纯白画布 + 松石绿强调 + 琥珀色出处标记；知识库、出处与执行轨迹是版面主角）。其余深色与暖色是可选档。配色与皮肤是同一个偏好 —— 问答页与工作台共用，切一处两处都变。</p>
               </div>
             </div>
 
@@ -2512,7 +2517,7 @@ async function powerAction(action: 'on' | 'off') {
             <div class="sv-section-head" style="margin-top: 18px;">
               <div>
                 <h4 class="sv-h4">配色</h4>
-                <p class="sv-hint">首次打开是浅色；选过深色会记住，下次进入沿用。想回到白底选「浅色」即可。</p>
+                <p class="sv-hint">首次打开是「知源白 · DocMind」；选过其它档会记住，下次进入沿用。想回到默认青瓷白选「知源白 · DocMind」即可。</p>
               </div>
             </div>
 

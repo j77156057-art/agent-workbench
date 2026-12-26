@@ -13,11 +13,12 @@
 
 import { applySkin, loadSkin, onSkinChange, setSkin, type SkinKey } from './skins'
 
-export type PaletteKey = 'light' | 'observatory' | 'moyu' | 'moyu-night'
+export type PaletteKey = 'harness' | 'light' | 'observatory' | 'moyu' | 'moyu-night'
 export const PALETTE_CHANGE_EVENT = 'docmind:palette'
 
 /** 配色档 → 皮肤键。浅色档落在 zinc（冷白细线）：两页同一套冷白，不另开一套。 */
 const PALETTE_TO_SKIN: Record<PaletteKey, SkinKey> = {
+  harness: 'harness',
   light: 'zinc',
   observatory: 'observatory',
   moyu: 'moyu',
@@ -26,6 +27,7 @@ const PALETTE_TO_SKIN: Record<PaletteKey, SkinKey> = {
 
 /** 皮肤键 → 配色档。皮肤表里多出来的几套（石墨 / 素纸 / 种子）落到最接近的一档。 */
 const SKIN_TO_PALETTE: Record<SkinKey, PaletteKey> = {
+  harness: 'harness',
   zinc: 'light',
   observatory: 'observatory',
   moyu: 'moyu',
@@ -37,6 +39,7 @@ const SKIN_TO_PALETTE: Record<SkinKey, PaletteKey> = {
 
 /** 首帧底色：必须与 memory-inspector-tokens.css / skins-moyu.css 的底色一致。 */
 export const PALETTE_BG: Record<PaletteKey, string> = {
+  harness: '#f4f8f7',
   light: 'oklch(0.952 0.004 245)',
   observatory: 'oklch(0.145 0.018 245)',
   // 「墨屿」两档（2026-11-20）：暖白纸底 / 深墨夜航。色值与 skins-moyu.css 里
@@ -46,7 +49,7 @@ export const PALETTE_BG: Record<PaletteKey, string> = {
 }
 
 function isPaletteKey(v: unknown): v is PaletteKey {
-  return v === 'light' || v === 'observatory' || v === 'moyu' || v === 'moyu-night'
+  return v === 'harness' || v === 'light' || v === 'observatory' || v === 'moyu' || v === 'moyu-night'
 }
 
 /** 读当前配色档：真源是皮肤键，这里只做「皮肤 → 配色档」的投影。 */
@@ -56,7 +59,7 @@ export function loadPalette(): PaletteKey {
 
 /** 只应用、不落盘（首帧与切换共用）。 */
 export function applyPalette(key: PaletteKey): PaletteKey {
-  const k = isPaletteKey(key) ? key : 'light'
+  const k = isPaletteKey(key) ? key : 'harness'
   applySkin(PALETTE_TO_SKIN[k])
   document.documentElement.style.background = PALETTE_BG[k]
   return k

@@ -2,10 +2,10 @@
 // AI 问答首页（/）：用大白话提问，AI 自动检索当前项目代码/资料后流式作答。
 // 与代码工作台共享 api.ts / markdown / 主题变量 / 会话 session.js；
 // 重操作（建索引、分区开发）统一收口到工作台，本页只保留问答必需能力。
-import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, h, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import {
-  aiApi, projectApi, kbApi, promptApi, harnessApi, contextApi,
-  getProjectId, setSessionId, startTabProbe, probeSoleDocMindTab,
+  aiApi, projectApi, kbApi, promptApi, harnessApi, contextApi, fsApi,
+  getProjectId, startTabProbe, probeSoleDocMindTab,
 } from '../workbench/api'
 import type { ProjectInfo, SseEvent, SessionInfo, ContextUsage } from '../workbench/api'
 import { demoMode, probeBackend } from '../workbench/composables/demo'
@@ -14,8 +14,9 @@ import { useWorkflowGate } from '../workbench/composables/useWorkflowGate'
 import { useOrphanWorkflow } from '../workbench/composables/useOrphanWorkflow'
 import { useChatStream } from '../workbench/composables/useChatStream'
 import AskSidebar from './components/AskSidebar.vue'
-import { usePanelWidth } from '../shared/usePanelWidth'
 import AskMessage from './components/AskMessage.vue'
+import GlobalTopNav from './components/GlobalTopNav.vue'
+import AskComposer from './components/AskComposer.vue'
 import FileViewer from './components/FileViewer.vue'
 // 设置弹窗体积大（117KB）且低频：异步组件 + v-if，打开时才拉取
 const ModelSettingsDialog = defineAsyncComponent(() => import('../workbench/components/ModelSettingsDialog.vue'))
@@ -25,7 +26,42 @@ const RightSidebar = defineAsyncComponent(() => import('../workbench/components/
 // 统一对话框（confirm/prompt/alert）：记忆面板等复用工具体的删除确认依赖它，
 // 问答页此前没挂，导致 askConfirm 永远 pending、删除按钮点了没反应。
 const AppDialog = defineAsyncComponent(() => import('../workbench/components/AppDialog.vue'))
+// 2026-12 两页融合：代码工作台只在第一次切到「工作台模式」时加载（单独 chunk + 懒加载样式），
+// 问答首屏不必下载工作台整包；加载前显示轻量占位。
+const UnifiedLoading = {
+  render: () => h('div', { class: 'unified-wb-loading', role: 'status' }, '正在打开代码工作台…'),
+}
+const UnifiedLoadError = {
+  render: () => h('div', { class: 'unified-wb-loading is-error', role: 'alert' }, '代码工作台加载失败，请刷新页面重试'),
+}
+const WorkbenchPane = defineAsyncComponent({
+  loader: () => import('./WorkbenchPane.vue'),
+  delay: 0,
+  timeout: 60000,
+  loadingComponent: UnifiedLoading,
+  errorComponent: UnifiedLoadError,
+})
+// 完整设置（外观 / 模型 / 用量 / 运行…）在问答模式下同样可达：顶部齿轮直接打开，
+// 不必先切到工作台。仅在问答模式挂载，避免和工作台自己的 SettingsView 实例重复。
+const AskSettingsHost = defineAsyncComponent({
+  loader: () => import('./SettingsHost.vue'),
+  delay: 0,
+  timeout: 60000,
+  loadingComponent: { render: () => h('div', { class: 'ask-settings-loading', role: 'status' }, '正在打开设置…') },
+  errorComponent: { render: () => h('div', { class: 'ask-settings-loading is-error', role: 'alert' }, '设置页加载失败，请刷新重试') },
+})
+// 运行洞察（上下文统计 / 多 Agent 编队）：独立只读面板，首次切到「运行洞察」再按需加载。
+const InsightsPane = defineAsyncComponent({
+  loader: () => import('./InsightsPane.vue'),
+  delay: 0,
+  timeout: 60000,
+  loadingComponent: { render: () => h('div', { class: 'unified-wb-loading', role: 'status' }, '正在汇总运行洞察…') },
+  errorComponent: { render: () => h('div', { class: 'unified-wb-loading is-error', role: 'alert' }, '运行洞察加载失败，请刷新页面重试') },
+})
 import type { ChatMsg, ChatTraceItem } from '../workbench/composables/chat-types'
+import { finalAnswerText } from '../workbench/composables/chat-types'
+import { extractFileRefs } from '../workbench/markdown'
+import type { FileRef } from '../workbench/markdown'
 import { onSkinChange } from '../workbench/skins'
 // 面板开关直接复用工作台的 uiPanels：问答页没有工作台实例，同一份 ref 不会出现两套 UI。
 import {
@@ -42,6 +78,38 @@ const messages = ref<ChatMsg[]>([])
 let msgSeq = 1
 const sending = ref(false)
 const historyLoading = ref(false)
+
+// ---------------- 工作区视图（2026-12 第三轮：顶部一级导航 + 胶囊子页签） ----------------
+// 顶部 GlobalTopNav 只放产品级全局模式：AI 问答 / 代码工作台。
+// 知识库、上下文、编队都绑定在「当前对话」的主区内，作为上下文条上的胶囊页签：
+// 对话 / 出处 / 轨迹 / 知识库 / 上下文 / 编队——进入后上方始终显示当前对话标题，
+// 切到某篇对话后看的就是那篇对话的知识库/统计，不再出现「顶栏全局入口不知道基于哪个对话」的歧义。
+const SUB_TABS = [
+  { key: 'chat', label: '对话' },
+  { key: 'evidence', label: '出处' },
+  { key: 'trace', label: '轨迹' },
+  { key: 'knowledge', label: '知识库' },
+  { key: 'context', label: '上下文' },
+  { key: 'fleet', label: '编队' },
+] as const
+type AskTabKey = (typeof SUB_TABS)[number]['key']
+const ASK_TAB_KEYS: readonly string[] = SUB_TABS.map(t => t.key)
+function readAskTab(): AskTabKey {
+  try {
+    const saved = sessionStorage.getItem('docmind.askTab') || ''
+    if (ASK_TAB_KEYS.includes(saved)) return saved as AskTabKey
+  } catch { /* file:// 等环境忽略 */ }
+  return 'chat'
+}
+const activeTab = ref<AskTabKey>(readAskTab())
+watch(activeTab, (tab) => {
+  try { sessionStorage.setItem('docmind.askTab', tab) } catch { /* ignore */ }
+})
+function selectTab(key: AskTabKey) {
+  if (activeTab.value === key) return
+  activeTab.value = key
+  if (key === 'chat') void nextTick(followScroll)
+}
 
 const draft = ref('')
 const attachmentError = ref('')
@@ -87,15 +155,19 @@ const viewer = ref<{ path: string; line: number } | null>(null)
 // 三块落点：对话=本页问答区，卡片墙=AgentWallPanel，上下文=MemoryContextPanel。
 // 面板开关复用工作台 uiPanels 的 ref；本页没有工作台实例，不存在两套 UI 抢同一开关。
 function focusAssistantChat() {
+  setView('ask')
   closeRightSidebar()
   closeSidebar()
-  void nextTick(() => textareaEl.value?.focus())
+  activeTab.value = 'chat'
+  void nextTick(() => composerRef.value?.focus())
 }
 function openAssistantWall() {
+  setView('ask')
   openAgentWall()
   closeSidebar()
 }
 function openAssistantMemory() {
+  setView('ask')
   openAgentContext('main', '平台助手')
   closeSidebar()
 }
@@ -111,6 +183,11 @@ function syncAssistantDark() {
 syncAssistantDark()
 const stopAssistantSkin = onSkinChange(() => syncAssistantDark())
 onUnmounted(stopAssistantSkin)
+onUnmounted(() => window.removeEventListener('popstate', onPopState))
+onUnmounted(() => {
+  window.removeEventListener('docmind:project-changed', onExternalWorkspaceChange)
+  window.removeEventListener('docmind:workspace-synced', onExternalWorkspaceChange)
+})
 
 const ingestBusy = ref(false)
 const ingestMsg = ref('')
@@ -126,38 +203,199 @@ const SUGGESTIONS = [
   { title: '解决问题', hint: '分析报错，找到修改方向', icon: 'terminal', prompt: '帮我分析下面的问题，并给出修复建议：\n' },
 ]
 
+// ---------------- 统一页视图：AI 问答 ⇄ 代码工作台（2026-12 融合） ----------------
+// 两个原入口（/ 与 /workbench）现在是同一页的两种工作模式：共用左侧导航、知识库卡片与
+// 视觉外壳；问答区保留挂载（切回不丢对话与滚动位置），工作台按需加载、独立 web-* 会话域。
+type AskView = 'ask' | 'workbench'
+const ASK_VIEW_TITLE = 'DocMind · AI 问答与代码工作台'
+const WB_VIEW_TITLE = 'DocMind · 代码工作台'
+function parseViewFromLocation(): AskView {
+  try {
+    const view = new URLSearchParams(location.search).get('view')
+    if (view === 'workbench') return 'workbench'
+    if (view === 'ask') return 'ask'
+    return /\/workbench(?:\.html)?\/?$/i.test(location.pathname) ? 'workbench' : 'ask'
+  } catch { return 'ask' }
+}
+const viewMode = ref<AskView>(parseViewFromLocation())
+type SettingsTab = 'usage' | 'search' | 'mcp' | 'agent' | 'memory' | 'model' | 'runtime' | 'appearance'
+const fullSettingsOpen = ref(false)
+const fullSettingsTab = ref<SettingsTab>('appearance')
+function applyDocumentTitle(mode: AskView) {
+  document.title = mode === 'workbench' ? WB_VIEW_TITLE : ASK_VIEW_TITLE
+}
+/** 目标模式下应显示的地址：/workbench 直链保留原路径；否则用 / 与 ?view=workbench 表达。 */
+function urlForView(mode: AskView): string | null {
+  try {
+    const url = new URL(window.location.href)
+    const onWbPath = /\/workbench(?:\.html)?\/?$/i.test(url.pathname)
+    if (mode === 'workbench') {
+      if (!onWbPath) {
+        url.pathname = '/'
+        url.searchParams.set('view', 'workbench')
+      }
+    } else {
+      if (onWbPath) url.pathname = '/'
+      url.searchParams.delete('view')
+    }
+    return url.pathname + url.search + url.hash
+  } catch { return null }
+}
+function syncViewUrl(mode: AskView) {
+  const next = urlForView(mode)
+  if (!next) return
+  const now = location.pathname + location.search + location.hash
+  if (next === now) return
+  try { history.pushState({ docmindView: mode }, '', next) } catch { /* file:// 等环境忽略 */ }
+}
+let syncingProject = false
+/**
+ * 工作台绑定/切换项目后同步问答上下文：
+ *  · 未绑定 → 首次绑定：保留当前正在看的对话（旧无项目会话仍有效），只补项目/资料/配置；
+ *  · 项目 A → 项目 B：旧对话属于旧项目，必须停在旧项目并换新会话，不能把旧上下文带过来。
+ */
+async function syncAskProjectAfterWorkbench() {
+  if (demoMode.value || syncingProject) return
+  const pid = getProjectId()
+  if (pid === currentPid.value) {
+    if (backendOnline.value) void refreshSessionList()
+    return
+  }
+  syncingProject = true
+  const prevPid = currentPid.value
+  try {
+    currentPid.value = pid
+    await reloadAll()
+    if (!prevPid) {
+      await refreshSessionList()
+      await loadAskContext()
+      if (!messages.value.length && backendOnline.value) {
+        await restoreHistory()
+        await nextTick(scrollToBottom)
+      }
+      return
+    }
+    if (sending.value) stop()
+    await newSession()
+    await refreshSessionList()
+    await restoreHistory()
+    await loadAskContext()
+    stick.value = true
+    await nextTick(() => { if (messages.value.length) void scrollToBottom() })
+  } catch (e) {
+    showToast('同步工作区上下文失败：' + ((e as Error)?.message || ''))
+  } finally { syncingProject = false }
+}
+function setView(mode: AskView, opts: { push?: boolean } = {}) {
+  const prev = viewMode.value
+  viewMode.value = mode
+  applyDocumentTitle(mode)
+  if (opts.push !== false) syncViewUrl(mode)
+  closeSidebar()
+  fullSettingsOpen.value = false
+  if (mode !== 'ask') {
+    // 离开问答：收起右侧记忆/卡片墙抽屉与文件查看器，避免压在洞察/工作台上。
+    closeRightSidebar()
+    viewer.value = null
+  }
+  if (mode === 'workbench') return
+  if (prev !== 'ask') {
+    // 从工作台进入洞察时先对齐项目；从洞察回问答时恢复滚动与最近会话同步。
+    void nextTick(() => {
+      if (mode !== 'ask' || !messages.value.length) return
+      stick.value = true
+      void scrollToBottom()
+    })
+    void syncAskProjectAfterWorkbench()
+  }
+}
+function onPopState() {
+  const next = parseViewFromLocation()
+  if (next !== viewMode.value) setView(next, { push: false })
+}
+/** 工作台绑定了/切换了项目：同步全局侧栏的工作区与资料，并让问答对齐到新项目。 */
+function onExternalWorkspaceChange() {
+  if (demoMode.value) return
+  const pid = getProjectId()
+  if (!pid || pid === currentPid.value) return
+  void syncAskProjectAfterWorkbench()
+}
+// ---------------- 顶部导航动作 / 右侧会话与知识库栏 ----------------
+const topNavSection = computed<'chat' | 'workbench'>(() =>
+  viewMode.value === 'workbench' ? 'workbench' : 'chat')
+function onTopNavNavigate(target: 'chat' | 'workbench') {
+  closeRightSidebar()
+  if (target === 'workbench') {
+    if (viewMode.value !== 'workbench') setView('workbench')
+    return
+  }
+  setView('ask')
+  selectTab('chat')
+  closeSidebar()
+}
+function openKnowledgeFromSidebar() {
+  // 知识库是当前对话工作区的「知识库」页签：从工作台右栏点进来时先回问答，再打开该页签。
+  setView('ask')
+  selectTab('knowledge')
+  closeSidebar()
+}
+
+function toggleRail() {
+  if (sidebarOpen.value) closeSidebar()
+  else sidebarOpen.value = true
+}
+function openTopbarSettings() {
+  closeSidebar()
+  if (viewMode.value === 'workbench') {
+    // 工作台自己的 SettingsView 常驻在统一页里；通过既有事件打开「外观」分区，
+    // 这样两个模式下顶部齿轮都落到同一套完整设置。
+    window.dispatchEvent(new CustomEvent('docmind:open-settings', { detail: { tab: 'appearance' } }))
+    return
+  }
+  fullSettingsTab.value = 'appearance'
+  fullSettingsOpen.value = true
+}
+function onGoAssistantChat() {
+  fullSettingsOpen.value = false
+  focusAssistantChat()
+}
+function onGoAskMemory() {
+  fullSettingsOpen.value = false
+  setView('ask')
+  openAssistantMemory()
+  closeSidebar()
+}
+
 const sidebarOpen = ref(false)
 const sidebarRef = ref<InstanceType<typeof AskSidebar> | null>(null)
-const sidebarToggle = ref<HTMLButtonElement | null>(null)
-const mobileNavigation = window.matchMedia('(max-width: 920px)')
-const sidebarNarrow = ref(mobileNavigation.matches)
-function onNavigationResize() {
-  sidebarNarrow.value = mobileNavigation.matches
-  if (!mobileNavigation.matches) sidebarOpen.value = false
+// 问答模式 ≥1241px 时右侧栏常驻；其余情况（≤1240px 或工作台模式）为覆盖式抽屉。
+const railMedia = window.matchMedia('(max-width: 1240px)')
+function onRailViewportChange() {
+  if (!railMedia.matches) closeSidebar()
 }
-// 左栏宽度拖拽：桌面态右边缘手柄；≤920px 是覆盖式抽屉，退回 CSS 默认宽度。
-const {
-  width: sidebarWidth, dragging: sidebarResizing,
-  onPointerDown: onSidebarResizeStart, nudge: nudgeSidebarWidth, reset: resetSidebarWidth,
-} = usePanelWidth(() => (sidebarRef.value?.$el as HTMLElement | undefined) || null, {
-  storageKey: 'docmind.askSideWidth', min: 200, max: 420, mainMin: 480, edge: 'right',
+onMounted(() => railMedia.addEventListener('change', onRailViewportChange))
+onUnmounted(() => railMedia.removeEventListener('change', onRailViewportChange))
+onMounted(() => {
+  window.addEventListener('docmind:go-assistant-chat', onGoAssistantChat)
+  window.addEventListener('docmind:go-ask-memory', onGoAskMemory)
 })
-const sidebarStyle = computed(() => (
-  !sidebarNarrow.value && sidebarWidth.value != null
-    ? { width: `${sidebarWidth.value}px`, flex: `0 0 ${sidebarWidth.value}px` }
-    : undefined))
-onMounted(() => mobileNavigation.addEventListener('change', onNavigationResize))
-onUnmounted(() => mobileNavigation.removeEventListener('change', onNavigationResize))
+onUnmounted(() => {
+  window.removeEventListener('docmind:go-assistant-chat', onGoAssistantChat)
+  window.removeEventListener('docmind:go-ask-memory', onGoAskMemory)
+})
 function closeSidebar() {
   if (!sidebarOpen.value) return
   sidebarOpen.value = false
-  void nextTick(() => sidebarToggle.value?.focus())
+  // 顶部「会话与知识库」开关与工作台模式下的抽屉由同一个按钮打开。
+  void nextTick(() => { document.querySelector<HTMLButtonElement>('.tnav .tnav-rail')?.focus() })
 }
 async function newSidebarChat() {
+  setView('ask')
   await newChat()
   closeSidebar()
 }
 async function selectSidebarSession(id: string) {
+  setView('ask')
   await switchAskSession(id)
   if (sid() === id) closeSidebar()
 }
@@ -191,12 +429,10 @@ function onShellKeydown(event: KeyboardEvent) {
   }
 }
 function useCapability(prompt: string) {
+  activeTab.value = 'chat'
   draft.value = prompt
-  inputFocus.value = true
-  void nextTick(() => { autosize(); textareaEl.value?.focus() })
+  void nextTick(() => { composerRef.value?.focus() })
 }
-
-const inputFocus = ref(false)
 
 // 回答结束后「猜你想问」第二触点：从最后一条已完成回答启发式抽取文件引用生成相关追问
 const FILE_REF_RE = /[A-Za-z0-9_.\-/\\]+\.(gd|gdshader|cs|cpp|cc|c|h|hpp|py|ts|tsx|js|jsx|vue|java|go|rs|rb|php|md|json|toml|yaml|yml|sql|sh|bat|ps1|txt)\b(?::\d+)?/g
@@ -226,6 +462,165 @@ function deriveFollowups(text: string): string[] {
   }
   return out.slice(0, 4)
 }
+
+// ---------------- 轨迹视图（只读聚合） ----------------
+const TRACE_KIND_LABEL: Record<string, string> = {
+  thought: '思考', action: '工具调用', observation: '观察', reflection: '复核', reasoning: '深度思考',
+}
+const TRACE_TOOL_NAMES: Record<string, string> = {
+  search_code: '检索代码', search_knowledge: '检索知识库', read_file: '读取文件', grep: '定位代码',
+  run_command: '运行命令', game_playtest: '运行校验', web_search: '网页搜索', web_fetch: '读取网页',
+  dev_mcp_call: '调用 MCP', apply_edit: '修改文件', create_file: '创建文件', delegate: '委派子任务', orchestrate: '编排任务',
+}
+const TRACE_STATE_LABEL: Record<string, string> = {
+  streaming: '进行中', done: '已完成', stopped: '已停止', error: '失败',
+}
+interface TraceRow { key: string; type: string; label: string; title: string; text: string; elapsed: string; at: string }
+interface TraceTurn { index: number; question: string; status: string; stateLabel: string; rows: TraceRow[] }
+function fmtTraceElapsed(ms?: number): string {
+  if (!ms || ms <= 0) return ''
+  return ms < 1000 ? `${ms}ms` : `${(ms / 1000).toFixed(1)}s`
+}
+function traceTime(at?: number): string {
+  if (!at) return ''
+  const d = new Date(at)
+  return Number.isNaN(d.getTime()) ? '' : d.toLocaleTimeString('zh-CN', { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' })
+}
+function traceToolTitle(item: ChatTraceItem): string {
+  if (item.type !== 'action') return ''
+  const tool = /^([\w.-]+)\s*\(/.exec((item.text || '').trim())?.[1]
+  return tool ? (TRACE_TOOL_NAMES[tool] || tool) : ''
+}
+const traceTurns = computed<TraceTurn[]>(() => {
+  const turns: TraceTurn[] = []
+  let current: TraceTurn | null = null
+  for (const m of messages.value) {
+    if (m.role === 'user') {
+      current = { index: turns.length + 1, question: (m.text || '').trim() || '（图片提问）', status: '', stateLabel: '', rows: [] }
+      turns.push(current)
+      continue
+    }
+    if (m.role !== 'assistant') continue
+    if (!current) {
+      current = { index: turns.length + 1, question: '', status: '', stateLabel: '', rows: [] }
+      turns.push(current)
+    }
+    current.status = m.status
+    m.trace.forEach((item, i) => {
+      const text = typeof item.text === 'string' ? item.text.trim() : ''
+      if (!text) return
+      current!.rows.push({
+        key: `${m.id}-t${i}`, type: item.type, label: TRACE_KIND_LABEL[item.type] || item.type,
+        title: traceToolTitle(item), text, elapsed: fmtTraceElapsed(item.elapsedMs), at: traceTime(item.at),
+      })
+    })
+    // 深度思考整块（reasoning）在没有逐条 trace 的历史回合里补成第一步。
+    if (m.reasoning && m.reasoning.trim() && !m.trace.some(t => t.type === 'reasoning' || t.type === 'thought')) {
+      current.rows.unshift({
+        key: `${m.id}-r`, type: 'reasoning', label: TRACE_KIND_LABEL.reasoning,
+        title: '', text: m.reasoning.trim(), elapsed: '', at: '',
+      })
+    }
+  }
+  for (const t of turns) t.stateLabel = t.status ? (TRACE_STATE_LABEL[t.status] || t.status) : (t.rows.length ? '已记录过程' : '等待回答')
+  return turns
+})
+const traceRowCount = computed(() => traceTurns.value.reduce((n, t) => n + t.rows.length, 0))
+
+// ---------------- 出处视图（回答引用的文件位置与产物） ----------------
+// 复用 AskMessage 同一份 extractFileRefs：从最终答案正文里提取「文件路径:行号」，
+// 按提问轮次归类；点击即在只读 FileViewer 中核对原文。
+interface EvidenceArtifact { label: string; path: string; kind: string }
+interface EvidenceTurn { index: number; question: string; status: string; stateLabel: string; refs: FileRef[]; artifacts: EvidenceArtifact[] }
+const evidenceTurns = computed<EvidenceTurn[]>(() => {
+  const turns: EvidenceTurn[] = []
+  // 第一遍：按轮次收集回答正文中的文件引用与产物（尚未核验）。
+  let current: EvidenceTurn | null = null
+  for (const m of messages.value) {
+    if (m.role === 'user') {
+      current = { index: turns.length + 1, question: (m.text || '').trim() || '（图片提问）', status: '', stateLabel: '', refs: [], artifacts: [] }
+      turns.push(current)
+      continue
+    }
+    if (m.role !== 'assistant') continue
+    if (!current) {
+      current = { index: turns.length + 1, question: '', status: '', stateLabel: '', refs: [], artifacts: [] }
+      turns.push(current)
+    }
+    current.status = m.status
+    // 流式中的半截正文也提取：边生成边能看到出处浮现。
+    const answer = finalAnswerText(m) || m.text || ''
+    if (answer.trim()) {
+      const seen = new Set(current.refs.map(r => r.path + ':' + (r.line || 0)))
+      for (const r of extractFileRefs(answer, workspaceRoot.value || '')) {
+        const key = r.path + ':' + (r.line || 0)
+        if (!seen.has(key)) { seen.add(key); current.refs.push(r) }
+      }
+    }
+    for (const a of m.artifacts || []) {
+      if (!a || (!a.path && !a.label)) continue
+      current.artifacts.push({ label: a.label || a.path || '产物', path: a.path || '', kind: a.kind || '' })
+    }
+  }
+  for (const t of turns) {
+    t.stateLabel = t.status ? (TRACE_STATE_LABEL[t.status] || t.status) : (t.refs.length || t.artifacts.length ? '已记录出处' : '等待回答')
+  }
+  return turns.filter(t => t.question || t.refs.length || t.artifacts.length)
+})
+// 可核验才列出：复用 AskMessage 同一条判据（/api/fs/exists），不存在的路径不进「出处」，
+// 避免把模型写错/臆造的路径当成证据；请求失败时保守放行（与 AskMessage 一致）。
+const REF_VERIFIED = new Map<string, boolean>()
+const refVerdicts = ref<Record<string, boolean>>({})
+const evidenceChecking = ref(false)
+let evidenceTicket = 0
+watch(evidenceTurns, async (turns) => {
+  const ticket = ++evidenceTicket
+  const unknown = [...new Set(turns.flatMap(t => t.refs.map(r => r.path)))].filter(p => !REF_VERIFIED.has(p))
+  if (unknown.length) {
+    evidenceChecking.value = true
+    try {
+      const res = await fsApi.exists(unknown)
+      for (const p of unknown) REF_VERIFIED.set(p, res[p] !== false)
+    } catch {
+      for (const p of unknown) REF_VERIFIED.set(p, true)
+    }
+  }
+  if (ticket !== evidenceTicket) return
+  const next: Record<string, boolean> = {}
+  for (const t of turns) for (const r of t.refs) next[r.path] = REF_VERIFIED.get(r.path) !== false
+  refVerdicts.value = next
+  evidenceChecking.value = false
+}, { immediate: true })
+const evidenceTurnsWithRefs = computed(() => evidenceTurns.value
+  .map(t => {
+    const refs = t.refs.filter(r => refVerdicts.value[r.path] === true)
+    return { ...t, refs, stateLabel: t.status ? (TRACE_STATE_LABEL[t.status] || t.status) : (refs.length || t.artifacts.length ? '已记录出处' : '等待回答') }
+  })
+  .filter(t => t.refs.length || t.artifacts.length))
+// 计数只算已核验的出处（与列表同源），避免把不存在的路径算进「N 处出处」。
+const evidenceRefCount = computed(() => evidenceTurnsWithRefs.value.reduce((n, t) => n + t.refs.length, 0))
+const evidenceArtifactCount = computed(() => evidenceTurnsWithRefs.value.reduce((n, t) => n + t.artifacts.length, 0))
+function evidencePath(r: FileRef): string { return r.path + (r.line ? ':' + r.line : '') }
+
+// ---------------- 知识库视图（资料统计 / 检索方式） ----------------
+const docTypeStats = computed(() => {
+  const counts = new Map<string, number>()
+  for (const name of documents.value) {
+    const ext = (String(name).split('.').pop() || '').toLowerCase()
+    const key = ext && ext !== String(name).toLowerCase() ? ext : '其他'
+    counts.set(key, (counts.get(key) || 0) + 1)
+  }
+  return [...counts.entries()].sort((a, b) => b[1] - a[1]).map(([ext, count]) => ({ ext, count }))
+})
+const embeddingLabel = computed(() => {
+  if (demoMode.value) return '示例检索'
+  if (backendOnline.value === false) return '服务未连接'
+  const p = String(config.value?.embedding_provider || '').trim()
+  if (!p) return '未配置'
+  if (p === 'local') return '本地向量检索'
+  if (p === 'ollama') return 'Ollama 向量检索'
+  return p
+})
 
 // ---------------- 派生 ----------------
 const guidance = computed(() => config.value?.ollama_status?.guidance || '')
@@ -270,7 +665,22 @@ const {
   onReattached: () => { stick.value = true; void scrollToBottom() },
 })
 
-function sid(): string { return window.DocMindSession.get() }
+// 统一页里 window.DocMindSession 固定是问答域（ask-*），工作台域走 window.DocMindWbSession。
+// 共享 API 的默认会话解析已归工作台域，因此问答侧调用一律显式传 sid()（见 aiApi/contextApi）。
+// Vue 响应式会话键：window.DocMindSession 是命令式客户端；切会话后若不进 ref，
+// currentSessionItem / headerTitle 等 computed 会缓存旧对话。session.js 每次保存都会派发
+// docmind:sessionchange，这里同步进 ref，标题、页签 watch 与洞察 sessionId 一起更新。
+const activeSessionId = ref('')
+function sid(): string { return activeSessionId.value || window.DocMindSession.get() || '' }
+function syncAskSessionId(ev?: Event) {
+  const detail = ev ? ((ev as CustomEvent).detail as { scope?: string; id?: string } | null) : null
+  if (detail && detail.scope && detail.scope !== 'ask') return
+  activeSessionId.value = String(detail?.id || window.DocMindSession.get() || '')
+}
+syncAskSessionId()
+window.addEventListener('docmind:sessionchange', syncAskSessionId)
+onUnmounted(() => window.removeEventListener('docmind:sessionchange', syncAskSessionId))
+onMounted(() => { syncAskSessionId() })
 function interruptedKey(): string { return `docmind.interrupted:${currentPid.value}:${sid()}` }
 function draftKey(): string { return `docmind.questionDraft:${currentPid.value}` }
 // 本项目「最近一次问答会话」指针：刷新/重开浏览器后自动续接（仅单标签时，防串台）
@@ -295,6 +705,21 @@ const workspaceRoot = computed(() => currentProject.value?.root || '')
 const documents = computed(() => config.value?.ingested_files || [])
 const docCount = computed(() => documents.value.length)
 const modelName = computed(() => config.value?.llm_model || '未配置')
+const statusText = computed(() => demoMode.value ? '演示环境'
+  : backendOnline.value === null ? '正在检查服务'
+  : backendOnline.value === false ? '服务未连接'
+  : guidanceBlocks.value ? '对话服务需检查'
+  : guidance.value ? '检索需检查'
+  : docCount.value ? '资料可用' : '等待资料')
+const currentSessionItem = computed(() => sessionItems.value.find(s => s.session_id === sid()) || null)
+// 顶栏标题：有对话时用会话标题（与左侧栏高亮项一致），空对话显示「新对话」。
+const headerTitle = computed(() => {
+  if (!messages.value.length) return '新对话'
+  const s = currentSessionItem.value
+  return ((s?.title || s?.preview || '').trim()) || '当前对话'
+})
+const modeLabel = computed(() => demoMode.value ? '演示模式' : thinkingEffective.value ? '深度思考' : '项目问答')
+const turnCount = computed(() => messages.value.filter(m => m.role === 'user').length)
 
 // ---------------- 上下文窗口用量（与工作台同口径，后端按当前模型真实窗口估算）----------------
 const usage = ref<ContextUsage | null>(null)
@@ -338,7 +763,7 @@ const usageTitle = computed(() => {
 async function loadAskContext() {
   if (demoMode.value) return
   try {
-    const u = await contextApi.get()
+    const u = await contextApi.get(sid())
     usage.value = u
   } catch { /* 未启动/无会话时不显示 */ }
 }
@@ -370,11 +795,12 @@ async function switchAskSession(id: string) {
   sessionBusy.value = true
   stop()
   try {
-    const claimed = await setSessionId(target)
+    const claimed = await window.DocMindSession.set(target)
     if (!claimed) throw new Error('这个会话正在其他标签页使用，无法切换。')
     messages.value = []
     usage.value = null
     pendingImages.value = []
+    activeTab.value = 'chat'
     try { sessionStorage.removeItem(interruptedKey()) } catch { /* ignore */ }
     await restoreHistory()
     persistLastSession(target)
@@ -443,7 +869,7 @@ async function resumeLastSession(): Promise<boolean> {
   try {
     const detail = await harnessApi.sessionDetail(last)
     if (!(detail.turns || []).length) return false
-    const claimed = await setSessionId(last)
+    const claimed = await window.DocMindSession.set(last)
     if (!claimed) return false
     await restoreHistory()
     return true
@@ -540,6 +966,7 @@ async function newSession() {
   messages.value = []
   usage.value = null
   pendingImages.value = []
+  activeTab.value = 'chat'
   try { sessionStorage.removeItem(interruptedKey()) } catch { /* ignore */ }
   orphanWf.value = null
   void detectOrphanWorkflow()
@@ -629,6 +1056,8 @@ async function send(preset?: string) {
     sending.value = false
   }
   if (gateBlocking.value) { showToast('工作流正在等待你的选择或审批，请先在卡片中处理'); return }
+  // 从「轨迹 / 上下文」页签直接发问时回到对话页签，确保看到流式回答。
+  activeTab.value = 'chat'
   const q = (preset ?? draft.value).trim()
   if (!q && pendingImages.value.length === 0) return
   const imgs = pendingImages.value.slice()
@@ -654,7 +1083,6 @@ async function send(preset?: string) {
     if (prev?.recoverable) prev.recoverable = false
   }
   draft.value = ''
-  autosize()
   sending.value = true
   // 发送时不强制把视口拽到底：仅当用户本就在底部附近才跟随，
   // 避免「结果还没出来就被强制拉到最低」打断正在上方阅读的用户。
@@ -689,6 +1117,8 @@ async function send(preset?: string) {
       web: webOn.value,
       thinking: thinkingOpt,
       images: imgs.map((i) => i.file),
+      // 显式传问答域会话：共享 API 的默认 getSessionId() 属于工作台域（web-*）。
+      sessionId: sid(),
     })
     drain()
     if (epoch === chatEpoch) {
@@ -723,7 +1153,7 @@ async function send(preset?: string) {
 function stop() {
   const t = messages.value[messages.value.length - 1]
   // 显式停服务端这一轮：abort 只关前端连接，服务端不保证及时看到断连。
-  if (t?.role === 'assistant' && t.turnId) void aiApi.stopTurn(t.turnId)
+  if (t?.role === 'assistant' && t.turnId) void aiApi.stopTurn(t.turnId, sid())
   abortCtl?.abort()
   chatEpoch++
   drain()
@@ -773,21 +1203,20 @@ async function demoAnswer(turn: ChatMsg, q: string) {
 }
 
 // ---------------- 输入与附件 ----------------
-const textareaEl = ref<HTMLTextAreaElement | null>(null)
-const imgInputEl = ref<HTMLInputElement | null>(null)
-function autosize() {
-  const el = textareaEl.value
-  if (!el) return
-  el.style.height = 'auto'
-  el.style.height = Math.min(el.scrollHeight, 160) + 'px'
-}
-function onKeydown(e: KeyboardEvent) {
-  if (e.isComposing) return
-  if (e.key === 'Enter' && !e.shiftKey) {
-    e.preventDefault()
-    void send()
-  }
-}
+const composerRef = ref<InstanceType<typeof AskComposer> | null>(null)
+const imagesEnabled = computed(() => visionSupported.value || demoMode.value)
+const composerPlaceholder = computed(() => messages.value.length
+  ? '继续追问，或补充更多细节…'
+  : '向项目提问，或从下面的建议开始…')
+const composerStatus = computed(() => ({
+  usage: usage.value,
+  usageLabel: usageLabel.value,
+  usageTitle: usageTitle.value,
+  turnCount: turnCount.value,
+  docCount: docCount.value,
+  backendOnline: backendOnline.value,
+  demoMode: demoMode.value,
+}))
 function addImages(files: FileList | File[]) {
   const incoming = Array.from(files || [])
   const valid = incoming.filter((f) => /^image\/(png|jpeg|webp|gif)$/i.test(f.type))
@@ -801,29 +1230,16 @@ function removeImage(i: number) {
   const [item] = pendingImages.value.splice(i, 1)
   if (item) URL.revokeObjectURL(item.url)
 }
-function onImagePick(e: Event) {
-  const input = e.target as HTMLInputElement
-  if (input.files) addImages(input.files)
-  input.value = ''
-}
-function onPaste(e: ClipboardEvent) {
-  const files = Array.from(e.clipboardData?.files || []).filter((f) => f.type.startsWith('image/'))
-  if (files.length) { e.preventDefault(); addImages(files) }
-}
-function onDrop(e: DragEvent) {
-  e.preventDefault()
-  if (e.dataTransfer?.files?.length) addImages(e.dataTransfer.files)
-}
 
 async function enhance() {
   const d = draft.value.trim()
   if (!d) { showToast('请先写下要增强的提问草稿'); return }
-  if (demoMode.value) { showToast('示例演示模式下无法增强，请在本机启动 Agent 工作台 后使用'); return }
+  if (demoMode.value) { showToast('示例演示模式下无法增强，请在本机启动 DocMind 本地服务后使用'); return }
   try {
     const r = await promptApi.enhance(d)
     if (r.ok && r.enhanced) {
       draft.value = r.enhanced
-      autosize()
+      void nextTick(() => composerRef.value?.autoSize())
       showToast(r.mode === 'llm' ? '已用模型重写提问，可编辑后发送' : '已本地优化提问，可编辑后发送')
     } else {
       showToast('增强失败：' + (r.error || '未知错误'))
@@ -882,6 +1298,8 @@ function onScroll() {
 function scrollToBottom() {
   const el = scrollEl.value
   if (!el) return
+  // 空对话首页（欢迎区 + 建议卡）不强制滚到底：窄屏内容超高时会把欢迎标题顶出可视区。
+  if (!messages.value.length) return
   const bottom = el.scrollHeight - el.clientHeight
   // 已在底部则跳过写入，避免流式逐帧重复设置 scrollTop 引发重排抖动
   if (el.scrollTop < bottom - 1) el.scrollTop = bottom
@@ -897,6 +1315,10 @@ function jumpToLatest() {
 
 // ---------------- 生命周期 ----------------
 onMounted(async () => {
+  applyDocumentTitle(viewMode.value)
+  window.addEventListener('popstate', onPopState)
+  window.addEventListener('docmind:project-changed', onExternalWorkspaceChange)
+  window.addEventListener('docmind:workspace-synced', onExternalWorkspaceChange)
   startTabProbe()
   try { draft.value = sessionStorage.getItem(draftKey()) || '' } catch { /* ignore */ }
   window.addEventListener('pagehide', () => {
@@ -928,71 +1350,64 @@ onMounted(async () => {
 </script>
 
 <template>
-  <div class="ask-shell" @keydown="onShellKeydown">
-    <button v-if="sidebarOpen" class="sidebar-backdrop" aria-label="关闭导航" tabindex="-1" @click="closeSidebar" />
-    <AskSidebar
-      id="ask-navigation"
-      ref="sidebarRef"
-      :class="{ 'is-open': sidebarOpen }"
-      @close="closeSidebar"
-      :projects="projects"
-      :current-pid="currentPid"
-      :config="config"
-      :demo="demoMode"
-      :ingest-busy="ingestBusy"
-      :ingest-msg="ingestMsg"
-      :sessions="sessionItems"
-      :current-session-id="sid()"
-      :session-busy="sessionBusy"
-      :home="!messages.length"
-      @ingest="onIngest"
-      @open-settings="openSidebarSettings"
-      @new-session="newSidebarChat"
-      @switch-session="selectSidebarSession"
-      @delete-session="deleteAskSession"
-      @fork-session="forkAskSession"
+  <div class="ask-shell dsh-shell" :class="{ 'is-workbench': viewMode === 'workbench', 'is-rail-open': sidebarOpen }" @keydown="onShellKeydown">
+    <GlobalTopNav
+      :section="topNavSection"
+      :rail-open="sidebarOpen"
+      :inert="sidebarOpen"
+      @navigate="onTopNavNavigate"
+      @new-chat="newSidebarChat"
+      @toggle-rail="toggleRail"
       @open-assistant-chat="focusAssistantChat"
       @open-agent-wall="openAssistantWall"
       @open-assistant-memory="openAssistantMemory"
-      :style="sidebarStyle"
-    />
-    <!-- 拖拽手柄：零宽占位，命中区向两侧各扩 4px，不改变现有布局宽度 -->
-    <div
-      v-if="!sidebarNarrow"
-      class="ask-resizer"
-      :class="{ dragging: sidebarResizing }"
-      role="separator"
-      aria-orientation="vertical"
-      aria-label="调整导航栏宽度"
-      :aria-valuenow="sidebarWidth ?? 256"
-      aria-valuemin="200"
-      aria-valuemax="420"
-      tabindex="0"
-      title="拖动调整导航栏宽度，双击恢复默认"
-      @pointerdown="onSidebarResizeStart"
-      @dblclick="resetSidebarWidth"
-      @keydown.left.prevent="nudgeSidebarWidth(-16)"
-      @keydown.right.prevent="nudgeSidebarWidth(16)"
+      @open-settings="openTopbarSettings"
     />
 
-    <main class="ask-main" :class="{ 'is-empty': !messages.length }" :inert="sidebarOpen">
-      <header class="ask-topbar">
-        <div class="tb-left">
-          <button ref="sidebarToggle" class="sidebar-toggle" aria-label="打开导航" aria-controls="ask-navigation" :aria-expanded="sidebarOpen" @click="sidebarOpen = true">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16"/></svg>
-          </button>
-          <h1 class="tb-title">AI 问答</h1>
-        </div>
-        <div class="tb-right">
-          <span v-if="usageLabel" class="tb-usage"
-                :class="{ 'is-warn': usage?.level === 'warn', 'is-high': usage?.level === 'high' }"
-                :title="usageTitle">{{ usageLabel }}</span>
-          <a class="tb-btn primary" href="/workbench">
-            代码工作台
-            <svg viewBox="0 0 24 24" width="13" height="13"><path fill="currentColor" d="M8.5 16.5L16 9H9V7h10v10h-2v-7l-7.5 7.5z"/></svg>
-          </a>
-        </div>
-      </header>
+    <div class="ask-body">
+      <button v-if="sidebarOpen" class="sidebar-backdrop" aria-label="关闭导航" tabindex="-1" @click="closeSidebar" />
+
+      <main class="ask-main" :class="{ 'is-empty': !messages.length, 'is-tabbed': activeTab !== 'chat', 'is-workbench': viewMode === 'workbench' }" :inert="sidebarOpen">
+        <input ref="homeFileInput" type="file" accept=".pdf,.md,.txt" hidden @change="onHomeFileChange">
+
+        <!-- 模式一：AI 问答（隐藏时仍保留组件与作答状态） -->
+        <div v-show="viewMode === 'ask'" class="unified-pane unified-ask-pane" :inert="sidebarOpen || viewMode !== 'ask'">
+          <!-- 上下文条：会话标题 / 模式徽标 + 右侧胶囊子页签（不是参考图里贯通整行的下划线标签条） -->
+          <div class="ask-ctxbar">
+            <div class="ask-ctx-left">
+              <h1 class="tb-title" :title="headerTitle">{{ headerTitle }}</h1>
+              <span class="tb-mode" :class="{ 'is-on': thinkingEffective || demoMode }" title="当前对话模式">
+                <svg v-if="thinkingEffective || demoMode" viewBox="0 0 16 16" width="12" height="12" fill="currentColor" aria-hidden="true"><path d="M8 1.2 9.7 5.9l4.7 1.7-4.7 1.7L8 14 6.3 9.3 1.6 7.6l4.7-1.7L8 1.2Z"/></svg>
+                <svg v-else viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 1.8 13 4.4v3.4c0 3.1-2 5.1-5 6.4-3-1.3-5-3.3-5-6.4V4.4L8 1.8Z"/><path d="m5.8 7.9 1.6 1.6 2.9-3.1"/></svg>
+                {{ modeLabel }}
+              </span>
+              <span v-if="usageLabel" class="tb-usage"
+                    :class="{ 'is-warn': usage?.level === 'warn', 'is-high': usage?.level === 'high' }"
+                    :title="usageTitle">{{ usageLabel }}</span>
+            </div>
+            <nav class="ask-subtabs" role="tablist" aria-label="会话视图">
+              <button
+                v-for="t in SUB_TABS"
+                :key="t.key"
+                class="ask-subtab"
+                :class="{ active: activeTab === t.key }"
+                type="button"
+                role="tab"
+                :aria-selected="activeTab === t.key"
+                :tabindex="activeTab === t.key ? 0 : -1"
+                @click="selectTab(t.key)"
+              >
+                <svg v-if="t.key === 'chat'" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11.5a8 8 0 0 1-8 8H5l-3 2 1.8-5A8 8 0 1 1 20 11.5Z"/><path d="M8 10h8M8 14h5"/></svg>
+                <svg v-else-if="t.key === 'evidence'" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2.8 20 6.5v5.2c0 4.6-3.1 7.7-8 9.5-4.9-1.8-8-4.9-8-9.5V6.5L12 2.8Z"/><path d="m8.4 11.8 2.4 2.4 4.6-4.8"/></svg>
+                <svg v-else-if="t.key === 'trace'" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="5" cy="6" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="18" r="2"/><path d="M7 6h5m0 0v4m0 0h4m0 0v6"/></svg>
+                <svg v-else-if="t.key === 'knowledge'" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5.2c2.6-.8 5.2-.6 8 1 2.8-1.6 5.4-1.8 8-1v13c-2.6-.8-5.2-.6-8 1-2.8-1.6-5.4-1.8-8-1z"/><path d="M12 6.2v13"/></svg>
+                <svg v-else-if="t.key === 'context'" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19V5M4 19h16"/><path d="m7 14 3.2-3.5 3 2.2L17 8l3 1.8"/></svg>
+                <svg v-else viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="5" r="2.3"/><circle cx="5" cy="18" r="2.3"/><circle cx="19" cy="18" r="2.3"/><path d="m10.5 6.8-4 9M13.5 6.8l4 9M7.3 18h9.4"/></svg>
+                <span>{{ t.label }}</span>
+                <em v-if="t.key === 'knowledge' && docCount" class="ask-subtab-count">{{ docCount }}</em>
+              </button>
+            </nav>
+          </div>
 
       <div v-if="demoMode" class="banner info">
         当前为明确启用的演示模式，示例项目与回答不代表你的本地工作区。
@@ -1008,140 +1423,345 @@ onMounted(async () => {
         <span>{{ guidance }}</span>
       </div>
 
-      <div class="chat-stage">
-        <div ref="scrollEl" class="chat-scroll" @scroll="onScroll">
-          <div class="chat-col" :class="{ 'is-welcome': !messages.length }">
-          <div v-if="!messages.length" class="home-layout home-dashboard">
-            <section class="welcome" aria-labelledby="welcome-title">
-              <div class="dashboard-header">
-                <div class="dashboard-heading">
-                  <div class="dashboard-breadcrumb"><span>工作区</span><span aria-hidden="true">/</span><span>{{ workspaceLabel }}</span></div>
-                  <h2 id="welcome-title" class="welcome-title">项目问答</h2>
-                  <p class="welcome-desc" :title="workspaceRoot">{{ workspaceRoot || '尚未关联本地项目目录' }}</p>
-                </div>
-                <div class="dashboard-actions">
-                  <span class="dashboard-state" :class="{ 'is-demo': demoMode, 'is-offline': backendOnline === false, 'is-alert': !!guidance, 'is-ready': backendOnline && !guidance && docCount > 0 }">
-                    <span class="project-state-dot" aria-hidden="true"></span>
-                    {{ demoMode ? '演示环境' : backendOnline === null ? '正在检查服务' : backendOnline === false ? '服务未连接' : guidanceBlocks ? '对话服务需检查' : guidance ? '检索需检查' : docCount ? '资料可用' : '等待资料' }}
-                  </span>
-                  <button class="dashboard-new" type="button" @click="textareaEl?.focus()">
-                    <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M10 4v12M4 10h12"/></svg>
-                    新建提问
-                  </button>
-                </div>
-              </div>
-              <div class="workspace-stats" aria-label="当前项目状态">
-                <div class="workspace-stat">
-                  <span class="stat-label">知识资料</span>
-                  <strong>{{ docCount }}</strong>
-                  <span class="stat-note">{{ docCount ? '份资料可用于问答' : '等待添加资料' }}</span>
-                </div>
-                <div class="workspace-stat">
-                  <span class="stat-label">历史会话</span>
-                  <strong>{{ sessionItems.length }}</strong>
-                  <span class="stat-note">可继续之前的工作</span>
-                </div>
-                <div class="workspace-stat">
-                  <span class="stat-label">当前模型</span>
-                  <strong class="stat-model" :title="modelName">{{ modelName }}</strong>
-                  <span class="stat-note">{{ demoMode ? '演示环境' : backendOnline === null ? '正在检查' : backendOnline === false ? '服务未连接' : guidanceBlocks ? '连接状态需检查' : guidance ? '检索状态需检查' : '对话服务' }}</span>
-                </div>
-              </div>
-
-              <section class="recent-work" aria-labelledby="recent-work-title">
-                <header class="dashboard-section-head">
-                  <div><h3 id="recent-work-title">最近的对话</h3><p>回到项目里正在推进的事情</p></div>
-                  <button v-if="sessionItems.length" class="text-action" type="button" @click="sidebarOpen = true">查看全部 <span aria-hidden="true">→</span></button>
-                </header>
-                <div v-if="sessionItems.length" class="recent-session-list">
-                  <button v-for="s in sessionItems.slice(0, 3)" :key="s.session_id" class="recent-session" type="button" @click="selectSidebarSession(s.session_id)">
-                    <span class="session-file-icon" aria-hidden="true"><svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 2.5h6l4 4v11H5zM11 2.5v4h4M7.5 11h5M7.5 14h3"/></svg></span>
-                    <span class="recent-session-copy"><strong>{{ s.title || s.preview || '未命名对话' }}</strong><small>{{ s.preview || '继续查看这段项目问答' }}</small></span>
-                    <span class="session-turns">{{ s.turns || 0 }} 轮</span>
-                    <svg class="recent-session-arrow" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8h9M8 4l4 4-4 4"/></svg>
-                  </button>
-                </div>
-                <div v-else class="recent-empty">
-                  <span class="empty-mark" aria-hidden="true"><svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11.5a8 8 0 0 1-8 8H5l-3 2 1.8-5A8 8 0 1 1 20 11.5Z"/><path d="M8 10h8M8 14h5"/></svg></span>
-                  <div><strong>还没有项目对话</strong><p>从下方输入问题，第一轮对话会保存在这里。</p></div>
-                </div>
-              </section>
-
-              <div class="capability-heading"><span>开始一个常见任务</span><span>也可以直接在下方输入问题</span></div>
-              <div class="suggestions capability-grid">
-                <button v-for="s in SUGGESTIONS" :key="s.title" class="suggestion" type="button" @click="useCapability(s.prompt)">
-                  <svg class="suggestion-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <path v-if="s.icon === 'code'" d="m8 7-5 5 5 5m8-10 5 5-5 5m-3-13-2 16"/>
-                    <path v-else-if="s.icon === 'file'" d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9l-6-6Zm0 0v6h6M8 13h8M8 17h5"/>
-                    <path v-else d="M4 4h16v16H4zM8 9l3 3-3 3m5 0h3"/>
-                  </svg>
-                  <span class="suggestion-copy"><strong>{{ s.title }}</strong><span>{{ s.hint }}</span></span>
-                  <span class="suggestion-arrow" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8h9M8 4l4 4-4 4"/></svg></span>
-                </button>
-              </div>
-            </section>
-
-            <aside class="home-rail" aria-label="工作区上下文">
-              <section class="rail-block">
-                <header class="rail-head"><h3>当前工作区</h3></header>
-                <div class="rail-workspace">
-                  <strong>{{ workspaceLabel }}</strong>
-                  <span v-if="workspaceRoot" class="rail-path" :title="workspaceRoot">{{ workspaceRoot }}</span>
-                </div>
-                <dl class="rail-meta">
-                  <dt>模型</dt><dd :title="modelName">{{ modelName }}</dd>
-                </dl>
-                <a class="rail-link" href="/workbench">管理工作区
-                  <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.4 8.6 8.6 3.4M4 3.4h4.6V8"/></svg>
-                </a>
-              </section>
-
-              <section class="rail-block">
-                <header class="rail-head">
-                  <h3>资料文档 <span class="rail-count">{{ docCount }}</span></h3>
-                  <button class="rail-upload" type="button" :disabled="demoMode || ingestBusy" @click="homeFileInput?.click()">
-                    {{ ingestBusy ? '处理中' : '上传' }}
-                  </button>
-                </header>
-                <input ref="homeFileInput" type="file" accept=".pdf,.md,.txt" hidden @change="onHomeFileChange">
-                <p v-if="ingestMsg" class="rail-status" role="status">{{ ingestMsg }}</p>
-                <div v-if="documents.length" class="rail-docs">
-                  <div v-for="name in documents.slice(0, 4)" :key="name" class="rail-doc" :title="name">
-                    <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                      <path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9l-6-6Zm0 0v6h6" />
+      <template v-if="activeTab === 'chat'">
+        <div class="chat-stage">
+          <div ref="scrollEl" class="chat-scroll" @scroll="onScroll">
+            <div class="chat-col" :class="{ 'is-welcome': !messages.length }">
+              <div v-if="!messages.length" class="home-layout home-dashboard">
+                <section class="welcome" aria-labelledby="welcome-title">
+                  <div class="dsh-welcome-mark" aria-hidden="true">
+                    <svg viewBox="0 0 32 32" width="30" height="30" fill="none">
+                      <path d="M5 6.5h9l3 3v17l-4-3H5z" fill="currentColor" opacity=".14" />
+                      <path d="M16 9.5 21 6h6v17h-6l-5 3.5L11 23H5V6h6l5 3.5Z" stroke="currentColor" stroke-width="2" stroke-linejoin="round" />
+                      <path d="M16 9.5v17M9 11h2l2 1.5M9 15h2l2 1.5M20 12.5l2-1.5h2M20 16.5l2-1.5h2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
                     </svg>
-                    <span>{{ name }}</span>
                   </div>
-                  <span v-if="documents.length > 4" class="rail-empty">还有 {{ documents.length - 4 }} 份资料</span>
+                  <p class="welcome-eyebrow">DocMind · 可溯源的项目知识问答</p>
+                  <h2 id="welcome-title" class="welcome-title">把问题，<br>变成可核验的答案。</h2>
+                  <p class="welcome-desc">基于工作区代码与资料作答：结论标注出处，思考、工具调用与产物全程可见。</p>
+                  <div class="dsh-welcome-meta" aria-label="当前环境">
+                    <span class="dsh-meta-chip" :class="{ 'is-off': backendOnline === false, 'is-alert': !!guidance, 'is-demo': demoMode, 'is-ready': backendOnline && !guidance && docCount > 0 }">
+                      <span class="project-state-dot" aria-hidden="true"></span>{{ statusText }}
+                    </span>
+                    <span class="dsh-meta-chip" :title="workspaceRoot || workspaceLabel">
+                      <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 7.2A2.2 2.2 0 0 1 5.7 5h3.9l2.2 2.4h6.5a2.2 2.2 0 0 1 2.2 2.2v7.2a2.2 2.2 0 0 1-2.2 2.2H5.7a2.2 2.2 0 0 1-2.2-2.2z" /></svg>
+                      {{ workspaceLabel }}
+                    </span>
+                    <span class="dsh-meta-chip">
+                      <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H5v18h14V8l-5-5Zm0 0v5h5M8 12h8M8 16h6" /></svg>
+                      {{ docCount }} 份资料
+                    </span>
+                    <span class="dsh-meta-chip dsh-meta-model" :title="modelName">
+                      <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2.5" /><path d="M9.5 2.8v3.2M14.5 2.8v3.2M9.5 18v3.2M14.5 18v3.2M2.8 9.5h3.2M2.8 14.5h3.2M18 9.5h3.2M18 14.5h3.2" /></svg>
+                      {{ modelName }}
+                    </span>
+                  </div>
+
+                  <!-- DocMind 提问台：首页把输入框直接放在大标题下面（不再是底部常驻条） -->
+                  <div class="home-composer" role="group" aria-label="向 DocMind 提问">
+                    <AskComposer
+                      ref="composerRef"
+                      v-model:draft="draft"
+                      v-model:web-on="webOn"
+                      :pending-images="pendingImages"
+                      :attachment-error="attachmentError"
+                      :sending="sending"
+                      :can-send="canSend"
+                      :gate-blocking="gateBlocking"
+                      :thinking-supported="thinkingSupported"
+                      :thinking-effective="thinkingEffective"
+                      :thinking-native="thinkingNative"
+                      :model-name="modelName"
+                      :placeholder="composerPlaceholder"
+                      :images-enabled="imagesEnabled"
+                      :images-title="imagesEnabled ? '附加图片（PNG/JPEG/WEBP/GIF，最多 4 张，支持粘贴/拖拽）' : '当前模型不支持图片输入'"
+                      :status="composerStatus"
+                      :show-status="false"
+                      @send="send()"
+                      @stop="stop"
+                      @enhance="enhance"
+                      @open-settings="openSettings"
+                      @add-images="addImages"
+                      @remove-image="removeImage"
+                      @toggle-thinking="toggleThinking()"
+                    />
+                  </div>
+
+                  <!-- DocMind 自己的看家本领：点击直达知识库 / 出处 / 轨迹 / 工作台。 -->
+                  <div class="dsh-pillars" role="group" aria-label="DocMind 特色能力">
+                    <button type="button" class="dsh-pillar" title="打开知识库：查看全部入库资料、检索方式与上下文用量" @click="selectTab('knowledge')">
+                      <span class="dsh-pillar-ico" aria-hidden="true"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5.2c2.6-.8 5.2-.6 8 1 2.8-1.6 5.4-1.8 8-1v13c-2.6-.8-5.2-.6-8 1-2.8-1.6-5.4-1.8-8-1z" /><path d="M12 6.2v13M7.4 9.2c1.1-.1 2.1.1 3 .5M13.6 9.7c.9-.4 1.9-.6 3-.5" /></svg></span>
+                      <span class="dsh-pillar-copy"><b>知识库增强</b><small>资料 + 代码混合检索</small></span>
+                    </button>
+                    <button type="button" class="dsh-pillar is-evidence" title="打开出处：回答引用的文件位置与产物，点击即可核对原文" @click="selectTab('evidence')">
+                      <span class="dsh-pillar-ico" aria-hidden="true"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2.8 20 6.5v5.2c0 4.6-3.1 7.7-8 9.5-4.9-1.8-8-4.9-8-9.5V6.5L12 2.8Z" /><path d="m8.4 11.8 2.4 2.4 4.6-4.8" /></svg></span>
+                      <span class="dsh-pillar-copy"><b>回答有出处</b><small>文件 : 行号 可点击核对</small></span>
+                    </button>
+                    <button type="button" class="dsh-pillar" title="打开执行轨迹：逐轮查看思考、工具调用与观察结果" @click="selectTab('trace')">
+                      <span class="dsh-pillar-ico" aria-hidden="true"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="5" cy="6" r="2" /><circle cx="12" cy="12" r="2" /><circle cx="19" cy="18" r="2" /><path d="M7 6h5m0 0v4m0 0h4m0 0v6" /></svg></span>
+                      <span class="dsh-pillar-copy"><b>轨迹可回放</b><small>思考与工具调用全程可见</small></span>
+                    </button>
+                    <a class="dsh-pillar" href="/workbench" title="打开代码工作台：文件树、代码地图、改动总览、分区开发与工作流" @click.prevent="setView('workbench')">
+                      <span class="dsh-pillar-ico" aria-hidden="true"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3" /><path d="m7 9 3 3-3 3M13 15h4" /></svg></span>
+                      <span class="dsh-pillar-copy"><b>工作台联动</b><small>代码地图 · 分区开发</small></span>
+                    </a>
+                  </div>
+
+                  <div class="capability-heading"><span>从这些任务开始</span><span>也可以在上面的提问台直接描述你的问题</span></div>
+                  <div class="suggestions capability-grid">
+                    <button v-for="s in SUGGESTIONS" :key="s.title" class="suggestion" type="button" @click="useCapability(s.prompt)">
+                      <span class="suggestion-icon" aria-hidden="true">
+                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                          <path v-if="s.icon === 'code'" d="m8 7-5 5 5 5m8-10 5 5-5 5m-3-13-2 16" />
+                          <path v-else-if="s.icon === 'file'" d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9l-6-6Zm0 0v6h6M8 13h8M8 17h5" />
+                          <path v-else d="M4 4h16v16H4zM8 9l3 3-3 3m5 0h3" />
+                        </svg>
+                      </span>
+                      <span class="suggestion-copy"><strong>{{ s.title }}</strong><span>{{ s.hint }}</span></span>
+                      <span class="suggestion-arrow" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8h9M8.5 4l4 4-4 4" /></svg></span>
+                    </button>
+                  </div>
+                </section>
+
+              </div>
+
+              <template v-else>
+                <AskMessage
+                  v-for="m in messages" :key="m.id" :msg="m"
+                  :project-root="workspaceRoot"
+                  @open-file="openFile"
+                  @ask="(v: string) => send(v)"
+                  @open-evidence="selectTab('evidence')"
+                  @wf-gate="(open: boolean) => onWfGate(m.workflow!.workflowId, open)"
+                  @wf-activity="onWfActivity"
+                />
+              </template>
+
+              <div v-if="followups.length && !draft.trim() && !sending" class="followups">
+                <span class="followups-label">继续追问</span>
+                <div class="followups-row">
+                  <button v-for="(q, i) in followups" :key="i" class="followup" type="button" @click="send(q)"><span class="followup-arrow" aria-hidden="true">→</span><span class="followup-label">{{ q }}</span></button>
                 </div>
-                <p v-else class="rail-empty">尚未上传资料文档。</p>
-              </section>
-            </aside>
-          </div>
-
-          <template v-else>
-            <AskMessage
-              v-for="m in messages" :key="m.id" :msg="m"
-              :project-root="workspaceRoot"
-              @open-file="openFile"
-              @ask="(v: string) => send(v)"
-              @wf-gate="(open: boolean) => onWfGate(m.workflow!.workflowId, open)"
-              @wf-activity="onWfActivity"
-            />
-          </template>
-
-          <div v-if="followups.length && !draft.trim() && !sending" class="followups">
-            <span class="followups-label">继续追问</span>
-            <div class="followups-row">
-              <button v-for="(q, i) in followups" :key="i" class="followup" type="button" @click="send(q)"><span class="followup-arrow" aria-hidden="true">→</span><span class="followup-label">{{ q }}</span></button>
+              </div>
             </div>
           </div>
-          </div>
+          <button v-if="showJumpToLatest" class="jump-latest" type="button" @click="jumpToLatest">
+            回到最新回答 <span aria-hidden="true">↓</span>
+          </button>
         </div>
-        <button v-if="showJumpToLatest" class="jump-latest" type="button" @click="jumpToLatest">
-          回到最新回答 <span aria-hidden="true">↓</span>
-        </button>
+
+        <footer v-if="messages.length" class="composer-wrap">
+          <AskComposer
+            ref="composerRef"
+            v-model:draft="draft"
+            v-model:web-on="webOn"
+            :pending-images="pendingImages"
+            :attachment-error="attachmentError"
+            :sending="sending"
+            :can-send="canSend"
+            :gate-blocking="gateBlocking"
+            :thinking-supported="thinkingSupported"
+            :thinking-effective="thinkingEffective"
+            :thinking-native="thinkingNative"
+            :model-name="modelName"
+            :placeholder="composerPlaceholder"
+            :images-enabled="imagesEnabled"
+            :images-title="imagesEnabled ? '附加图片（PNG/JPEG/WEBP/GIF，最多 4 张，支持粘贴/拖拽）' : '当前模型不支持图片输入'"
+            :status="composerStatus"
+            show-status
+            @send="send()"
+            @stop="stop"
+            @enhance="enhance"
+            @open-settings="openSettings"
+            @add-images="addImages"
+            @remove-image="removeImage"
+            @toggle-thinking="toggleThinking()"
+          />
+        </footer>
+      </template>
+
+      <section v-else-if="activeTab === 'trace'" class="dsh-panel dsh-trace-panel" role="tabpanel" aria-label="执行轨迹">
+        <div class="dsh-panel-inner">
+          <header class="dsh-panel-head">
+            <div>
+              <h2>执行轨迹</h2>
+              <p>每次提问的思考、工具调用与观察结果，按发生顺序排列。</p>
+            </div>
+            <span class="dsh-panel-badge">{{ traceRowCount }} 个步骤</span>
+          </header>
+          <div v-if="!traceTurns.length" class="dsh-panel-empty">
+            <span class="dsh-empty-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4.5h14M5 9.5h9M5 14.5h11M5 19.5h6" /><circle cx="18" cy="15" r="3.2" /><path d="m20.4 17.4 2 2" /></svg>
+            </span>
+            <strong>还没有可查看的轨迹</strong>
+            <p>发起一次提问后，这里会记录模型思考、工具调用和观察结果。</p>
+          </div>
+          <ol v-else class="trace-turns">
+            <li v-for="t in traceTurns" :key="t.index" class="trace-turn">
+              <header class="trace-turn-head">
+                <span class="trace-turn-no">{{ String(t.index).padStart(2, '0') }}</span>
+                <div class="trace-turn-copy">
+                  <strong>{{ t.question || '（未记录提问）' }}</strong>
+                  <small>{{ t.rows.length }} 个步骤 · {{ t.stateLabel }}</small>
+                </div>
+              </header>
+              <ol v-if="t.rows.length" class="trace-steps">
+                <li v-for="r in t.rows" :key="r.key" class="trace-step" :class="'is-' + r.type">
+                  <span class="trace-dot" aria-hidden="true"></span>
+                  <div class="trace-step-body">
+                    <div class="trace-step-head">
+                      <span class="trace-kind">{{ r.label }}</span>
+                      <span v-if="r.title" class="trace-title">{{ r.title }}</span>
+                      <span v-if="r.elapsed" class="trace-elapsed">{{ r.elapsed }}</span>
+                      <time v-if="r.at" class="trace-at">{{ r.at }}</time>
+                    </div>
+                    <pre class="trace-text">{{ r.text }}</pre>
+                  </div>
+                </li>
+              </ol>
+              <p v-else class="trace-no-steps">这一轮没有记录到工具调用或思考步骤，模型直接给出了回答。</p>
+            </li>
+          </ol>
+        </div>
+      </section>
+
+      <section v-else-if="activeTab === 'evidence'" class="dsh-panel dsh-evidence-panel" role="tabpanel" aria-label="答案出处">
+        <div class="dsh-panel-inner">
+          <header class="dsh-panel-head">
+            <div>
+              <h2>答案出处 <span class="dsh-seal"><svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 1.8 13 4.4v3.4c0 3.1-2 5.1-5 6.4-3-1.3-5-3.3-5-6.4V4.4L8 1.8Z" /><path d="m5.8 7.9 1.6 1.6 2.9-3.1" /></svg>可核对</span></h2>
+              <p>回答里引用的文件位置与产物，按提问归类；点击任一出处即可打开原文核对。</p>
+            </div>
+            <span class="dsh-panel-badge is-evidence">{{ evidenceRefCount }} 处出处<template v-if="evidenceArtifactCount"> · {{ evidenceArtifactCount }} 个产物</template></span>
+          </header>
+          <div v-if="evidenceChecking && !evidenceTurnsWithRefs.length" class="dsh-panel-empty dsh-evidence-empty" role="status" aria-live="polite">
+            <strong>正在核验出处…</strong>
+            <p>正在核对回答里提到的文件是否真实存在于当前工作区。</p>
+          </div>
+          <div v-else-if="!evidenceTurnsWithRefs.length" class="dsh-panel-empty dsh-evidence-empty">
+            <span class="dsh-empty-icon is-evidence" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h6" /><path d="M14 3v5h5v3M8 9h4M8 13h6M8 17h3" /><circle cx="17" cy="17" r="3.2" /><path d="m19.4 19.4 1.8 1.8" /></svg>
+            </span>
+            <strong>还没有标注出处的回答</strong>
+            <p>当回答引用项目文件（文件路径:行号）或产出文件时，这里会列出可点击核对的出处清单。</p>
+          </div>
+          <ol v-else class="evidence-turns">
+            <li v-for="t in evidenceTurnsWithRefs" :key="t.index" class="evidence-turn">
+              <header class="evidence-turn-head">
+                <span class="trace-turn-no is-evidence">{{ String(t.index).padStart(2, '0') }}</span>
+                <div class="trace-turn-copy">
+                  <strong>{{ t.question || '（未记录提问）' }}</strong>
+                  <small>{{ t.refs.length }} 处文件出处<template v-if="t.artifacts.length"> · {{ t.artifacts.length }} 个产物</template> · {{ t.stateLabel }}</small>
+                </div>
+              </header>
+              <ul v-if="t.refs.length" class="evidence-list">
+                <li v-for="(r, i) in t.refs" :key="r.path + ':' + (r.line || 0) + '-' + i">
+                  <button type="button" class="evidence-item" :title="'打开 ' + evidencePath(r)" @click="openFile(r.path, r.line || 1)">
+                    <span class="evidence-no">{{ String(i + 1).padStart(2, '0') }}</span>
+                    <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9l-6-6Zm0 0v6h6" /></svg>
+                    <span class="evidence-file">{{ r.path }}</span>
+                    <span v-if="r.line" class="evidence-line">:{{ r.line }}</span>
+                    <span class="evidence-open">核对原文 <span aria-hidden="true">↗</span></span>
+                  </button>
+                </li>
+              </ul>
+              <div v-if="t.artifacts.length" class="evidence-artifacts">
+                <span class="evidence-artifacts-label">产物</span>
+                <button v-for="(a, i) in t.artifacts" :key="'a' + i" type="button" class="evidence-artifact" :disabled="!a.path" :title="a.path || a.label" @click="a.path && openFile(a.path, 1)">
+                  <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 3 7.5v9L12 21l9-4.5v-9L12 3Zm0 0v9m0 0 9-4.5M12 12 3 7.5" /></svg>
+                  {{ a.label }}
+                </button>
+              </div>
+              <p v-if="!t.refs.length" class="evidence-none">这一轮没有引用具体文件，仅列出了产物。</p>
+            </li>
+          </ol>
+          <p class="evidence-foot">
+            <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 8v5M12 16h.01" /></svg>
+            出处由回答正文中的「文件路径:行号」提取；点击会在只读源码查看器中定位到对应行。没有引用具体文件的回答不会列入。
+          </p>
+        </div>
+      </section>
+
+      <div v-else-if="activeTab === 'context' || activeTab === 'fleet'" class="ins-tab-host">
+        <InsightsPane :stage="activeTab" :session-id="sid()" :session-title="headerTitle" :live-context="usage" />
       </div>
+
+      <section v-else class="dsh-panel dsh-context-panel dsh-knowledge-panel" role="tabpanel" aria-label="当前对话的知识库与上下文">
+        <div class="dsh-panel-inner">
+          <header class="dsh-panel-head">
+            <div>
+              <h2>知识库与当前对话 <span class="dsh-seal is-soft">RAG</span></h2>
+              <p>资料属于当前项目，项目内所有对话共享；这里只把「当前对话」的上下文用量单独标出来。</p>
+            </div>
+            <span class="dsh-panel-badge">{{ docCount }} 份资料</span>
+          </header>
+          <div class="kn-scope-note" role="note">
+            <div><span class="kn-scope-tag">知识库归属</span>当前项目「{{ workspaceLabel }}」· 项目内对话共享，不随对话切换</div>
+            <div><span class="kn-scope-tag">当前对话</span>「{{ headerTitle }}」· 下方上下文用量只属于这篇对话</div>
+          </div>
+          <div class="ctx-grid">
+            <section class="ctx-card ctx-card-workspace">
+              <h3>工作区</h3>
+              <div class="ctx-workspace-name">
+                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 7.2A2.2 2.2 0 0 1 5.7 5h3.9l2.2 2.4h6.5a2.2 2.2 0 0 1 2.2 2.2v7.2a2.2 2.2 0 0 1-2.2 2.2H5.7a2.2 2.2 0 0 1-2.2-2.2z" /></svg>
+                <strong>{{ workspaceLabel }}</strong>
+              </div>
+              <p v-if="workspaceRoot" class="ctx-path" :title="workspaceRoot">{{ workspaceRoot }}</p>
+              <p v-else class="ctx-path is-empty">尚未关联本地项目目录</p>
+              <div class="ctx-actions"><a class="ctx-link" href="/workbench" @click.prevent="setView('workbench')">打开代码工作台
+                <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.4 8.6 8.6 3.4M4 3.4h4.6V8" /></svg>
+              </a></div>
+            </section>
+            <section class="ctx-card ctx-card-model">
+              <h3>模型与检索</h3>
+              <dl class="ctx-meta">
+                <dt>对话模型</dt><dd :title="modelName">{{ modelName }}</dd>
+                <dt>检索方式</dt><dd>{{ embeddingLabel }}</dd>
+                <dt>运行状态</dt>
+                <dd class="ctx-state">
+                  <span class="ctx-state-dot" :class="{ 'is-offline': backendOnline === false, 'is-demo': demoMode, 'is-alert': !!guidance, 'is-ready': backendOnline && !guidance }" aria-hidden="true"></span>
+                  {{ statusText }} · {{ demoMode ? '示例数据' : '本地服务' }}
+                </dd>
+              </dl>
+            </section>
+            <section class="ctx-card ctx-card-usage">
+              <h3>当前对话上下文用量 <span v-if="usageLabel" class="ctx-usage-num">{{ usageLabel }}</span></h3>
+              <template v-if="usage">
+                <div class="ctx-meter" role="img" :aria-label="'上下文已用 ' + Math.round(usage.percent) + '%'">
+                  <span :class="{ 'is-warn': usage.level === 'warn' || usage.level === 'high' }" :style="{ width: Math.max(2, Math.min(100, usage.percent)) + '%' }"></span>
+                </div>
+                <p class="ctx-hint">{{ usageTitle }}</p>
+              </template>
+              <p v-else class="ctx-hint">当前对话还没有实时上下文快照；发起提问、作答期间，这里会显示本轮上下文窗口的占用情况。</p>
+            </section>
+          </div>
+          <section class="ctx-docs">
+            <header class="ctx-docs-head">
+              <div>
+                <h3>入库资料 <span class="ctx-count">{{ docCount }}</span></h3>
+                <p>入库文档参与检索；回答引用的文件会在「出处」页签逐一列出，可点击核对原文。</p>
+              </div>
+              <button class="ctx-upload" type="button" :disabled="demoMode || ingestBusy" @click="homeFileInput?.click()">
+                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
+                {{ ingestBusy ? '正在处理…' : '上传资料' }}
+              </button>
+            </header>
+            <div v-if="docTypeStats.length" class="ctx-doc-types" aria-label="资料类型分布">
+              <span v-for="d in docTypeStats" :key="d.ext" class="ctx-type-pill"><b>{{ d.ext }}</b> {{ d.count }}</span>
+              <span class="ctx-type-sum">共 {{ docCount }} 份 · 检索增强 · 回答可溯源</span>
+            </div>
+            <p v-if="ingestMsg" class="ctx-status" role="status">{{ ingestMsg }}</p>
+            <ul v-if="documents.length" class="ctx-doc-list">
+              <li v-for="(name, i) in documents" :key="name" class="ctx-doc">
+                <span class="ctx-doc-no">{{ String(i + 1).padStart(2, '0') }}</span>
+                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9l-6-6Zm0 0v6h6" /></svg>
+                <span class="ctx-doc-name" :title="name">{{ name }}</span>
+              </li>
+            </ul>
+            <p v-else class="ctx-empty">还没有资料文档，上传 PDF、Markdown 或文本后会在这里列出。</p>
+          </section>
+        </div>
+      </section>
 
       <div v-if="orphanWf" class="wf-orphan" role="alert">
         <div class="wf-orphan-body">
@@ -1156,70 +1776,11 @@ onMounted(async () => {
 
       <div v-if="gateBlocking" class="gate-hint">工作流正在等待你的选择或审批，处理后才能继续提问</div>
 
-      <footer class="composer-wrap">
-        <div class="composer" :class="{ blocked: gateBlocking }">
-          <div v-if="pendingImages.length" class="img-preview">
-            <div v-for="(img, i) in pendingImages" :key="img.url" class="img-thumb">
-              <img :src="img.url" :alt="img.file.name">
-              <button class="img-x" @click="removeImage(i)">×</button>
-            </div>
-          </div>
-          <div class="composer-input">
-            <span v-show="!draft && !inputFocus" class="ghost-text" aria-hidden="true">{{ messages.length ? '继续追问，或补充更多细节…' : '描述你的问题，或从下面的建议开始…' }}</span>
-            <textarea
-              ref="textareaEl"
-              v-model="draft"
-              rows="1"
-              aria-label="向 AI 提问，支持检索当前项目代码与资料（Enter 发送，Shift+Enter 换行）"
-              @keydown="onKeydown"
-              @input="autosize"
-              @focus="inputFocus = true"
-              @blur="inputFocus = false"
-              @paste="onPaste"
-              @dragover.prevent
-              @drop="onDrop"
-            ></textarea>
-          </div>
-          <div v-if="attachmentError" class="attach-err">{{ attachmentError }}</div>
-          <div class="composer-bar">
-            <div class="bar-left">
-              <template v-if="visionSupported || demoMode">
-                <button class="tool-btn" title="附加图片（PNG/JPEG/WEBP/GIF，最多 4 张，支持粘贴/拖拽）" @click="imgInputEl?.click()">
-                  <svg viewBox="0 0 24 24" width="15" height="15"><path fill="currentColor" d="M4 5h16a2 2 0 012 2v10a2 2 0 01-2 2H4a2 2 0 01-2-2V7a2 2 0 012-2zm4 4a2 2 0 100 4 2 2 0 000-4zm12 7l-5-5-9 9H4v-2l8-8 6 6h2z"/></svg>
-                </button>
-                <input ref="imgInputEl" type="file" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden @change="onImagePick">
-              </template>
-              <button
-                v-if="thinkingSupported"
-                class="chip"
-                :class="{ on: thinkingEffective, native: thinkingNative }"
-                :aria-pressed="thinkingEffective"
-                :disabled="thinkingNative"
-                :title="thinkingNative ? '该模型内置深度思考，始终开启' : '回答前先推理，耗时更长但更稳'"
-                @click="toggleThinking()"
-              >深度思考</button>
-              <button
-                class="chip"
-                :class="{ on: webOn }"
-                :aria-pressed="webOn"
-                title="开启后 AI 可检索互联网获取最新信息"
-                @click="webOn = !webOn"
-              >联网搜索</button>
-              <button class="chip ghost" title="把草稿重写为更清晰的提问" @click="enhance">增强提问</button>
-            </div>
-            <div class="bar-right">
-              <button v-if="sending" class="send-btn stop" title="停止回答" @click="stop">
-                <span class="stop-ico"></span> 停止
-              </button>
-              <button class="send-btn" :disabled="!canSend" title="发送（Enter）；运行中发送＝打断当前轮并重定向" @click="send()">
-                发送
-                <svg viewBox="0 0 24 24" width="14" height="14"><path fill="currentColor" d="M2 21l21-9L2 3v7l15 2-15 2z"/></svg>
-              </button>
-            </div>
-          </div>
-        </div>
-        <div class="composer-note"><span>回答可能有误，请核对重要信息</span><span class="composer-shortcut">Enter 发送 · Shift + Enter 换行</span></div>
-      </footer>
+      </div>
+      <!-- 模式二：代码工作台（按需挂载；顶部为全站导航，工作台保留自己的项目/视图/搜索工具条） -->
+      <section v-if="viewMode === 'workbench'" class="unified-pane unified-workbench-pane" aria-label="代码工作台" :inert="sidebarOpen">
+        <WorkbenchPane @switch-ask="setView('ask')" />
+      </section>
 
       <transition name="toast">
         <!-- role=status + aria-live：toast 此前是纯视觉提示，屏幕阅读器完全读不到
@@ -1244,300 +1805,36 @@ onMounted(async () => {
         :agent-label="memoryAgentLabel || '平台助手'"
         ask-host
       />
-    </main>
+      </main>
+
+      <!-- 右侧「会话与知识库」栏：问答模式 ≥1241px 常驻；其余情况为覆盖式抽屉 -->
+      <AskSidebar
+        id="ask-navigation"
+        ref="sidebarRef"
+        class="rail"
+        :class="{ 'is-open': sidebarOpen }"
+        @close="closeSidebar"
+        :projects="projects"
+        :current-pid="currentPid"
+        :config="config"
+        :demo="demoMode"
+        :ingest-busy="ingestBusy"
+        :ingest-msg="ingestMsg"
+        :sessions="sessionItems"
+        :current-session-id="sid()"
+        :session-busy="sessionBusy"
+        @ingest="onIngest"
+        @open-settings="openSidebarSettings"
+        @switch-session="selectSidebarSession"
+        @delete-session="deleteAskSession"
+        @fork-session="forkAskSession"
+        @open-knowledge="openKnowledgeFromSidebar"
+      />
+      <AskSettingsHost
+        v-if="fullSettingsOpen && viewMode === 'ask'"
+        :initial-tab="fullSettingsTab"
+        @close="fullSettingsOpen = false"
+      />
+    </div>
   </div>
 </template>
-
-<style scoped>
-.ask-shell { display: flex; height: 100dvh; overflow: hidden; background: var(--bg); }
-.ask-main { flex: 1; min-width: 0; display: flex; flex-direction: column; height: 100dvh; background: var(--surface); }
-/* 左栏宽度手柄：零宽占位，命中区向两侧各扩 4px，不改变现有布局宽度 */
-.ask-resizer { flex: 0 0 0; width: 0; align-self: stretch; position: relative; z-index: 20; cursor: col-resize; touch-action: none; outline: none; }
-.ask-resizer::before { content: ''; position: absolute; top: 0; bottom: 0; left: -4px; right: -4px; }
-.ask-resizer:hover::before, .ask-resizer.dragging::before, .ask-resizer:focus-visible::before { background: color-mix(in srgb, var(--accent) 55%, transparent); }
-@media (max-width: 920px) { .ask-resizer { display: none; } }
-.ask-topbar { flex: 0 0 auto; display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 58px; padding: 10px 28px; border-bottom: 1px solid var(--border); }
-.tb-left { display: flex; align-items: center; gap: 12px; min-width: 0; }
-.tb-title { margin: 0; font-family: var(--font-ui); font-size: var(--fs-h3); font-weight: 600; letter-spacing: -.02em; color: var(--ink); white-space: nowrap; }
-.tb-right { display: flex; align-items: center; gap: 12px; flex: 0 0 auto; }
-.tb-usage { font-family: var(--font-mono); font-size: var(--fs-sm); color: var(--text-muted); white-space: nowrap; }
-.tb-usage.is-warn { color: var(--amber); }
-.tb-usage.is-high { color: var(--danger); }
-.tb-btn { display: inline-flex; align-items: center; gap: 8px; min-height: 36px; border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--surface); color: var(--ink); font-size: var(--fs-sm); font-weight: 500; padding: 6px 12px; cursor: pointer; text-decoration: none; transition: background 150ms; }
-.tb-btn:hover { background: var(--bg-hover); }
-.sidebar-toggle { display: none; align-items: center; justify-content: center; flex-shrink: 0; width: 40px; height: 40px; border: 0; border-radius: var(--r-sm); background: transparent; color: var(--ink); cursor: pointer; }
-.sidebar-toggle:hover { background: var(--bg-hover); }
-.sidebar-backdrop { position: fixed; inset: 0; border: 0; background: var(--scrim); z-index: 59; }
-
-.banner {
-  flex: 0 0 auto;
-  margin: 12px 28px 0;
-  padding: 10px 12px;
-  border: 1px solid var(--border);
-  border-radius: var(--r-md);
-  background: var(--bg-raised);
-  font-family: var(--font-ui);
-  font-size: var(--fs-sm);
-  line-height: 1.6;
-}
-/* 横幅文字统一用 --ink：原先直接用 --accent-2 / --amber 当文字色，在 paper
-   皮肤的黄底上只有 4.32:1（被浏览器回归门禁抓出）。语义仍由左侧色条 + 淡底承担。 */
-.banner.info { background: color-mix(in srgb, var(--accent) 10%, transparent); border-color: var(--accent-2); color: var(--ink); }
-.banner.warn { background: color-mix(in srgb, var(--amber) 10%, transparent); border-color: var(--amber); color: var(--ink); }
-
-.chat-stage { flex: 1; min-height: 0; display: flex; flex-direction: column; position: relative; }
-/* both-edges：滚动条槽位两侧对称留白，对话列中心才与 composer 中心对齐
-   （只留单侧时居中偏半个滚动条，实测消息列左缘 455 而输入框 460，差 5–13px）。 */
-.chat-scroll { flex: 1; min-height: 0; overflow-y: auto; overflow-anchor: none; overscroll-behavior: contain; scrollbar-gutter: stable both-edges; }
-.jump-latest {
-  position: absolute;
-  left: 50%;
-  bottom: 16px;
-  transform: translateX(-50%);
-  z-index: 6;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 36px;
-  padding: 6px 14px;
-  border: 1px solid var(--border);
-  border-radius: var(--r-full);
-  background: var(--bg-raised);
-  color: var(--text);
-  font-family: var(--font-ui);
-  font-size: var(--fs-sm);
-  cursor: pointer;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, .10);
-}
-.jump-latest:hover { background: var(--bg-hover); }
-.chat-col { width: min(840px, 100%); margin: 0 auto; padding: 28px 32px 40px; display: flex; flex-direction: column; gap: 30px; }
-/* 空状态：滚动权交给 .chat-stage，composer 常驻底部 —— 内容再多输入框也可见。 */
-.ask-main.is-empty { overflow: hidden; }
-/* 2026-11-20 空状态垂直居中。
-   原来这里是 `display: contents` + chat-scroll `flex: 0 0 auto` —— 意图是"空状态
-   不产生滚动容器、由 main 统一滚"。但 contents 的提升项在 flex 分配里不可靠：
-   实测 chat-scroll 停在内容高度 630px，main 剩余 212px 白扔（且它仍带着
-   flex: 1 1 0% 的幽灵分配）。改为正常盒子逐层撑满，滚动仍在 main 上。
-   ⚠ 两条踩过的坑：
-   ① 设 `min-height: 0` → 矮视口下 stage 被压到视口高度，内容超出后输入框压到
-      建议列表上（1440×473 实测真重叠）；
-   ② `flex: 1 1 auto`（默认 shrink: 1）→ stage 被压缩到 207px，里面 chat-col
-      仍高 454px，溢出直接盖住 composer。
-   现在 `flex: 1 0 auto`（**禁止收缩**）：空间够时撑满并居中，空间不够时保持
-   内容高度、由 .ask-main 的 overflow-y 滚动 —— 输入框挪到视口下方是可接受的降级，
-   重叠不可接受。 */
-.is-empty .chat-stage { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; overflow-y: auto; }
-.is-empty .chat-scroll { flex: 1 0 auto; display: flex; flex-direction: column; overflow: visible; margin-top: 0; scrollbar-gutter: auto; }
-/* 2026-11-20 空状态垂直居中。
-   试过三条路都失败：① chat-scroll `flex: 0 0 auto` → 内容堆在顶部；
-   ② 改 `flex: 1 1 auto` + 子项 `margin: auto` → main 剩余 212px 就是不分给 grow
-   （contents 提升项与 flex 分配的交互不可靠）；③ `display: contents` 改正常盒子
-   → stage 只撑到内容高度 630，仍不吸收剩余。
-   最后绕开 flex 分配：直接给 chat-col 一个"视口减顶栏"的最小高度并内部居中。
-   内容超高时（矮视口）min-height 不起作用，自然回到顶部排列 + main 滚动。 */
-.is-empty .chat-col.is-welcome {
-  /* 用 margin: auto 在 stage 的剩余空间里居中。
-     stage 已经撑满「topbar 与 composer 之间」，所以这里不需要 min-height ——
-     早先用 calc(100dvh - 58px) 时忘了扣掉 composer 的 208px，大视口反而多出滚动条。 */
-  flex: 0 0 auto;
-  margin-top: auto;
-  margin-bottom: auto;
-}
-.chat-col.is-welcome { width: 100%; padding: 0; }
-.home-layout {
-  width: min(1180px, 100%);
-  margin: 0 auto;
-  padding: 48px 40px 8px;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 300px;
-  gap: 48px;
-  align-items: start;
-}
-.welcome { min-width: 0; text-align: left; }
-.welcome-eyebrow { margin-bottom: 14px; color: var(--accent-text); font-size: var(--fs-sm); font-weight: 600; letter-spacing: .04em; }
-.welcome-title { margin: 0 0 14px; font-family: var(--font-ui); font-size: clamp(28px, 3vw, 38px); font-weight: 600; line-height: 1.3; letter-spacing: -.035em; color: var(--ink); }
-.welcome-desc { margin: 0; max-width: 600px; font-size: var(--fs-h3); line-height: 1.75; color: var(--text-muted); }
-/* 2026-11-20 裸列表化：这里原本把 .suggestion 覆盖成"卡片"
-   （border + radius + gap: 8px + padding 12/14），把 shared/ui-v2.css 里
-   已经写好的裸列表样式整个盖住了 —— 那套是「序号 01/02/03 + 底边细线 +
-   hover 底边变强调色 + 箭头右移」的 grid 四列结构，与本组件的 DOM 完全对应。
-   用户选「做成无卡片的裸列表」，所以撤掉这里的卡片覆盖，只保留 ui-v2 没定义的
-   部分（copy 排版、icon 色、箭头位移）。 */
-.suggestions { margin: 26px 0 0; }
-.suggestion:hover .suggestion-copy > span,
-.suggestion:hover .suggestion-arrow { color: color-mix(in srgb, var(--ink) 72%, var(--bg-hover)); }
-.suggestion-icon { color: var(--accent-text); flex: 0 0 auto; margin-top: 2px; }
-.suggestion-copy { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
-.suggestion-copy strong { font-size: var(--fs-body); font-weight: 600; }
-.suggestion-copy > span { font-size: var(--fs-sm); line-height: 1.6; color: var(--text-muted); }
-.suggestion-arrow { color: var(--text-muted); margin-left: auto; font-size: var(--fs-body); }
-.home-rail {
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 28px;
-  padding-left: 32px;
-  border-left: 1px solid var(--border);
-}
-.rail-block { min-width: 0; }
-.rail-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
-.rail-head h3 { margin: 0; color: var(--text-muted); font-size: var(--fs-cap); font-weight: 600; letter-spacing: .04em; }
-.rail-count { color: var(--text-muted); font-size: var(--fs-cap); font-variant-numeric: tabular-nums; }
-.rail-workspace { display: flex; flex-direction: column; gap: 4px; margin-bottom: 12px; }
-.rail-workspace strong { font-size: var(--fs-md); font-weight: 600; color: var(--text); }
-.rail-path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-muted); font-family: var(--font-mono); font-size: var(--fs-cap); }
-.rail-docs { display: flex; flex-direction: column; gap: 2px; }
-.rail-doc { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 6px 0; color: var(--text); font-size: var(--fs-sm); }
-.rail-doc svg { flex: none; color: var(--text-muted); }
-.rail-doc span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.rail-empty { margin: 0; color: var(--text-muted); font-size: var(--fs-sm); line-height: 1.7; }
-.rail-upload {
-  min-height: 28px;
-  padding: 4px 8px;
-  border: 0;
-  border-radius: var(--r-sm);
-  background: none;
-  color: var(--accent-text);
-  font-family: var(--font-ui);
-  font-size: var(--fs-sm);
-  cursor: pointer;
-}
-.rail-upload:hover:not(:disabled) { background: var(--bg-hover); }
-.rail-upload:disabled { color: var(--text-muted); cursor: default; }
-.rail-status { margin: 0 0 6px; color: var(--text-muted); font-size: var(--fs-cap); line-height: 1.6; }
-.rail-meta { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px 14px; margin: 0; font-size: var(--fs-sm); line-height: 1.6; }
-.rail-meta dt { color: var(--text-muted); }
-.rail-meta dd { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
-.rail-link { display: inline-flex; align-items: center; gap: 4px; margin-top: 14px; color: var(--accent-text); font-size: var(--fs-sm); text-decoration: none; }
-.rail-link:hover { text-decoration: underline; text-underline-offset: 3px; }
-.composer-wrap { flex: 0 0 auto; width: min(840px, 100%); align-self: center; padding: 12px 32px 18px; }
-.is-empty .composer-wrap { width: min(1180px, 100%); margin-bottom: 0; padding: 24px 40px 40px; }
-.is-empty .composer { max-width: none; }
-.composer { background: var(--bg-raised); border: 1px solid var(--border-strong); border-radius: var(--r-lg); padding: 12px 14px; transition: border-color 150ms, box-shadow 150ms; }
-.composer:focus-within { border-color: var(--accent-text); box-shadow: 0 0 0 2px var(--accent-soft); }
-.composer-input { position: relative; }
-.composer textarea { display: block; width: 100%; min-height: 50px; border: none; outline: none; resize: none; background: transparent; font-family: var(--font-ui); font-size: var(--fs-h3); line-height: 1.7; color: var(--text); padding: 4px; max-height: 160px; }
-.composer textarea::placeholder { color: var(--text-muted); }
-.ghost-text { position: absolute; inset: 0; padding: 4px; font-size: var(--fs-h3); line-height: 1.7; color: var(--text-muted); pointer-events: none; }
-.composer-note { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 8px 4px 0; color: var(--text-muted); font-size: var(--fs-cap); }
-.followups { display: flex; flex-direction: column; gap: 8px; margin-top: -8px; padding: 0 2px; }
-.followups-label { color: var(--text-muted); font-size: var(--fs-cap); font-weight: 500; }
-.followups-row { display: flex; flex-wrap: wrap; gap: 8px; }
-.followup {
-  display: inline-flex; align-items: flex-start; gap: 6px;
-  border: 1px solid var(--border);
-  border-radius: var(--r-full); background: transparent; color: var(--text);
-  font-family: var(--font-sans); font-size: var(--fs-sm);
-  padding: 6px 12px; cursor: pointer; text-align: left; line-height: 1.5;
-  transition: background 130ms, color 130ms, border-color 130ms;
-}
-.followup-arrow { flex: none; color: var(--accent-text); }
-.followup-label { min-width: 0; overflow-wrap: anywhere; }
-.followup:hover { background: var(--bg-hover); border-color: var(--border-strong); }
-
-.img-preview { display: flex; flex-wrap: wrap; gap: 8px; padding: 4px 6px 8px; }
-.img-thumb { position: relative; }
-.img-thumb img { width: 64px; height: 64px; object-fit: cover; border: var(--edge-w-strong) solid var(--edge-ink);
-border-radius: var(--r-sm); }
-.img-x {
-  position: absolute; top: -8px; right: -8px;
-  width: 18px; height: 18px;
-  border: var(--edge-w-strong) solid var(--edge-ink);
-  border-radius: var(--r-sm); background: var(--ink); color: var(--bg);
-  font-size: var(--fs-sm); line-height: 1; cursor: pointer;
-  display: grid; place-items: center;
-}
-.attach-err { padding: 0 6px 6px; font-family: var(--font-mono); font-size: var(--fs-sm); color: var(--danger); }
-
-.composer-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-top: 8px; }
-.bar-left { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
-.bar-right { display: flex; gap: 8px; flex: 0 0 auto; }
-.tool-btn { width: 36px; height: 36px; border: 0; border-radius: var(--r-sm); background: transparent; color: var(--text-muted); cursor: pointer; display: inline-flex; align-items: center; justify-content: center; }
-.tool-btn:hover { color: var(--accent-text); background: var(--bg-hover); }
-.chip { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; border: 1px solid transparent; border-radius: var(--r-sm); background: transparent; color: var(--text-muted); font-size: var(--fs-sm); font-weight: 500; padding: 4px 8px; cursor: pointer; transition: background 150ms, color 150ms; }
-.chip:hover { background: var(--bg-hover); color: var(--ink); }
-.chip.on { background: var(--accent-soft); color: var(--accent-text); }
-.chip.on::before { content: ''; width: 5px; height: 5px; border-radius: 50%; background: currentColor; }
-.chip.native { cursor: default; }
-.send-btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 36px; border: 1px solid transparent; border-radius: var(--r-md); background: var(--accent); color: var(--accent-ink); font-size: var(--fs-md); font-weight: 600; padding: 8px 14px; cursor: pointer; transition: background 150ms; }
-.send-btn:hover:not(:disabled) { background: var(--accent-deep); }
-.send-btn:disabled { background: var(--bg-hover); color: var(--text-muted); cursor: not-allowed; }
-.send-btn.stop { background: var(--bg-raised); color: var(--danger); border-color: var(--danger); }
-.stop-ico { width: 10px; height: 10px; background: currentColor; }
-
-/* toast */
-.toast {
-  position: fixed; top: 18px; left: 50%; transform: translateX(-50%);
-  background: var(--ink); color: var(--bg);
-  font-family: var(--font-mono); font-size: var(--fs-sm);
-  padding: 10px 16px; border: 1px solid var(--edge-ink);
-  border-radius: var(--r-md); box-shadow: 0 4px 16px rgba(0, 0, 0, .14);
-  z-index: 200; max-width: 70vw;
-}
-.toast-enter-from, .toast-leave-to { opacity: 0; transform: translate(-50%, -8px); }
-.toast-enter-active, .toast-leave-active { transition: all .2s cubic-bezier(.2,.8,.2,1); }
-
-/* 孤儿工作流恢复条 / 审批门提示 */
-.wf-orphan {
-  flex: 0 0 auto;
-  display: flex; align-items: center; gap: 12px;
-  margin: 0 28px 10px; padding: 10px 12px;
-  border: 1px solid var(--amber); border-radius: var(--r-md); background: color-mix(in srgb, var(--amber) 8%, transparent);
-  font-family: var(--font-ui); font-size: var(--fs-sm); color: var(--text);
-}
-.wf-orphan-body { flex: 1; min-width: 0; }
-.wf-orphan-err { color: var(--danger); margin-top: 4px; }
-.wf-orphan-btn {
-  flex: 0 0 auto;
-  border: 1px solid var(--border-strong);
-  border-radius: var(--r-sm); background: var(--bg-raised); color: var(--text);
-  font-family: var(--font-ui); font-size: var(--fs-sm); padding: 6px 12px; cursor: pointer;
-  transition: background 130ms, color 130ms, border-color 130ms;
-}
-.wf-orphan-btn:hover { background: var(--ink); color: var(--bg); }
-.wf-orphan-btn.danger:hover { background: var(--danger); border-color: var(--danger); color: var(--danger-ink); }
-.wf-orphan-btn:disabled { opacity: .55; cursor: default; }
-.gate-hint { flex: 0 0 auto; margin: 0 28px 8px; text-align: center; font-family: var(--font-ui); font-size: var(--fs-sm); color: var(--amber); }
-.composer.blocked { opacity: .7; }
-.composer.blocked textarea { pointer-events: none; }
-
-@media (max-width: 1100px) and (min-width: 921px) {
-  .home-layout { grid-template-columns: minmax(0, 1fr) 240px; gap: 32px; padding: 40px 32px 8px; }
-  .home-rail { padding-left: 24px; }
-  .is-empty .composer-wrap { padding: 20px 32px 40px; }
-}
-@media (max-width: 920px) {
-  .home-layout { grid-template-columns: minmax(0, 1fr); gap: 24px; padding: 40px 32px 8px; }
-  .home-rail { display: none; }
-  .is-empty .composer-wrap { padding: 20px 32px 40px; }
-}
-@media (max-width: 920px) {
-  .sidebar-toggle { display: inline-flex; }
-  .ask-topbar { padding: 8px 20px; }
-}
-@media (max-width: 600px) {
-  .ask-topbar { padding: 8px 12px; gap: 8px; }
-  .tb-left { gap: 8px; }
-  .tb-usage, .composer-shortcut { display: none; }
-  .chat-col { padding: 24px 20px; }
-  .home-layout { padding: 28px 20px 8px; gap: 24px; }
-  .home-rail { display: none; }
-  .welcome-title { font-size: var(--fs-display); }
-  .welcome-desc { font-size: var(--fs-body); }
-  .composer-wrap { padding: 12px 16px 16px; }
-  .is-empty .composer-wrap { padding: 16px 20px 32px; }
-  .composer { padding: 12px; }
-  .composer-bar { flex-wrap: nowrap; gap: 6px; }
-  .bar-left { flex: 1; min-width: 0; gap: 2px; }
-  .bar-right { margin-left: auto; }
-  .chip { min-height: 44px; padding: 6px 4px; font-size: var(--fs-sm); }
-  .tool-btn { width: 34px; }
-  .send-btn { min-height: 44px; padding: 8px 12px; }
-  .jump-latest { min-height: 44px; }
-  .suggestions { margin-top: 24px; }
-  .suggestion { padding: 14px 4px; align-items: center; }
-  .suggestion-copy { gap: 2px; }
-  .banner { margin: 12px 16px 0; }
-  .wf-orphan { margin-inline: 16px; flex-wrap: wrap; }
-}
-</style>

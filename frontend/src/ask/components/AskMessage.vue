@@ -19,6 +19,8 @@ const emit = defineEmits<{
   (e: 'wfGate', open: boolean): void
   (e: 'wfActivity'): void
   (e: 'ask', value: string): void
+  /** DocMind 特色：点击「可溯源」印章，跳到主区「出处」页签核对全部引用。 */
+  (e: 'openEvidence'): void
 }>()
 // 选项框一经点选即锁定：后端把选择当"下一轮用户消息"处理，同一条 ask 重复点会
 // 触发多次发送，所以本地记一次 answered、点后续按钮不再响应（自由文本另说）。
@@ -332,6 +334,20 @@ const phaseLabel = computed(() => {
         <span v-if="statusLabel" class="ai-status" :class="`tone-${presentation.tone}`" role="status">{{ statusLabel }}</span>
         <span v-if="streaming" class="live-dots" aria-hidden="true"><i /><i /><i /></span>
         <span v-if="elapsedLabel" class="ai-time">{{ elapsedLabel }}</span>
+        <!-- DocMind 自己的「可溯源」印章：仅当成稿且正文引用的文件真实存在时出现，点击查看全部出处。 -->
+        <button
+          v-if="!streaming && refs.length"
+          type="button"
+          class="trace-seal"
+          :title="'查看答案出处：' + refs.length + ' 处可核对的引用'"
+          @click="emit('openEvidence')"
+        >
+          <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M8 1.8 13 4.4v3.4c0 3.1-2 5.1-5 6.4-3-1.3-5-3.3-5-6.4V4.4L8 1.8Z" />
+            <path d="m5.8 7.9 1.6 1.6 2.9-3.1" />
+          </svg>
+          可溯源 · {{ refs.length }} 处出处
+        </button>
       </div>
       <div class="ai-col">
         <!-- 推理轨迹执行中展开，答案阶段自动收起；点击可覆盖当前轮的默认状态。 -->
@@ -516,6 +532,8 @@ const phaseLabel = computed(() => {
   color: var(--accent-text);
 }
 .ai-name { font-size: var(--fs-md); font-weight: 600; letter-spacing: -.01em; color: var(--text); }
+/* 「可溯源」印章仅在知源白皮肤（ask-harness.css）中显示，历史皮肤保持原样。 */
+.trace-seal { display: none; }
 .ai-time { margin-left: auto; font-family: var(--font-mono); font-size: var(--fs-cap); color: var(--text-faint); }
 
 @keyframes msg-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }

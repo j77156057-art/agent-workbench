@@ -310,8 +310,8 @@ const viewBtn = ref<HTMLButtonElement | null>(null)
 // 它们的初值与赋值都已无来源（恒假/恒 null），属于舱删除后未清干净的 dead code。
 /** 统一设置页（用量费用 / 网络搜索 / MCP / 智能体 / 运行与引擎）显隐 */
 const settingsVisible = ref(false)
-const settingsSection = ref<'usage' | 'search' | 'mcp' | 'agent' | 'model' | 'runtime'>('usage')
-function openSettings(tab: 'usage' | 'search' | 'mcp' | 'agent' | 'model' | 'runtime' = 'usage') {
+const settingsSection = ref<'usage' | 'search' | 'mcp' | 'agent' | 'memory' | 'model' | 'runtime' | 'appearance'>('usage')
+function openSettings(tab: 'usage' | 'search' | 'mcp' | 'agent' | 'memory' | 'model' | 'runtime' | 'appearance' = 'usage') {
   settingsSection.value = tab
   // 先同步挂载异步设置组件，再切换可见状态，避免首次点击时 watcher
   // 与异步 chunk 加载交错导致弹层没有进入 DOM。
@@ -324,7 +324,8 @@ function openSystemResources(ev: MouseEvent) {
 }
 function onOpenSettings(ev: Event) {
   const tab = (ev as CustomEvent<{ tab?: string }>).detail?.tab
-  openSettings(tab === 'mcp' ? 'mcp' : tab === 'model' ? 'model' : tab === 'runtime' ? 'runtime' : 'usage')
+  const allowed = ['usage', 'search', 'mcp', 'agent', 'memory', 'model', 'runtime', 'appearance'] as const
+  openSettings((allowed as readonly string[]).includes(String(tab)) ? tab as typeof allowed[number] : 'usage')
 }
 /**
  * 重型弹层首次打开才挂载（异步 chunk 届时才下载）；挂载后常驻、关闭不销毁，
@@ -508,6 +509,8 @@ async function initProjects() {
       appEvents.emit('docmind:focus-chat', { reload: true })
     }
     currentProjectId.value = backendCurrent
+    // 统一页：告知共享侧栏（问答）当前工作台项目已对齐，驱动工作区/知识库与问答上下文同步。
+    window.dispatchEvent(new CustomEvent('docmind:workspace-synced'))
   } catch (e) {
     projectError.value = (e as Error).message || '加载项目列表失败'
   }
@@ -1039,7 +1042,7 @@ onBeforeUnmount(() => {
 
     <div v-if="demoMode" class="wb-demo-banner">
       <b>示例演示</b>
-      <span>你正在浏览的是离线演示版，所有数据均为示例。在本地启动 Agent 工作台 并连接你的项目后，这里会显示真实文件和真实问答。</span>
+      <span>你正在浏览的是离线演示版，所有数据均为示例。在本地启动 DocMind 本地服务并连接你的项目后，这里会显示真实文件和真实问答。</span>
     </div>
 
     <div
@@ -1225,7 +1228,7 @@ onBeforeUnmount(() => {
 
       <div v-if="!treeError && !tree && !demoMode" class="wb-booting">
         <div class="cv-spinner" />
-        <p>正在连接本地 Agent 工作台 服务…</p>
+        <p>正在连接 DocMind 本地服务…</p>
       </div>
     </div>
 

@@ -154,6 +154,12 @@ function openFullContext() {
   openAgentContext(card.agent_id, card.name || card.agent_id)
 }
 
+// 统一页（2026-12）：工作台 ChatDock 里的卡片墙也能一键回到顶部导航的「平台助手」，
+// 不再整页刷新到 /，也不再用已不存在的「问答页」措辞。
+function goAskAssistant() {
+  window.dispatchEvent(new CustomEvent('docmind:go-assistant-chat'))
+}
+
 watch(() => props.visible, visible => {
   if (visible) {
     void loadRoster().then(() => loadDetail())
@@ -165,16 +171,16 @@ watch(() => props.sessionId, () => { if (props.visible) void loadRoster().then((
 
 <template>
   <Transition name="aw-panel">
-    <section v-if="visible" class="aw" :class="{ 'aw--embedded': embedded }" role="dialog" aria-label="Agent 工作台">
+    <section v-if="visible" class="aw" :class="{ 'aw--embedded': embedded }" role="dialog" aria-label="子 Agent 卡片墙">
       <header class="aw-head">
         <div class="aw-identity">
           <span class="aw-mark" aria-hidden="true"><i /><i /><i /></span>
           <div>
-            <strong>Agent 工作台</strong>
+            <strong>子 Agent 卡片墙</strong>
             <span>卡片墙 · {{ subAgentCount }} 个子 Agent · 最近 {{ lastActiveLabel }}</span>
           </div>
         </div>
-        <a v-if="!askHost && cards.length" class="aw-link" href="/">平台助手在问答页 ↗</a>
+        <a v-if="!askHost && cards.length" class="aw-link" href="/" data-docmind-intent="ask-assistant" @click.prevent="goAskAssistant">平台助手在顶部导航 ↗</a>
         <button v-if="!embedded" class="aw-close" type="button" aria-label="关闭" @click="closeAgentWall">×</button>
       </header>
 
@@ -211,7 +217,7 @@ watch(() => props.sessionId, () => { if (props.visible) void loadRoster().then((
           </p>
           <p v-else class="aw-empty-hint">这个会话还没有派发过子 Agent。需要并行处理时，平台助手会自动拆出子任务。</p>
           <p v-if="!askHost" class="aw-empty-hint">
-            平台助手本体在问答页：<a href="/">去问答页打开平台助手 ↗</a>
+            平台助手本体常驻顶部导航：<a href="/" data-docmind-intent="ask-assistant" @click.prevent="goAskAssistant">打开平台助手 ↗</a>
           </p>
         </div>
       </div>

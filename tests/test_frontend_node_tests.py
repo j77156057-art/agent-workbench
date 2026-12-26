@@ -121,18 +121,27 @@ class FrontendBehaviourTests(unittest.TestCase):
         # 漏了它，于是这条守卫自己红着，正好说明了「正则收窄会让守卫失效」。
         pattern = re.compile(
             r"from '\.\./src/([A-Za-z0-9_-]+(?:/[A-Za-z0-9_-]+)*)\.ts'")
+        # 例外：项目指纹模块是 Vite 配置与构建共用的根级生产模块（frontend/projectIdentity.ts），
+        # 不在 src/ 下；projectIdentity.test.mjs 直接 import '../projectIdentity.ts' 是合法入口。
+        # 同样要求它必须是真实存在的生产文件。
+        root_pattern = re.compile(
+            r"from '\.\./([A-Za-z0-9_-]+)\.ts'")
         for name in per_file:
             body = (TEST_DIR / name).read_text(encoding="utf-8")
             targets = pattern.findall(body)
-            self.assertTrue(targets, "%s 没有 import 生产模块" % name)
+            root_targets = [m for m in root_pattern.findall(body) if not m.startswith("src/")]
+            self.assertTrue(targets or root_targets, "%s 没有 import 生产模块" % name)
             for module in targets:
-                # 逐段查，且**不许**用 glob / 存在性近似 —— `api/foo` 与 `apifoo`
-                # 在 `is_file()` 面前无法区分，但它们在文件系统上是两个不同的东西。
+                # 逐段查，且不许用 glob / 存在性近似：api/foo 与 apifoo 在 is_file() 面前
+                # 无法区分，但它们在文件系统上是两个不同的东西。
                 self.assertTrue((sources / (module + ".ts")).is_file(),
                                 "%s import 的 %s.ts 不存在" % (name, module))
-                # 反向：引用的必须是**真实存在的生产文件**，不能是测试目录里的副本
+                # 反向：引用的必须是真实存在的生产文件，不能是测试目录里的副本
                 self.assertNotIn("/tests/", module,
                                  "%s 引用的像是测试目录里的东西：%s" % (name, module))
+            for module in root_targets:
+                self.assertTrue((FRONTEND / (module + ".ts")).is_file(),
+                                "%s import 的根级模块 %s.ts 不存在" % (name, module))
 
     def test_the_guard_pattern_accepts_a_module_under_a_subdirectory(self):
         """**反向守卫**：别再把正则收窄到「路径里不能有 `/`」。

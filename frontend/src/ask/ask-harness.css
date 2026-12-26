@@ -1,0 +1,2658 @@
+/* =============================================================
+   DocMind ·「知源白」问答页版式层（2026-12 重构）
+
+   结构：清透留白 + 信息优先的现代 AI 工作台，但主角是 DocMind 自己的
+   知识库、出处与执行轨迹：
+     左侧雾白导航栏（品牌 / 新对话 / 功能导航 / 工作区会话 / 资料 / 更多）
+     右侧纯白主面板（标题 + 模式徽标 / 标签条 / 对话·出处·轨迹·知识库 / 圆角输入区 / 状态栏）
+
+   选择器约定：html[data-skin] #app …  —— 比历史 #app … 规则高一级特异性，
+   且本文件在 main.ts 最后引入；颜色一律读令牌，旧皮肤仍保留各自配色。
+   消息正文的阅读样式只在 harness 皮肤下覆写（旧皮肤保持原有版式）。
+   ============================================================= */
+
+/* ============================================================
+   1. 外壳 / 侧栏
+   ============================================================ */
+html[data-skin] #app .ask-shell {
+  display: flex;
+  height: 100dvh;
+  overflow: hidden;
+  background: var(--bg);
+}
+html[data-skin] #app .ask-main {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+  overflow: hidden;
+  background: var(--surface);
+  container: ask-main / inline-size;
+}
+html[data-skin] #app .ask-resizer {
+  flex: 0 0 0;
+  width: 0;
+  align-self: stretch;
+  position: relative;
+  z-index: 20;
+  cursor: col-resize;
+  touch-action: none;
+  outline: none;
+}
+html[data-skin] #app .ask-resizer::before { content: ''; position: absolute; top: 0; bottom: 0; left: -4px; right: -4px; }
+html[data-skin] #app .ask-resizer:hover::before,
+html[data-skin] #app .ask-resizer.dragging::before,
+html[data-skin] #app .ask-resizer:focus-visible::before { background: color-mix(in srgb, var(--accent) 45%, transparent); }
+
+html[data-skin] #app .ask-side.ask-side.ask-side {
+  /* 复位历史反色侧栏在 .ask-side 子树里重绑的令牌（见 shared/harness.css 的 --dsh-* 别名）。 */
+  --ink: var(--dsh-ink);
+  --text: var(--dsh-text);
+  --text-muted: var(--dsh-muted);
+  --text-faint: var(--dsh-muted);
+  --muted: var(--dsh-muted);
+  --faint: var(--dsh-muted);
+  --border: var(--dsh-border);
+  --border-strong: var(--dsh-border-strong);
+  --bg-hover: var(--dsh-hover);
+  --bg-selected: var(--dsh-selected);
+  --accent-text: var(--dsh-accent-text);
+  --ui2-rail-bg: var(--dsh-bg);
+  --ui2-rail-text: var(--dsh-ink);
+  --ui2-rail-muted: var(--dsh-muted);
+  --ui2-rail-line: var(--dsh-border);
+  --ui2-accent-solid: var(--dsh-accent);
+  box-sizing: border-box;
+  flex: 0 0 280px;
+  width: 280px;
+  height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  min-height: 0;
+  padding: 16px 12px 10px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  border-right: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--font-ui);
+  font-size: 14px;
+  line-height: 1.5;
+  box-shadow: none;
+  scrollbar-width: thin;
+}
+html[data-skin] #app .ask-side button,
+html[data-skin] #app .ask-side a { font-family: inherit; font-size: inherit; line-height: inherit; }
+html[data-skin] #app .ask-side button { cursor: pointer; }
+html[data-skin] #app .ask-side button:disabled { cursor: not-allowed; }
+html[data-skin] #app .ask-side :is(button, a):focus-visible { outline: 2px solid color-mix(in srgb, var(--accent) 65%, transparent); outline-offset: -2px; }
+html[data-skin] #app .ask-side svg { flex-shrink: 0; }
+
+/* —— 品牌 —— */
+html[data-skin] #app .ask-side .brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  min-height: 36px;
+  margin: 0 0 16px;
+  padding: 0 8px;
+}
+html[data-skin] #app .ask-side .brand-mark { display: flex; align-items: center; justify-content: center; width: 30px; height: 30px; color: var(--ink); }
+html[data-skin] #app .ask-side .brand-name {
+  flex: 0 0 auto;
+  color: var(--ink);
+  font-family: var(--font-ui);
+  font-size: 20px;
+  font-weight: 800;
+  letter-spacing: -.035em;
+  line-height: 1;
+}
+html[data-skin] #app .ask-side .brand-badge {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  height: 17px;
+  margin-top: 2px;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: var(--ink);
+  color: var(--surface);
+  font-family: var(--font-ui);
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: .07em;
+  line-height: 1;
+}
+html[data-skin] #app .ask-side .brand-text { display: none; }
+html[data-skin] #app .ask-side .brand-sub { display: none; }
+html[data-skin] #app .ask-side .icon-button {
+  display: inline-flex;
+  flex: 0 0 34px;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: background .14s, color .14s;
+}
+html[data-skin] #app .ask-side .icon-button:hover:not(:disabled) { background: var(--bg-hover); color: var(--ink); }
+html[data-skin] #app .ask-side .sidebar-close.icon-button { display: none; margin-left: auto; margin-right: -4px; }
+
+/* —— 新对话 —— */
+html[data-skin] #app .ask-side .new-chat {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  flex-shrink: 0;
+  width: 100%;
+  height: 44px;
+  min-height: 44px;
+  margin: 0 0 18px;
+  padding: 0 14px;
+  border: 1px solid var(--border-strong);
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--ink);
+  font-family: var(--font-ui);
+  font-size: 15px;
+  font-weight: 500;
+  line-height: 1;
+  box-shadow: 0 1px 2px rgba(16, 24, 40, .04);
+  transition: background .15s, border-color .15s, box-shadow .15s, transform .15s;
+  --btn-fill: var(--surface);
+}
+html[data-skin] #app .ask-side .new-chat:hover {
+  background: color-mix(in srgb, var(--surface) 88%, var(--bg-hover));
+  border-color: color-mix(in srgb, var(--accent) 30%, var(--border-strong));
+  box-shadow: 0 4px 12px rgba(16, 24, 40, .07);
+  transform: none;
+}
+html[data-skin] #app .ask-side .new-chat svg { color: var(--ink); }
+
+/* —— 导航 —— */
+html[data-skin] #app .ask-side .side-nav { display: flex; flex-direction: column; gap: 2px; flex-shrink: 0; margin: 0 0 16px; padding: 0; }
+html[data-skin] #app .ask-side .nav-link {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  height: 40px;
+  min-height: 40px;
+  margin: 0;
+  padding: 0 10px;
+  border: 0;
+  border-left: 0;
+  border-radius: 9px;
+  background: transparent;
+  box-shadow: none;
+  color: var(--ink);
+  font-family: var(--font-ui);
+  font-size: 15px;
+  font-weight: 400;
+  line-height: 1;
+  text-align: left;
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background .12s, color .12s;
+}
+html[data-skin] #app .ask-side .nav-link svg { width: 18px; height: 18px; color: var(--ink); opacity: .9; }
+html[data-skin] #app .ask-side .nav-link:hover { background: var(--bg-hover); color: var(--ink); }
+html[data-skin] #app .ask-side .nav-link[aria-current='page'],
+html[data-skin] #app .ask-side .nav-link.is-active {
+  background: var(--bg-hover);
+  border-left-color: transparent;
+  box-shadow: none;
+  color: var(--ink);
+  font-weight: 500;
+}
+
+/* —— 工作区 —— */
+html[data-skin] #app .ask-side .dsh-workspace { display: flex; flex-direction: column; min-height: 0; flex: 0 0 auto; }
+html[data-skin] #app .ask-side .dsh-ws-head { display: flex; align-items: center; justify-content: space-between; height: 30px; margin: 0 0 2px; padding: 0 10px; }
+html[data-skin] #app .ask-side .dsh-ws-title { color: var(--text-muted); font-family: var(--font-ui); font-size: 13px; font-weight: 400; letter-spacing: .02em; }
+html[data-skin] #app .ask-side .dsh-ws-tools { display: flex; align-items: center; gap: 2px; margin-right: -4px; }
+html[data-skin] #app .ask-side .dsh-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: background .12s, color .12s, opacity .12s;
+}
+html[data-skin] #app .ask-side .dsh-icon-btn:hover:not(:disabled) { background: var(--bg-hover); color: var(--ink); }
+html[data-skin] #app .ask-side .dsh-icon-btn.on { background: var(--bg-selected); color: var(--ink); }
+html[data-skin] #app .ask-side .dsh-icon-btn:disabled { opacity: .4; cursor: not-allowed; }
+html[data-skin] #app .ask-side .session-search {
+  width: 100%;
+  height: 34px;
+  margin: 2px 0 8px;
+  padding: 0 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 9px;
+  background: var(--surface);
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: 13px;
+  line-height: 1.4;
+  outline: none;
+  box-shadow: none;
+  transition: border-color .15s, box-shadow .15s;
+}
+html[data-skin] #app .ask-side .session-search::placeholder { color: var(--text-muted); }
+html[data-skin] #app .ask-side .session-search:focus { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 14%, transparent); }
+html[data-skin] #app .ask-side .dsh-group { min-width: 0; }
+html[data-skin] #app .ask-side .dsh-group-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 34px;
+  padding: 0 10px;
+  color: var(--ink);
+  font-family: var(--font-ui);
+  font-size: 14px;
+  font-weight: 400;
+  line-height: 1;
+}
+html[data-skin] #app .ask-side .dsh-group-head .dsh-folder { color: var(--text-muted); }
+html[data-skin] #app .ask-side .dsh-group-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+html[data-skin] #app .ask-side .dsh-ingest:empty { display: none; }
+html[data-skin] #app .ask-side .ingest-msg { margin: 2px 10px 6px 34px; color: var(--text-muted); font-size: 12px; line-height: 1.5; }
+html[data-skin] #app .ask-side .sess-list { display: flex; flex-direction: column; gap: 1px; padding: 1px 0 0 16px; min-width: 0; }
+html[data-skin] #app .ask-side .sess-item {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: 100%;
+  height: 40px;
+  min-height: 40px;
+  margin: 0;
+  padding: 0 10px;
+  border: 0;
+  border-left: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--ink);
+  transition: background .12s;
+  cursor: pointer;
+}
+html[data-skin] #app .ask-side .sess-item:hover { background: var(--bg-hover); }
+html[data-skin] #app .ask-side .sess-item.active { background: var(--bg-selected); box-shadow: none; }
+html[data-skin] #app .ask-side .sess-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+html[data-skin] #app .ask-side .sess-main:disabled { cursor: wait; }
+html[data-skin] #app .ask-side .sess-copy { display: block; min-width: 0; width: 100%; }
+html[data-skin] #app .ask-side .sess-copy strong {
+  display: block;
+  overflow: hidden;
+  color: var(--ink);
+  font-family: var(--font-ui);
+  font-size: 14px;
+  font-weight: 400;
+  line-height: 1.4;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+html[data-skin] #app .ask-side .sess-item.active .sess-copy strong { font-weight: 500; }
+html[data-skin] #app .ask-side .sess-copy small { display: none; }
+html[data-skin] #app .ask-side .sess-time {
+  flex: none;
+  margin-left: 8px;
+  color: var(--text-muted);
+  font-family: var(--font-ui);
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+html[data-skin] #app .ask-side .sess-actions { display: none; align-items: center; gap: 2px; flex: none; margin-left: 4px; }
+html[data-skin] #app .ask-side .sess-item:hover .sess-actions,
+html[data-skin] #app .ask-side .sess-item:has(:focus-visible) .sess-actions { display: inline-flex; }
+html[data-skin] #app .ask-side .sess-item:hover .sess-time,
+html[data-skin] #app .ask-side .sess-item:has(:focus-visible) .sess-time { display: none; }
+html[data-skin] #app .ask-side .sess-action { width: 26px; height: 26px; flex-basis: 26px; border-radius: 7px; font-size: 12px; opacity: 1; }
+html[data-skin] #app .ask-side .sess-fork { width: auto; flex-basis: auto; padding: 0 6px; font-size: 12px; line-height: 26px; white-space: nowrap; }
+html[data-skin] #app .ask-side .sess-action:hover:not(:disabled) { background: color-mix(in srgb, var(--ink) 7%, transparent); color: var(--ink); }
+html[data-skin] #app .ask-side .sess-del:hover:not(:disabled) { color: var(--danger); }
+html[data-skin] #app .ask-side .dsh-ws-empty { margin: 4px 10px 6px 34px; color: var(--text-muted); font-size: 12.5px; line-height: 1.6; }
+
+/* —— 资料文档 —— */
+html[data-skin] #app .ask-side .dsh-docs { margin-top: 12px; min-width: 0; }
+html[data-skin] #app .ask-side .dsh-docs-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 34px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ink);
+  font-family: var(--font-ui);
+  font-size: 14px;
+  font-weight: 400;
+  line-height: 1;
+  text-align: left;
+  cursor: pointer;
+  transition: background .12s;
+}
+html[data-skin] #app .ask-side .dsh-docs-toggle:hover { background: var(--bg-hover); }
+html[data-skin] #app .ask-side .dsh-docs-toggle .dsh-folder { color: var(--text-muted); }
+html[data-skin] #app .ask-side .dsh-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 18px;
+  padding: 0 6px;
+  margin-left: 2px;
+  border-radius: 6px;
+  background: var(--bg-hover);
+  color: var(--text-muted);
+  font-family: var(--font-ui);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1;
+}
+html[data-skin] #app .ask-side .dsh-caret { margin-left: auto; color: var(--text-muted); transition: transform .16s; transform: rotate(-90deg); }
+html[data-skin] #app .ask-side .dsh-caret.open { transform: rotate(0deg); }
+html[data-skin] #app .ask-side .file-list { display: flex; flex-direction: column; gap: 1px; max-height: none; overflow: visible; padding: 2px 0 0 16px; }
+html[data-skin] #app .ask-side .file-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  height: 32px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-muted);
+  font-family: var(--font-ui);
+  font-size: 13px;
+  line-height: 1.4;
+}
+html[data-skin] #app .ask-side .file-item:hover { background: var(--bg-hover); color: var(--ink); }
+html[data-skin] #app .ask-side .file-item svg { color: var(--text-muted); }
+html[data-skin] #app .ask-side .file-nm { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+html[data-skin] #app .ask-side .dsh-more-docs {
+  align-self: flex-start;
+  height: 30px;
+  margin: 2px 0 0 2px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--accent-text);
+  font-family: var(--font-ui);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+html[data-skin] #app .ask-side .dsh-more-docs:hover { background: var(--accent-soft); }
+html[data-skin] #app .ask-side .file-list .dsh-ws-empty { margin-left: 8px; }
+
+/* —— 底部「更多」 —— */
+html[data-skin] #app .ask-side .sidebar-footer { position: sticky; bottom: -10px; z-index: 2; flex-shrink: 0; margin-top: auto; padding: 10px 0; border-top: 0; background: var(--bg); }
+html[data-skin] #app .ask-side .model-settings {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  height: 40px;
+  min-height: 40px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--ink);
+  font-family: var(--font-ui);
+  font-size: 15px;
+  text-align: left;
+  cursor: pointer;
+  transition: background .12s;
+}
+html[data-skin] #app .ask-side .model-settings:hover { background: var(--bg-hover); }
+html[data-skin] #app .ask-side .model-settings > svg:first-child { width: 18px; height: 18px; color: var(--ink); }
+html[data-skin] #app .ask-side .model-copy { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex: 1; min-width: 0; }
+html[data-skin] #app .ask-side .model-label { color: var(--ink); font-size: 15px; font-weight: 400; white-space: nowrap; }
+html[data-skin] #app .ask-side .model-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-muted); font-size: 12px; text-align: right; }
+html[data-skin] #app .ask-side .settings-chevron { display: none; }
+html[data-skin] #app .ask-side .empty-note { color: var(--text-muted); font-size: 12.5px; }
+
+/* 旧侧栏遗留的「平台助手」块等元素在新结构里不存在；若旧缓存 DOM 出现也给予基础间距 */
+html[data-skin] #app .ask-side .workspace-resources { display: none; }
+
+/* ============================================================
+   2. 主区顶栏 / 标签条
+   ============================================================ */
+html[data-skin] #app .unified-ask-pane > .ask-topbar {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-height: 56px;
+  margin: 0;
+  padding: 10px 24px 0;
+  border-bottom: 0;
+  background: var(--surface);
+}
+html[data-skin] #app .ask-topbar .tb-left { display: flex; flex: 1 1 auto; align-items: center; gap: 10px; min-width: 0; overflow: hidden; }
+html[data-skin] #app .ask-topbar .tb-title {
+  flex: 0 1 auto;
+  margin: 0;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--ink);
+  font-family: var(--font-ui);
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.4;
+  letter-spacing: -.01em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+html[data-skin] #app .ask-topbar .tb-mode {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 8px 0 7px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--surface);
+  color: var(--text-muted);
+  font-family: var(--font-ui);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+}
+html[data-skin] #app .ask-topbar .tb-mode.is-on { border-color: color-mix(in srgb, var(--accent) 24%, var(--border)); background: var(--accent-soft); color: var(--accent-text); }
+html[data-skin] #app .ask-topbar .tb-right { display: flex; align-items: center; gap: 4px; flex: 0 0 auto; }
+html[data-skin] #app .ask-topbar .tb-usage {
+  display: inline-flex;
+  align-items: center;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-muted);
+  font-family: var(--font-ui);
+  font-size: 12px;
+  font-weight: 400;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+html[data-skin] #app .ask-topbar .tb-usage.is-warn { color: var(--amber); }
+html[data-skin] #app .ask-topbar .tb-usage.is-high { color: var(--danger); }
+html[data-skin] #app .ask-topbar .tb-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-muted);
+  text-decoration: none;
+  cursor: pointer;
+  transition: background .14s, color .14s;
+}
+html[data-skin] #app .ask-topbar .tb-icon-btn:hover { background: var(--bg-hover); color: var(--ink); }
+html[data-skin] #app .ask-topbar .sidebar-toggle {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 36px;
+  height: 36px;
+  margin-left: -6px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ink);
+  cursor: pointer;
+}
+html[data-skin] #app .ask-topbar .sidebar-toggle:hover { background: var(--bg-hover); }
+
+html[data-skin] #app .ask-tabs {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: stretch;
+  gap: 2px;
+  min-height: 42px;
+  margin: 0;
+  padding: 0 22px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+}
+html[data-skin] #app .ask-tabs .ask-tab {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  height: 42px;
+  margin: 0;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--text-muted);
+  font-family: var(--font-ui);
+  font-size: 14px;
+  font-weight: 400;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color .14s;
+}
+html[data-skin] #app .ask-tabs .ask-tab:hover { color: var(--ink); }
+html[data-skin] #app .ask-tabs .ask-tab.active { color: var(--accent-text); font-weight: 500; }
+html[data-skin] #app .ask-tabs .ask-tab.active::after {
+  content: '';
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  bottom: -1px;
+  height: 2px;
+  border-radius: 2px 2px 0 0;
+  background: var(--accent);
+}
+
+/* 提示横幅 */
+html[data-skin] #app .unified-ask-pane > .banner {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 12px 24px 0;
+  padding: 9px 12px;
+  border: 1px solid color-mix(in srgb, var(--accent) 22%, var(--border));
+  border-left: 3px solid var(--accent);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--accent) 6%, var(--surface));
+  color: var(--ink);
+  font-family: var(--font-ui);
+  font-size: 13px;
+  line-height: 1.6;
+}
+html[data-skin] #app .unified-ask-pane > .banner.warn { border-color: color-mix(in srgb, var(--amber) 28%, var(--border)); border-left-color: var(--amber); background: color-mix(in srgb, var(--amber) 7%, var(--surface)); }
+
+/* ============================================================
+   3. 对话区与空态
+   ============================================================ */
+html[data-skin] #app .chat-stage { position: relative; flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+html[data-skin] #app .chat-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-anchor: none; overscroll-behavior: contain; scrollbar-gutter: stable both-edges; }
+html[data-skin] #app .chat-col { width: min(820px, 100%); margin: 0 auto; padding: 28px 28px 36px; display: flex; flex-direction: column; gap: 28px; }
+html[data-skin] #app .chat-col.is-welcome { width: 100%; margin: 0; padding: 0; gap: 0; }
+html[data-skin] #app .is-empty .chat-scroll { display: flex; flex-direction: column; }
+html[data-skin] #app .is-empty .chat-col.is-welcome { flex: 1 0 auto; display: flex; flex-direction: column; justify-content: center; margin-top: auto; margin-bottom: auto; padding: 26px 36px; }
+
+html[data-skin] #app .home-layout.home-dashboard {
+  width: min(1060px, 100%);
+  margin: 0 auto;
+  padding: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 276px;
+  gap: 44px;
+  align-items: center;
+}
+html[data-skin] #app .home-layout .welcome { min-width: 0; text-align: left; }
+html[data-skin] #app .dsh-welcome-mark { width: 40px; height: 40px; display: grid; place-items: center; margin-bottom: 16px; border-radius: 12px; background: var(--accent-soft); color: var(--accent-text); }
+html[data-skin] #app .welcome .welcome-eyebrow { margin: 0 0 10px; color: var(--accent-text); font-family: var(--font-ui); font-size: 12px; font-weight: 600; letter-spacing: .05em; }
+html[data-skin] #app .welcome .welcome-title.welcome-title {
+  margin: 0 0 14px;
+  max-width: none;
+  color: var(--ink);
+  font-family: var(--font-ui);
+  font-size: clamp(30px, 2.8vw, 36px);
+  font-weight: 600;
+  line-height: 1.3;
+  letter-spacing: -.03em;
+  text-wrap: balance;
+}
+html[data-skin] #app .welcome .welcome-desc.welcome-desc { margin: 0; max-width: 38em; overflow: visible; color: var(--text-muted); font-family: var(--font-ui); font-size: 15px; line-height: 1.75; text-overflow: clip; white-space: normal; }
+html[data-skin] #app .dsh-welcome-meta { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 20px; }
+html[data-skin] #app .dsh-meta-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text-muted);
+  font-family: var(--font-ui);
+  font-size: 12px;
+  line-height: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+html[data-skin] #app .dsh-meta-chip svg { flex: none; }
+html[data-skin] #app .dsh-meta-chip .project-state-dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: #98a2b3; }
+html[data-skin] #app .dsh-meta-chip.is-ready .project-state-dot { background: var(--green); }
+html[data-skin] #app .dsh-meta-chip.is-demo .project-state-dot,
+html[data-skin] #app .dsh-meta-chip.is-off .project-state-dot { background: var(--amber); }
+html[data-skin] #app .dsh-meta-chip.is-alert .project-state-dot { background: var(--danger); }
+
+html[data-skin] #app .welcome .capability-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin: 26px 0 0; color: var(--text-muted); }
+html[data-skin] #app .welcome .capability-heading span:first-child { color: var(--ink); font-size: 13px; font-weight: 600; }
+html[data-skin] #app .welcome .capability-heading span:last-child { color: var(--text-muted); font-size: 12px; }
+html[data-skin] #app .welcome .suggestions.suggestions {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin: 12px 0 0;
+  padding: 0;
+  border-top: 0;
+}
+html[data-skin] #app .welcome .suggestion.suggestion {
+  position: relative;
+  display: flex;
+  flex-direction: row;
+  align-items: flex-start;
+  gap: 10px;
+  width: 100%;
+  height: 100%;
+  min-height: 92px;
+  padding: 14px 12px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface);
+  color: var(--ink);
+  text-align: left;
+  box-shadow: 0 1px 2px rgba(16, 24, 40, .03);
+  transition: border-color .15s, background .15s, box-shadow .15s, transform .15s;
+  counter-increment: none;
+}
+html[data-skin] #app .welcome .suggestion.suggestion::before { content: none; display: none; counter-increment: none; }
+html[data-skin] #app .welcome .suggestion.suggestion:hover {
+  border-color: color-mix(in srgb, var(--accent) 34%, var(--border));
+  background: color-mix(in srgb, var(--accent) 4%, var(--surface));
+  box-shadow: 0 8px 20px color-mix(in srgb, var(--accent) 9%, transparent);
+  transform: translateY(-1px);
+}
+html[data-skin] #app .welcome .suggestion .suggestion-icon { flex: 0 0 32px; width: 32px; height: 32px; display: grid; place-items: center; margin: 0; border-radius: 10px; background: var(--accent-soft); color: var(--accent-text); }
+html[data-skin] #app .welcome .suggestion .suggestion-icon svg { width: 18px; height: 18px; }
+html[data-skin] #app .welcome .suggestion .suggestion-copy { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+html[data-skin] #app .welcome .suggestion .suggestion-copy strong { color: var(--ink); font-size: 14px; font-weight: 600; line-height: 1.4; }
+html[data-skin] #app .welcome .suggestion .suggestion-copy > span { max-width: none; color: var(--text-muted); font-size: 12px; line-height: 1.55; }
+html[data-skin] #app .welcome .suggestion .suggestion-arrow { position: static; flex: none; display: inline-flex; margin-top: 2px; color: var(--text-muted); transition: transform .15s, color .15s; }
+html[data-skin] #app .welcome .suggestion:hover .suggestion-arrow { color: var(--accent-text); transform: translateX(2px); }
+
+/* 首页右栏：工作区上下文卡片 */
+html[data-skin] #app .home-rail.home-rail { align-self: center; display: flex; flex-direction: column; gap: 12px; min-width: 0; padding: 0; border: 0; background: transparent; box-shadow: none; overflow: visible; }
+html[data-skin] #app .home-rail .rail-block { min-width: 0; padding: 16px 16px 14px; border: 1px solid var(--border); border-radius: 16px; background: var(--surface); box-shadow: 0 1px 2px rgba(16, 24, 40, .03), 0 10px 28px rgba(16, 24, 40, .04); }
+html[data-skin] #app .home-rail .rail-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 0 0 12px; }
+html[data-skin] #app .home-rail .rail-head h3 { display: flex; align-items: center; gap: 6px; margin: 0; color: var(--text-muted); font-family: var(--font-ui); font-size: 12px; font-weight: 500; letter-spacing: .02em; }
+html[data-skin] #app .home-rail .rail-kicker { color: var(--text-muted); font-family: var(--font-mono); font-size: 10px; font-weight: 400; letter-spacing: .08em; text-transform: uppercase; opacity: .8; }
+html[data-skin] #app .home-rail .rail-workspace { display: flex; flex-direction: column; gap: 4px; margin-bottom: 12px; }
+html[data-skin] #app .home-rail .rail-workspace strong { overflow: hidden; color: var(--ink); font-size: 16px; font-weight: 600; line-height: 1.4; text-overflow: ellipsis; white-space: nowrap; }
+html[data-skin] #app .home-rail .rail-path { overflow: hidden; color: var(--text-muted); font-family: var(--font-mono); font-size: 11px; line-height: 1.5; text-overflow: ellipsis; white-space: nowrap; }
+html[data-skin] #app .home-rail .rail-meta { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 12px; margin: 0; padding-top: 11px; border-top: 1px solid var(--border); font-size: 12px; line-height: 1.6; }
+html[data-skin] #app .home-rail .rail-meta dt { color: var(--text-muted); }
+html[data-skin] #app .home-rail .rail-meta dd { margin: 0; overflow: hidden; color: var(--text); font-weight: 500; text-align: right; text-overflow: ellipsis; white-space: nowrap; }
+html[data-skin] #app .home-rail .rail-link { display: inline-flex; align-items: center; gap: 4px; margin-top: 12px; min-height: 24px; color: var(--accent-text); font-size: 12px; font-weight: 500; text-decoration: none; }
+html[data-skin] #app .home-rail .rail-link:hover { text-decoration: underline; text-underline-offset: 3px; }
+html[data-skin] #app .home-rail .rail-count { display: inline-flex; align-items: center; height: 18px; margin-left: 4px; padding: 0 6px; border-radius: 6px; background: var(--bg-hover); color: var(--text-muted); font-size: 11px; font-weight: 500; }
+html[data-skin] #app .home-rail .rail-upload { display: inline-flex; align-items: center; height: 26px; padding: 0 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--accent-text); font-family: var(--font-ui); font-size: 12px; font-weight: 500; cursor: pointer; transition: background .14s, border-color .14s; }
+html[data-skin] #app .home-rail .rail-upload:hover:not(:disabled) { border-color: color-mix(in srgb, var(--accent) 30%, var(--border)); background: var(--accent-soft); }
+html[data-skin] #app .home-rail .rail-upload:disabled { color: var(--text-muted); cursor: not-allowed; }
+html[data-skin] #app .home-rail .rail-docs { display: flex; flex-direction: column; }
+html[data-skin] #app .home-rail .rail-doc { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 7px 0; border-bottom: 1px solid color-mix(in srgb, var(--border) 65%, transparent); color: var(--text); font-size: 12.5px; line-height: 1.4; }
+html[data-skin] #app .home-rail .rail-doc svg { flex: none; color: var(--text-muted); }
+html[data-skin] #app .home-rail .rail-doc span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+html[data-skin] #app .home-rail .rail-empty { margin: 0; padding-top: 2px; color: var(--text-muted); font-size: 12px; line-height: 1.7; }
+html[data-skin] #app .home-rail .rail-status { margin: 0 0 6px; color: var(--text-muted); font-size: 12px; line-height: 1.5; }
+
+/* ============================================================
+   4. 输入区与底部状态栏
+   ============================================================ */
+html[data-skin] #app .composer-wrap { flex: 0 0 auto; width: min(820px, 100%); align-self: center; margin: 0; padding: 12px 28px 6px; }
+html[data-skin] #app .composer {
+  position: relative;
+  padding: 14px 14px 10px 16px;
+  border: 1px solid var(--border-strong);
+  border-radius: 18px;
+  background: var(--surface);
+  box-shadow: 0 1px 2px rgba(16, 24, 40, .04), 0 10px 30px rgba(16, 24, 40, .07);
+  transition: border-color .15s, box-shadow .15s;
+}
+html[data-skin] #app .composer:focus-within {
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--border-strong));
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 12%, transparent), 0 12px 32px rgba(16, 24, 40, .08);
+}
+html[data-skin] #app .composer.blocked { opacity: .72; }
+html[data-skin] #app .composer-input { position: relative; }
+html[data-skin] #app .composer textarea,
+html[data-skin] #app .composer .ghost-text {
+  font-family: var(--font-ui);
+  font-size: 15px;
+  font-weight: 400;
+  line-height: 1.65;
+  letter-spacing: 0;
+  color: var(--text);
+}
+html[data-skin] #app .composer textarea { display: block; width: 100%; min-height: 48px; max-height: 160px; margin: 0; padding: 2px; border: 0; outline: none; resize: none; background: transparent; }
+html[data-skin] #app .composer textarea::placeholder { color: var(--text-muted); }
+html[data-skin] #app .composer .ghost-text { position: absolute; inset: 0; padding: 2px; overflow: hidden; color: var(--text-muted); text-overflow: ellipsis; white-space: nowrap; pointer-events: none; }
+html[data-skin] #app .composer .attach-err { padding: 2px 2px 6px; color: var(--danger); font-family: var(--font-ui); font-size: 12px; }
+html[data-skin] #app .composer-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding-top: 8px; }
+html[data-skin] #app .composer .bar-left { display: flex; align-items: center; gap: 2px; flex-wrap: wrap; min-width: 0; }
+html[data-skin] #app .composer .bar-right { display: flex; align-items: center; gap: 8px; flex: 0 0 auto; margin-left: auto; }
+html[data-skin] #app .composer .tool-btn {
+  flex: 0 0 34px;
+  width: 34px;
+  height: 34px;
+  margin-right: 6px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  background: var(--surface);
+  color: var(--ink);
+  cursor: pointer;
+  transition: background .14s, border-color .14s, color .14s;
+}
+html[data-skin] #app .composer .tool-btn:hover:not(:disabled) { background: var(--bg-hover); border-color: var(--border-strong); color: var(--ink); }
+html[data-skin] #app .composer .tool-btn:disabled { color: var(--text-muted); opacity: .5; cursor: not-allowed; }
+html[data-skin] #app .composer .chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 34px;
+  min-height: 34px;
+  margin: 0;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-muted);
+  font-family: var(--font-ui);
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background .14s, color .14s;
+}
+html[data-skin] #app .composer .chip svg { flex: none; }
+html[data-skin] #app .composer .chip:hover:not(:disabled) { background: var(--bg-hover); color: var(--ink); }
+html[data-skin] #app .composer .chip.on { background: var(--accent-soft); color: var(--accent-text); font-weight: 500; }
+html[data-skin] #app .composer .chip.on::before { content: none; display: none; }
+html[data-skin] #app .composer .chip.native { cursor: default; }
+html[data-skin] #app .composer .chip:disabled { cursor: default; }
+html[data-skin] #app .composer .model-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 220px;
+  height: 34px;
+  margin: 0;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ink);
+  font-family: var(--font-ui);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background .14s;
+}
+html[data-skin] #app .composer .model-trigger:hover { background: var(--bg-hover); }
+html[data-skin] #app .composer .model-trigger-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+html[data-skin] #app .composer .model-trigger svg { flex: none; color: var(--text-muted); }
+html[data-skin] #app .composer .send-btn {
+  flex: 0 0 34px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0;
+  width: 34px;
+  height: 34px;
+  min-height: 34px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-size: 0;
+  font-weight: 500;
+  line-height: 1;
+  cursor: pointer;
+  transition: background .14s, color .14s, transform .1s;
+}
+html[data-skin] #app .composer .send-btn:hover:not(:disabled) { background: var(--accent-deep); }
+html[data-skin] #app .composer .send-btn:active:not(:disabled) { transform: scale(.95); }
+html[data-skin] #app .composer .send-btn:disabled { background: color-mix(in srgb, var(--accent) 36%, var(--surface)); color: #ffffff; opacity: 1; cursor: not-allowed; }
+html[data-skin] #app .composer .send-btn svg { width: 17px; height: 17px; }
+html[data-skin] #app .composer .send-btn.stop { width: 34px; height: 34px; padding: 0; border-radius: 50%; background: var(--ink); color: var(--surface); font-size: 0; }
+html[data-skin] #app .composer .send-btn.stop:hover { background: color-mix(in srgb, var(--ink) 82%, var(--surface)); }
+html[data-skin] #app .composer .send-btn.stop .stop-ico { width: 10px; height: 10px; border-radius: 2px; background: currentColor; }
+
+html[data-skin] #app .composer-wrap > .composer-note {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 8px 6px 0;
+  padding: 0;
+  color: var(--text-muted);
+  font-family: var(--font-ui);
+  font-size: 11.5px;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+}
+html[data-skin] #app .composer-wrap > .composer-note .composer-shortcut { color: var(--text-muted); }
+html[data-skin] #app .ask-statusbar {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin: 12px -28px 0;
+  padding: 9px 30px 8px;
+  border-top: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+  color: var(--text-muted);
+  font-family: var(--font-ui);
+  font-size: 11.5px;
+  line-height: 1.2;
+  white-space: nowrap;
+  overflow: hidden;
+}
+html[data-skin] #app .ask-statusbar .status-item { display: inline-flex; align-items: center; gap: 5px; min-width: 0; font-variant-numeric: tabular-nums; }
+html[data-skin] #app .ask-statusbar .status-item svg { flex: none; opacity: .85; }
+html[data-skin] #app .ask-statusbar .status-right { margin-left: auto; overflow: hidden; text-overflow: ellipsis; }
+html[data-skin] #app .ask-statusbar .status-usage { gap: 5px; }
+html[data-skin] #app .ask-statusbar .status-usage.is-warn { color: var(--amber); }
+html[data-skin] #app .ask-statusbar .status-usage.is-high { color: var(--danger); }
+html[data-skin] #app .status-meter { display: inline-block; flex: none; width: 40px; height: 4px; border-radius: 999px; background: color-mix(in srgb, var(--ink) 10%, transparent); overflow: hidden; }
+html[data-skin] #app .status-meter i { display: block; height: 100%; border-radius: inherit; background: var(--accent); }
+html[data-skin] #app .status-usage.is-warn .status-meter i { background: var(--amber); }
+html[data-skin] #app .status-usage.is-high .status-meter i { background: var(--danger); }
+html[data-skin] #app .status-pct { font-weight: 500; color: var(--text-muted); }
+html[data-skin] #app .ctx-state-dot { display: inline-block; flex: none; width: 6px; height: 6px; border-radius: 50%; background: #98a2b3; }
+html[data-skin] #app .ctx-state-dot.is-ready { background: var(--green); }
+html[data-skin] #app .ctx-state-dot.is-alert { background: var(--danger); }
+html[data-skin] #app .ctx-state-dot.is-demo,
+html[data-skin] #app .ctx-state-dot.is-offline { background: var(--amber); }
+
+/* 图片附件预览 / 跳到底部 / 继续追问 */
+html[data-skin] #app .composer .img-preview { display: flex; flex-wrap: wrap; gap: 8px; padding: 2px 2px 10px; }
+html[data-skin] #app .composer .img-thumb { position: relative; }
+html[data-skin] #app .composer .img-thumb img { width: 58px; height: 58px; object-fit: cover; border: 1px solid var(--border); border-radius: 10px; }
+html[data-skin] #app .composer .img-x { position: absolute; top: -6px; right: -6px; display: grid; place-items: center; width: 18px; height: 18px; padding: 0; border: 1px solid var(--border); border-radius: 50%; background: var(--ink); color: var(--surface); font-size: 12px; line-height: 1; cursor: pointer; }
+html[data-skin] #app .jump-latest { position: absolute; left: 50%; bottom: 14px; z-index: 6; transform: translateX(-50%); display: inline-flex; align-items: center; gap: 6px; min-height: 34px; padding: 6px 14px; border: 1px solid var(--border); border-radius: 999px; background: var(--surface); color: var(--text); font-family: var(--font-ui); font-size: 12px; cursor: pointer; box-shadow: 0 6px 18px rgba(15, 23, 42, .1); }
+html[data-skin] #app .jump-latest:hover { background: var(--bg-hover); }
+html[data-skin] #app .followups { display: flex; flex-direction: column; gap: 8px; margin-top: -8px; padding: 0 2px; }
+html[data-skin] #app .followups-label { color: var(--text-muted); font-size: 12px; font-weight: 500; }
+html[data-skin] #app .followups-row { display: flex; flex-wrap: wrap; gap: 8px; }
+html[data-skin] #app .followup { display: inline-flex; align-items: flex-start; gap: 6px; min-height: 34px; padding: 7px 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); color: var(--text); font-family: var(--font-ui); font-size: 12.5px; line-height: 1.5; text-align: left; cursor: pointer; transition: background .14s, border-color .14s; }
+html[data-skin] #app .followup:hover { background: var(--accent-soft); border-color: color-mix(in srgb, var(--accent) 28%, var(--border)); }
+html[data-skin] #app .followup-arrow { flex: none; color: var(--accent-text); }
+html[data-skin] #app .followup-label { min-width: 0; overflow-wrap: anywhere; }
+
+/* ============================================================
+   5. 轨迹 / 上下文页签
+   ============================================================ */
+html[data-skin] #app .dsh-panel { flex: 1 1 auto; min-height: 0; display: flex; overflow: hidden; background: var(--surface); }
+html[data-skin] #app .dsh-panel-inner { flex: 1; min-width: 0; overflow-y: auto; width: 100%; padding: 28px 24px 44px; }
+html[data-skin] #app .dsh-panel-inner > * { width: min(900px, 100%); margin-inline: auto; }
+html[data-skin] #app .dsh-panel-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 22px; }
+html[data-skin] #app .dsh-panel-head h2 { margin: 0 0 6px; color: var(--ink); font-family: var(--font-ui); font-size: 20px; font-weight: 600; line-height: 1.35; letter-spacing: -.015em; }
+html[data-skin] #app .dsh-panel-head p { margin: 0; color: var(--text-muted); font-size: 13px; line-height: 1.65; }
+html[data-skin] #app .dsh-panel-badge { flex: none; display: inline-flex; align-items: center; height: 26px; padding: 0 10px; border: 1px solid var(--border); border-radius: 999px; background: var(--bg); color: var(--text-muted); font-size: 12px; font-weight: 500; white-space: nowrap; }
+html[data-skin] #app .dsh-panel-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; min-height: 300px; padding: 40px 20px; border: 1px dashed var(--border-strong); border-radius: 16px; background: var(--bg); text-align: center; }
+html[data-skin] #app .dsh-empty-icon { display: grid; place-items: center; width: 52px; height: 52px; margin-bottom: 4px; border-radius: 14px; background: var(--surface); color: var(--accent-text); box-shadow: 0 1px 2px rgba(16, 24, 40, .04); }
+html[data-skin] #app .dsh-panel-empty strong { color: var(--ink); font-size: 15px; font-weight: 600; }
+html[data-skin] #app .dsh-panel-empty p { margin: 0; max-width: 420px; color: var(--text-muted); font-size: 13px; line-height: 1.7; }
+
+html[data-skin] #app .trace-turns { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 18px; }
+html[data-skin] #app .trace-turn { padding: 18px 20px 16px; border: 1px solid var(--border); border-radius: 16px; background: var(--surface); box-shadow: 0 1px 2px rgba(16, 24, 40, .03); }
+html[data-skin] #app .trace-turn-head { display: flex; align-items: flex-start; gap: 12px; padding-bottom: 14px; border-bottom: 1px solid var(--border); }
+html[data-skin] #app .trace-turn-no { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; border-radius: 9px; background: var(--accent-soft); color: var(--accent-text); font-family: var(--font-mono); font-size: 12px; font-weight: 700; }
+html[data-skin] #app .trace-turn-copy { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+html[data-skin] #app .trace-turn-copy strong { color: var(--ink); font-size: 14.5px; font-weight: 600; line-height: 1.55; overflow-wrap: anywhere; }
+html[data-skin] #app .trace-turn-copy small { color: var(--text-muted); font-size: 12px; line-height: 1.5; }
+html[data-skin] #app .trace-steps { list-style: none; display: flex; flex-direction: column; gap: 0; margin: 6px 0 0; padding: 0; }
+html[data-skin] #app .trace-step { position: relative; display: flex; align-items: flex-start; gap: 12px; padding: 12px 0 2px; }
+html[data-skin] #app .trace-step + .trace-step::before { content: ''; position: absolute; left: 4px; top: -6px; height: 18px; width: 1px; background: var(--border); }
+html[data-skin] #app .trace-dot { flex: none; display: inline-block; width: 9px; height: 9px; margin-top: 6px; border: 2px solid var(--border-strong); border-radius: 50%; background: var(--surface); box-sizing: border-box; }
+html[data-skin] #app .trace-step.is-action .trace-dot { border-color: var(--accent); background: var(--accent); }
+html[data-skin] #app .trace-step.is-observation .trace-dot { border-color: var(--green); }
+html[data-skin] #app .trace-step.is-reasoning .trace-dot,
+html[data-skin] #app .trace-step.is-thought .trace-dot { border-color: var(--amber); }
+html[data-skin] #app .trace-step-body { flex: 1; min-width: 0; }
+html[data-skin] #app .trace-step-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; min-height: 20px; }
+html[data-skin] #app .trace-kind { display: inline-flex; align-items: center; height: 20px; padding: 0 7px; border-radius: 6px; background: var(--bg-hover); color: var(--text-muted); font-size: 11.5px; font-weight: 500; line-height: 1; white-space: nowrap; }
+html[data-skin] #app .trace-step.is-action .trace-kind { background: var(--accent-soft); color: var(--accent-text); }
+html[data-skin] #app .trace-title { color: var(--ink); font-size: 13.5px; font-weight: 600; }
+html[data-skin] #app .trace-elapsed,
+html[data-skin] #app .trace-at { color: var(--text-muted); font-family: var(--font-mono); font-size: 11px; line-height: 1.4; }
+html[data-skin] #app .trace-at { margin-left: auto; }
+html[data-skin] #app .trace-text { margin: 6px 0 0; max-height: 220px; overflow: auto; color: var(--text); font-family: var(--font-mono); font-size: 12.5px; line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; }
+html[data-skin] #app .trace-step:not(.is-action) .trace-text { font-family: var(--font-ui); font-size: 13.5px; line-height: 1.75; color: var(--text-muted); }
+html[data-skin] #app .trace-no-steps { margin: 10px 0 0; color: var(--text-muted); font-size: 13px; line-height: 1.7; }
+
+html[data-skin] #app .ctx-grid { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 14px; margin-bottom: 14px; }
+html[data-skin] #app .ctx-card { min-width: 0; padding: 18px 18px 16px; border: 1px solid var(--border); border-radius: 16px; background: var(--surface); box-shadow: 0 1px 2px rgba(16, 24, 40, .03); }
+html[data-skin] #app .ctx-card h3 { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 0 0 14px; color: var(--text-muted); font-family: var(--font-ui); font-size: 12px; font-weight: 500; letter-spacing: .02em; }
+html[data-skin] #app .ctx-card-usage { grid-column: 1 / -1; }
+html[data-skin] #app .ctx-workspace-name { display: flex; align-items: center; gap: 8px; min-width: 0; color: var(--ink); }
+html[data-skin] #app .ctx-workspace-name svg { flex: none; color: var(--accent-text); }
+html[data-skin] #app .ctx-workspace-name strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 17px; font-weight: 600; line-height: 1.4; }
+html[data-skin] #app .ctx-path { margin: 6px 0 0 26px; overflow: hidden; color: var(--text-muted); font-family: var(--font-mono); font-size: 11.5px; line-height: 1.6; text-overflow: ellipsis; white-space: nowrap; }
+html[data-skin] #app .ctx-actions { margin-top: 12px; padding-left: 26px; }
+html[data-skin] #app .ctx-link { display: inline-flex; align-items: center; gap: 4px; color: var(--accent-text); font-size: 12.5px; font-weight: 500; text-decoration: none; }
+html[data-skin] #app .ctx-link:hover { text-decoration: underline; text-underline-offset: 3px; }
+html[data-skin] #app .ctx-meta { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px 14px; margin: 0; font-size: 13px; line-height: 1.6; }
+html[data-skin] #app .ctx-meta dt { color: var(--text-muted); }
+html[data-skin] #app .ctx-meta dd { margin: 0; min-width: 0; overflow: hidden; color: var(--text); font-weight: 500; text-align: right; text-overflow: ellipsis; white-space: nowrap; }
+html[data-skin] #app .ctx-meta dd.ctx-state { display: inline-flex; align-items: center; justify-content: flex-end; gap: 6px; overflow: visible; }
+html[data-skin] #app .ctx-usage-num { color: var(--ink); font-family: var(--font-ui); font-size: 12px; font-weight: 500; letter-spacing: 0; }
+html[data-skin] #app .ctx-meter { height: 8px; width: 100%; border-radius: 999px; background: var(--bg-hover); overflow: hidden; }
+html[data-skin] #app .ctx-meter span { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, var(--accent), color-mix(in srgb, var(--accent) 55%, #86d2c6)); transition: width .3s ease; }
+html[data-skin] #app .ctx-meter span.is-warn { background: var(--amber); }
+html[data-skin] #app .ctx-hint { margin: 10px 0 0; color: var(--text-muted); font-size: 12px; line-height: 1.7; overflow-wrap: anywhere; }
+html[data-skin] #app .ctx-docs { padding: 18px 18px 10px; border: 1px solid var(--border); border-radius: 16px; background: var(--surface); box-shadow: 0 1px 2px rgba(16, 24, 40, .03); }
+html[data-skin] #app .ctx-docs-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; margin-bottom: 10px; }
+html[data-skin] #app .ctx-docs-head h3 { display: flex; align-items: center; gap: 6px; margin: 0 0 4px; color: var(--ink); font-family: var(--font-ui); font-size: 14px; font-weight: 600; }
+html[data-skin] #app .ctx-docs-head p { margin: 0; color: var(--text-muted); font-size: 12px; line-height: 1.6; }
+html[data-skin] #app .ctx-count { display: inline-flex; align-items: center; height: 18px; padding: 0 6px; border-radius: 6px; background: var(--bg-hover); color: var(--text-muted); font-size: 11px; font-weight: 500; }
+html[data-skin] #app .ctx-upload { flex: none; display: inline-flex; align-items: center; gap: 5px; height: 32px; padding: 0 12px; border: 1px solid var(--border-strong); border-radius: 9px; background: var(--surface); color: var(--accent-text); font-family: var(--font-ui); font-size: 12.5px; font-weight: 500; cursor: pointer; transition: background .14s, border-color .14s; }
+html[data-skin] #app .ctx-upload:hover:not(:disabled) { background: var(--accent-soft); border-color: color-mix(in srgb, var(--accent) 32%, var(--border-strong)); }
+html[data-skin] #app .ctx-upload:disabled { color: var(--text-muted); cursor: not-allowed; opacity: .7; }
+html[data-skin] #app .ctx-status { margin: 0 0 8px; color: var(--text-muted); font-size: 12px; }
+html[data-skin] #app .ctx-doc-list { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 22px; }
+html[data-skin] #app .ctx-doc { display: flex; align-items: center; gap: 8px; min-width: 0; height: 38px; border-bottom: 1px solid color-mix(in srgb, var(--border) 70%, transparent); color: var(--text); font-size: 13px; }
+html[data-skin] #app .ctx-doc-no { flex: none; color: var(--text-muted); font-family: var(--font-mono); font-size: 11px; }
+html[data-skin] #app .ctx-doc svg { flex: none; color: var(--text-muted); }
+html[data-skin] #app .ctx-doc-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+html[data-skin] #app .ctx-empty { margin: 8px 0 10px; color: var(--text-muted); font-size: 13px; line-height: 1.7; }
+
+/* 工作流恢复条 / 审批门提示 / toast */
+html[data-skin] #app .wf-orphan { flex: 0 0 auto; display: flex; align-items: center; gap: 12px; margin: 12px 24px 0; padding: 10px 12px; border: 1px solid color-mix(in srgb, var(--amber) 34%, var(--border)); border-radius: 12px; background: color-mix(in srgb, var(--amber) 7%, var(--surface)); color: var(--text); font-family: var(--font-ui); font-size: 12.5px; line-height: 1.6; }
+html[data-skin] #app .wf-orphan-body { flex: 1; min-width: 0; }
+html[data-skin] #app .wf-orphan-err { margin-top: 4px; color: var(--danger); }
+html[data-skin] #app .wf-orphan-btn { flex: 0 0 auto; min-height: 32px; padding: 6px 12px; border: 1px solid var(--border-strong); border-radius: 8px; background: var(--surface); color: var(--text); font-family: var(--font-ui); font-size: 12.5px; font-weight: 500; cursor: pointer; transition: background .14s, color .14s; }
+html[data-skin] #app .wf-orphan-btn:hover:not(:disabled) { background: var(--bg-hover); }
+html[data-skin] #app .wf-orphan-btn.danger:hover:not(:disabled) { border-color: var(--danger); background: var(--danger); color: var(--danger-ink); }
+html[data-skin] #app .gate-hint { flex: 0 0 auto; margin: 8px 24px; text-align: center; color: var(--amber); font-family: var(--font-ui); font-size: 12.5px; }
+html[data-skin] #app .toast { position: fixed; top: 18px; left: 50%; transform: translateX(-50%); z-index: 200; max-width: 70vw; padding: 10px 16px; border: 1px solid color-mix(in srgb, var(--surface) 12%, transparent); border-radius: 12px; background: var(--ink); color: var(--surface); font-family: var(--font-ui); font-size: 12.5px; line-height: 1.5; box-shadow: 0 10px 30px rgba(15, 23, 42, .22); }
+html[data-skin] #app .toast-enter-from,
+html[data-skin] #app .toast-leave-to { opacity: 0; transform: translate(-50%, -8px); }
+html[data-skin] #app .toast-enter-active,
+html[data-skin] #app .toast-leave-active { transition: all .2s cubic-bezier(.2, .8, .2, 1); }
+html[data-skin] #app .sidebar-backdrop { position: fixed; inset: 0; z-index: 59; border: 0; background: var(--scrim); }
+
+/* ============================================================
+   6. 知源白皮肤下的消息正文（其余皮肤继续沿用旧版式）
+   ============================================================ */
+html[data-skin='harness'] #app .msg { min-width: 0; }
+html[data-skin='harness'] #app .user-row { display: flex; justify-content: flex-end; }
+html[data-skin='harness'] #app .user-bubble {
+  max-width: min(600px, 82%);
+  padding: 11px 16px;
+  border: 0;
+  border-radius: 16px 16px 4px 16px;
+  background: color-mix(in srgb, var(--accent) 7%, var(--bg));
+  color: var(--ink);
+}
+html[data-skin='harness'] #app .user-text { font-family: var(--font-ui); font-size: 15px; font-weight: 400; line-height: 1.75; white-space: pre-wrap; overflow-wrap: anywhere; }
+html[data-skin='harness'] #app .user-imgs { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+html[data-skin='harness'] #app .user-imgs img { max-width: 180px; max-height: 180px; border-radius: 10px; }
+html[data-skin='harness'] #app .ai-row { min-width: 0; }
+html[data-skin='harness'] #app .ai-head { display: flex; align-items: center; gap: 8px; min-height: 0; margin: 0 0 6px; }
+html[data-skin='harness'] #app .ai-mark,
+html[data-skin='harness'] #app .ai-name { display: none; }
+html[data-skin='harness'] #app .ai-status { color: var(--text-muted); font-family: var(--font-ui); font-size: 12px; font-weight: 400; }
+html[data-skin='harness'] #app .ai-status.tone-accent { color: var(--accent-text); }
+html[data-skin='harness'] #app .ai-status.tone-warning { color: var(--amber); }
+html[data-skin='harness'] #app .ai-status.tone-danger { color: var(--danger); }
+html[data-skin='harness'] #app .ai-time { margin-left: 0; color: var(--text-muted); font-family: var(--font-mono); font-size: 11px; }
+html[data-skin='harness'] #app .live-dots i { background: var(--accent-text); }
+html[data-skin='harness'] #app .ai-col { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 10px; }
+
+/* 推理过程：折叠时是一行灰色摘要，展开后是无边框的轻时间线 */
+html[data-skin='harness'] #app .process { padding: 0; border: 0; border-radius: 10px; background: transparent; }
+html[data-skin='harness'] #app .process-head {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  width: auto;
+  max-width: 100%;
+  min-height: 28px;
+  margin: 0;
+  padding: 2px 8px 2px 6px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-muted);
+  font-family: var(--font-ui);
+  font-size: 12.5px;
+  cursor: pointer;
+  transition: background .14s;
+}
+html[data-skin='harness'] #app .process-head:hover { background: var(--bg-hover); }
+html[data-skin='harness'] #app .process-head::before {
+  content: '';
+  flex: none;
+  width: 13px;
+  height: 13px;
+  background: currentColor;
+  opacity: .75;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill='none' stroke='%23000' stroke-width='1.4' stroke-linecap='round' d='M2 4h12M2 8h8M2 12h11'/%3E%3C/svg%3E") center / contain no-repeat;
+          mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill='none' stroke='%23000' stroke-width='1.4' stroke-linecap='round' d='M2 4h12M2 8h8M2 12h11'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+html[data-skin='harness'] #app .process-label { flex: none; color: var(--text-muted); font-size: 12.5px; font-weight: 500; }
+html[data-skin='harness'] #app .process-summary { flex: 0 1 auto; min-width: 0; color: var(--text-muted); font-size: 12.5px; font-family: var(--font-ui); }
+html[data-skin='harness'] #app .process-live { flex: none; color: var(--accent-text); font-size: 12px; }
+html[data-skin='harness'] #app .process-head .chev { flex: none; color: var(--text-muted); font-size: 11px; transition: transform .15s; }
+html[data-skin='harness'] #app .process-body {
+  max-height: 320px;
+  overflow-y: auto;
+  margin: 6px 0 4px 5px;
+  padding: 2px 0 2px 15px;
+  border-left: 2px solid var(--border);
+}
+html[data-skin='harness'] #app .narration { padding: 5px 0; border-left: 0; color: var(--text-muted); font-family: var(--font-ui); font-size: 13px; line-height: 1.75; white-space: pre-wrap; overflow-wrap: anywhere; }
+html[data-skin='harness'] #app .narration.reasoning { margin: 0; color: var(--text-muted); }
+html[data-skin='harness'] #app .narration-tag { display: inline-block; margin: 0 8px 0 0; color: var(--accent-text); font-family: var(--font-ui); font-size: 12px; font-weight: 500; }
+html[data-skin='harness'] #app .flow-row { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 32px; padding: 5px 6px; border: 0; border-radius: 7px; background: none; color: var(--text-muted); font-family: var(--font-ui); font-size: 13px; text-align: left; cursor: pointer; }
+html[data-skin='harness'] #app .flow-row:hover { background: var(--bg-hover); color: var(--ink); }
+html[data-skin='harness'] #app .flow-marker { flex: 0 0 6px; width: 6px; height: 6px; border: 1.5px solid var(--border-strong); border-radius: 50%; background: transparent; }
+html[data-skin='harness'] #app .flow-row.action .flow-marker { border-color: var(--accent); background: var(--accent); }
+html[data-skin='harness'] #app .flow-row.is-running .flow-marker { background: var(--accent); }
+html[data-skin='harness'] #app .flow-title { flex: none; color: var(--text); font-weight: 500; }
+html[data-skin='harness'] #app .flow-summary { flex: 1; min-width: 0; overflow: hidden; color: var(--text-muted); font-family: var(--font-mono); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+html[data-skin='harness'] #app .flow-row.result .flow-title { color: var(--text-muted); font-weight: 400; }
+html[data-skin='harness'] #app .flow-time { flex: none; color: var(--text-muted); font-family: var(--font-mono); font-size: 11px; }
+html[data-skin='harness'] #app .flow-row .chev { color: var(--text-muted); font-size: 11px; }
+html[data-skin='harness'] #app .flow-detail { margin: 0 0 6px 16px; padding: 9px 12px; border-left: 2px solid var(--border); border-radius: 0 8px 8px 0; background: var(--bg); color: var(--text-muted); font-family: var(--font-mono); font-size: 12px; line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 240px; overflow: auto; }
+
+/* 最终答案：去掉卡片和「最终答案」标签，回归干净的文章阅读面 */
+html[data-skin='harness'] #app .final-answer { max-width: none; padding: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; }
+html[data-skin='harness'] #app .final-answer-head { display: none; }
+html[data-skin='harness'] #app .ai-bubble { width: 100%; max-width: 100%; padding: 0; border: 0; border-radius: 0; background: transparent; }
+html[data-skin='harness'] #app .answer {
+  max-width: none;
+  color: var(--ink);
+  font-family: var(--font-ui);
+  font-size: 15px;
+  font-weight: 400;
+  line-height: 1.85;
+  letter-spacing: 0;
+  overflow-wrap: anywhere;
+}
+html[data-skin='harness'] #app .answer .md-p { margin: 0 0 14px; line-height: 1.85; }
+html[data-skin='harness'] #app .answer .md-p:last-child { margin-bottom: 0; }
+html[data-skin='harness'] #app .answer .md-h { margin: 24px 0 10px; color: var(--ink); font-family: var(--font-ui); font-size: 18px; font-weight: 600; line-height: 1.4; letter-spacing: -.01em; }
+html[data-skin='harness'] #app .answer .md-h:first-child { margin-top: 0; }
+html[data-skin='harness'] #app .answer .md-h1 { font-size: 22px; }
+html[data-skin='harness'] #app .answer .md-h2 { font-size: 19px; }
+html[data-skin='harness'] #app .answer .md-h3,
+html[data-skin='harness'] #app .answer .md-h4 { font-size: 16px; }
+html[data-skin='harness'] #app .answer .md-ul,
+html[data-skin='harness'] #app .answer .md-ol { margin: 0 0 14px; padding-left: 1.5em; }
+html[data-skin='harness'] #app .answer .md-ul li,
+html[data-skin='harness'] #app .answer .md-ol li { margin: 5px 0; line-height: 1.8; }
+html[data-skin='harness'] #app .answer .md-ul li::marker,
+html[data-skin='harness'] #app .answer .md-ol li::marker { color: var(--text-muted); }
+html[data-skin='harness'] #app .answer strong { color: var(--ink); font-weight: 600; }
+html[data-skin='harness'] #app .answer a,
+html[data-skin='harness'] #app .answer .md-link { color: var(--accent-text); text-decoration: none; border-bottom: 1px solid color-mix(in srgb, var(--accent) 30%, transparent); overflow-wrap: anywhere; }
+html[data-skin='harness'] #app .answer a:hover,
+html[data-skin='harness'] #app .answer .md-link:hover { border-bottom-color: var(--accent-text); }
+html[data-skin='harness'] #app .answer .md-ic { padding: 1px 6px; border: 0; border-radius: 6px; background: var(--bg-hover); color: #1c2b28; font-family: var(--font-mono); font-size: .88em; }
+html[data-skin='harness'] #app .answer .md-pre { margin: 14px 0; padding: 14px 16px; border: 1px solid var(--border); border-radius: 12px; background: #f6f8fa; overflow-x: auto; box-shadow: none; }
+html[data-skin='harness'] #app .answer .md-pre code { color: #1f2328; font-family: var(--font-mono); font-size: 12.5px; line-height: 1.75; white-space: pre; }
+html[data-skin='harness'] #app .answer blockquote { margin: 14px 0; padding: 8px 14px; border-left: 3px solid var(--border-strong); border-radius: 0; background: transparent; color: var(--text-muted); }
+html[data-skin='harness'] #app .answer hr { border: 0; border-top: 1px solid var(--border); margin: 18px 0; }
+html[data-skin='harness'] #app .answer table { border-collapse: collapse; width: 100%; margin: 12px 0; font-size: 13.5px; }
+html[data-skin='harness'] #app .answer th,
+html[data-skin='harness'] #app .answer td { padding: 8px 10px; border-bottom: 1px solid var(--border); text-align: left; }
+html[data-skin='harness'] #app .answer th { color: var(--text-muted); font-weight: 500; }
+html[data-skin='harness'] #app .answer.streaming::after { background: var(--accent); }
+html[data-skin='harness'] #app .answer-loading span { background: var(--bg-hover); border-radius: 999px; }
+html[data-skin='harness'] #app .quality-note { margin: 0 0 14px; padding: 9px 12px; border-left: 3px solid var(--border-strong); border-radius: 0 10px 10px 0; background: var(--bg); color: var(--text-muted); font-family: var(--font-ui); font-size: 12.5px; line-height: 1.65; }
+html[data-skin='harness'] #app .quality-note.warning { border-left-color: var(--amber); }
+html[data-skin='harness'] #app .quality-note.danger { border-left-color: var(--danger); color: var(--danger); }
+html[data-skin='harness'] #app .quality-note .quality-badge { color: var(--ink); font-weight: 600; }
+html[data-skin='harness'] #app .quality-note.warning .quality-badge { color: var(--amber); }
+html[data-skin='harness'] #app .quality-note.danger .quality-badge { color: var(--danger); }
+
+/* 文中引用 / 产物 / 操作行 */
+html[data-skin='harness'] #app .refs { padding-top: 2px; border-top: 1px solid var(--border); }
+html[data-skin='harness'] #app .refs-toggle { display: inline-flex; align-items: center; gap: 8px; width: auto; min-height: 34px; padding: 4px 8px 4px 6px; border: 0; border-radius: 8px; background: transparent; color: var(--text-muted); font-family: var(--font-ui); font-size: 12.5px; cursor: pointer; transition: background .14s; }
+html[data-skin='harness'] #app .refs-toggle:hover { background: var(--bg-hover); color: var(--ink); }
+html[data-skin='harness'] #app .refs-label { color: var(--text-muted); font-weight: 500; }
+html[data-skin='harness'] #app .refs-count { min-width: 18px; padding: 0 6px; border-radius: 999px; background: var(--bg-hover); color: var(--text-muted); font-size: 11px; line-height: 18px; text-align: center; }
+html[data-skin='harness'] #app .refs-toggle .chev { margin-left: 0; font-size: 11px; }
+html[data-skin='harness'] #app .refs-list { display: flex; flex-direction: column; gap: 0; padding: 4px 0 6px; }
+html[data-skin='harness'] #app .ref-item { display: flex; align-items: baseline; gap: 10px; min-height: 36px; padding: 7px 8px; border: 0; border-bottom: 1px solid color-mix(in srgb, var(--border) 70%, transparent); border-radius: 0; background: none; color: var(--text); font-family: var(--font-ui); font-size: 12.5px; text-align: left; cursor: pointer; }
+html[data-skin='harness'] #app .ref-item:hover { background: var(--bg-hover); }
+html[data-skin='harness'] #app .ref-file { flex: none; max-width: 58%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--accent-text); font-family: var(--font-mono); font-size: 12px; }
+html[data-skin='harness'] #app .ref-line { color: var(--text-muted); }
+html[data-skin='harness'] #app .ref-dir { flex: 1; min-width: 0; overflow: hidden; text-align: right; text-overflow: ellipsis; white-space: nowrap; color: var(--text-muted); font-family: var(--font-mono); font-size: 11.5px; }
+html[data-skin='harness'] #app .refs-more { align-self: flex-start; min-height: 32px; margin-top: 4px; padding: 4px 8px; border: 0; border-radius: 8px; background: none; color: var(--accent-text); font-family: var(--font-ui); font-size: 12px; cursor: pointer; }
+html[data-skin='harness'] #app .refs-more:hover { background: var(--accent-soft); }
+html[data-skin='harness'] #app .answer-actions { display: flex; align-items: center; gap: 4px; min-height: 30px; margin-top: 0; }
+html[data-skin='harness'] #app .answer-actions .action-btn { display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; min-height: 30px; padding: 0; gap: 0; border: 0; border-radius: 8px; background: transparent; color: var(--text-muted); font-family: var(--font-ui); font-size: 0; cursor: pointer; transition: background .14s, color .14s; }
+html[data-skin='harness'] #app .answer-actions .action-btn:hover { background: var(--bg-hover); color: var(--ink); }
+html[data-skin='harness'] #app .answer-actions .action-btn svg { width: 15px; height: 15px; }
+html[data-skin='harness'] #app .action-feedback { min-height: 18px; margin-left: 4px; color: var(--text-muted); font-family: var(--font-ui); font-size: 12px; }
+html[data-skin='harness'] #app .notice { padding: 8px 11px; border-radius: 9px; background: var(--bg); color: var(--text-muted); font-family: var(--font-ui); font-size: 12.5px; line-height: 1.65; }
+html[data-skin='harness'] #app .ask-box { display: flex; flex-direction: column; gap: 10px; padding: 14px 15px; border: 1px solid var(--border); border-left: 3px solid var(--accent); border-radius: 12px; background: var(--bg); }
+html[data-skin='harness'] #app .ask-box.is-perm { border-left-color: var(--amber); }
+html[data-skin='harness'] #app .ask-badge { display: inline-flex; align-items: center; height: 22px; padding: 0 8px; border: 0; border-radius: 6px; background: var(--accent-soft); color: var(--accent-text); font-family: var(--font-ui); font-size: 12px; font-weight: 600; }
+html[data-skin='harness'] #app .ask-box.is-perm .ask-badge { background: var(--amber-soft); color: var(--amber); }
+html[data-skin='harness'] #app .ask-q { color: var(--ink); font-family: var(--font-ui); font-weight: 500; font-size: 13.5px; line-height: 1.65; }
+html[data-skin='harness'] #app .ask-opt { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 6px 12px; border: 1px solid var(--border-strong); border-radius: 9px; background: var(--surface); color: var(--text); font-family: var(--font-ui); font-size: 13px; cursor: pointer; transition: background .14s, border-color .14s, color .14s; }
+html[data-skin='harness'] #app .ask-opt:hover:not(:disabled) { border-color: var(--accent); background: var(--accent-soft); color: var(--accent-text); }
+html[data-skin='harness'] #app .ask-opt:disabled { opacity: .45; cursor: default; }
+html[data-skin='harness'] #app .ask-opt-arrow { color: var(--accent-text); font-weight: 600; }
+html[data-skin='harness'] #app .ask-opt:hover:not(:disabled) .ask-opt-arrow { color: var(--accent-text); }
+html[data-skin='harness'] #app .ask-done { color: var(--text-muted); font-family: var(--font-ui); font-size: 12px; }
+html[data-skin='harness'] #app .ask-freetext { color: var(--text-muted); font-family: var(--font-ui); font-size: 12px; line-height: 1.6; }
+html[data-skin='harness'] #app .chev { color: var(--text-muted); transition: transform .15s; }
+
+/* ============================================================
+   7. 响应式
+   ============================================================ */
+@container ask-main (max-width: 860px) {
+  html[data-skin] #app .home-layout.home-dashboard { grid-template-columns: minmax(0, 1fr); gap: 22px; align-items: start; }
+  html[data-skin] #app .home-rail.home-rail { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-self: stretch; }
+  html[data-skin] #app .home-rail .rail-block + .rail-block { border-top: 1px solid var(--border); }
+  html[data-skin] #app .welcome .suggestions.suggestions { grid-template-columns: minmax(0, 1fr); }
+  html[data-skin] #app .welcome .suggestion.suggestion { min-height: 68px; align-items: center; }
+  html[data-skin] #app .welcome .suggestion .suggestion-arrow { margin-top: 0; }
+}
+@container ask-main (max-width: 600px) {
+  html[data-skin] #app .home-rail.home-rail { grid-template-columns: minmax(0, 1fr); }
+  html[data-skin] #app .ctx-grid { grid-template-columns: minmax(0, 1fr); }
+  html[data-skin] #app .ctx-doc-list { grid-template-columns: minmax(0, 1fr); }
+  html[data-skin] #app .dsh-meta-model { display: none; }
+}
+
+@media (max-width: 920px) {
+  html[data-skin] #app .ask-resizer { display: none; }
+  html[data-skin] #app .ask-side.ask-side.ask-side {
+    position: fixed;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 60;
+    width: min(310px, 86vw) !important;
+    flex: 0 0 auto;
+    max-width: 86vw;
+    transform: translateX(-105%);
+    transition: transform .22s cubic-bezier(.2, .8, .2, 1);
+    box-shadow: 12px 0 48px rgba(15, 23, 42, .18);
+    visibility: hidden;
+  }
+  html[data-skin] #app .ask-side.ask-side.ask-side.is-open { transform: translateX(0); visibility: visible; }
+  html[data-skin] #app .ask-side .sidebar-close.icon-button { display: inline-flex; }
+  html[data-skin] #app .ask-topbar .sidebar-toggle { display: inline-flex; }
+  html[data-skin] #app .unified-ask-pane > .ask-topbar { min-height: 52px; padding: 8px 16px 0; }
+  html[data-skin] #app .ask-tabs { padding: 0 12px; }
+  html[data-skin] #app .chat-col { padding: 20px 18px 28px; gap: 24px; }
+  html[data-skin] #app .is-empty .chat-col.is-welcome { padding: 20px 18px; }
+  html[data-skin] #app .home-layout.home-dashboard { grid-template-columns: minmax(0, 1fr); gap: 22px; padding: 0; }
+  html[data-skin] #app .home-rail.home-rail { display: none; }
+  html[data-skin] #app .welcome .suggestions.suggestions { grid-template-columns: minmax(0, 1fr); }
+  html[data-skin] #app .welcome .suggestion.suggestion { min-height: 64px; align-items: center; }
+  html[data-skin] #app .welcome .suggestion .suggestion-arrow { margin-top: 0; }
+  html[data-skin] #app .composer-wrap { padding: 10px 14px 4px; }
+  html[data-skin] #app .composer { padding: 12px 12px 8px 14px; border-radius: 16px; }
+  html[data-skin] #app .ask-statusbar { margin-inline: -14px; padding-inline: 16px; gap: 12px; }
+  html[data-skin] #app .ask-statusbar .status-right { display: none; }
+  html[data-skin] #app .composer-shortcut { display: none; }
+  html[data-skin] #app .dsh-panel-inner { padding: 20px 16px 32px; }
+  html[data-skin] #app .unified-ask-pane > .banner { margin: 10px 14px 0; }
+  html[data-skin] #app .wf-orphan { margin: 10px 14px 0; flex-wrap: wrap; }
+}
+@media (max-width: 600px) {
+  html[data-skin] #app .ask-topbar .tb-title { font-size: 15px; }
+  html[data-skin] #app .ask-topbar .tb-mode { height: 22px; padding-inline: 6px; font-size: 11px; }
+  html[data-skin] #app .ask-topbar .tb-usage { display: none; }
+  html[data-skin] #app .welcome .welcome-title.welcome-title { font-size: 28px; }
+  html[data-skin] #app .welcome .welcome-desc.welcome-desc { font-size: 14px; }
+  html[data-skin] #app .composer .tool-btn { margin-right: 2px; }
+  html[data-skin] #app .composer .model-trigger { max-width: 108px; padding-inline: 4px; font-size: 12px; }
+  html[data-skin] #app .composer .chip { padding-inline: 6px; font-size: 12px; }
+  html[data-skin] #app .composer .chip:nth-last-child(1) { display: none; }
+  html[data-skin] #app .composer-wrap > .composer-note { font-size: 11px; }
+  html[data-skin] #app .ask-statusbar { font-size: 11px; gap: 10px; }
+  html[data-skin] #app .ask-statusbar .status-usage .status-meter { width: 28px; }
+  html[data-skin] #app .chat-col { padding: 18px 15px 24px; }
+  html[data-skin] #app .dsh-panel-head { flex-direction: column; gap: 8px; }
+  html[data-skin] #app .trace-turn { padding: 14px 14px 12px; }
+  html[data-skin] #app .ctx-docs-head { flex-direction: column; }
+}
+@media (prefers-reduced-motion: reduce) {
+  html[data-skin] #app .ask-side.ask-side.ask-side,
+  html[data-skin] #app .welcome .suggestion.suggestion,
+  html[data-skin] #app .ask-side .new-chat { transition: none; }
+}
+
+
+/* ============================================================
+   8. DocMind 自有特色（2026-12 第二轮：不做「另一个 DeepSeek」）
+   ------------------------------------------------------------
+   · 项目知识库卡片：侧栏里一眼可见的 RAG 能力名片
+   · 首页四枚特色支柱：知识库增强 / 回答有出处 / 轨迹可回放 / 工作台联动
+   · 出处页签 + 回答上的「可溯源」印章（琥珀证据色）
+   ============================================================ */
+
+/* —— 侧栏：更紧凑的品牌徽标与知识库卡片 —— */
+html[data-skin] #app .ask-side .brand-badge { letter-spacing: .04em; padding: 0 6px; }
+html[data-skin] #app .ask-side .dsh-knowledge {
+  flex: 0 0 auto;
+  margin: 2px 0 14px;
+  padding: 10px;
+  border: 1px solid color-mix(in srgb, var(--accent) 18%, var(--border));
+  border-radius: 14px;
+  background:
+    radial-gradient(120% 90% at 0% 0%, color-mix(in srgb, var(--accent) 13%, transparent) 0%, transparent 62%),
+    var(--surface);
+  box-shadow: 0 1px 2px rgba(11, 52, 47, .04), 0 6px 16px color-mix(in srgb, var(--accent) 6%, transparent);
+}
+html[data-skin] #app .ask-side .dsh-k-head { display: flex; align-items: center; gap: 4px; }
+html[data-skin] #app .ask-side .dsh-k-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 1px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+html[data-skin] #app .ask-side .dsh-k-icon {
+  flex: none;
+  width: 34px;
+  height: 34px;
+  display: grid;
+  place-items: center;
+  border-radius: 10px;
+  background: linear-gradient(145deg, color-mix(in srgb, var(--accent) 88%, #ffffff) 0%, var(--accent) 100%);
+  color: var(--accent-ink);
+  box-shadow: 0 4px 10px color-mix(in srgb, var(--accent) 24%, transparent);
+}
+html[data-skin] #app .ask-side .dsh-k-icon svg { width: 18px; height: 18px; }
+html[data-skin] #app .ask-side .dsh-k-copy { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+html[data-skin] #app .ask-side .dsh-k-title-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
+html[data-skin] #app .ask-side .dsh-k-title-row strong { color: var(--ink); font-family: var(--font-ui); font-size: 13.5px; font-weight: 600; line-height: 1.3; letter-spacing: 0; white-space: nowrap; }
+html[data-skin] #app .ask-side .dsh-k-title-row .dsh-count { height: 17px; margin-left: 0; padding: 0 5px; background: color-mix(in srgb, var(--accent) 10%, var(--surface)); color: var(--accent-text); }
+html[data-skin] #app .ask-side .dsh-k-meta { display: block; overflow: hidden; color: var(--text-muted); font-family: var(--font-ui); font-size: 11.5px; line-height: 1.35; text-overflow: ellipsis; white-space: nowrap; }
+html[data-skin] #app .ask-side .dsh-k-main .dsh-caret { margin-left: 0; }
+html[data-skin] #app .ask-side .dsh-k-upload {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid color-mix(in srgb, var(--accent) 20%, var(--border));
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--surface) 72%, transparent);
+  color: var(--accent-text);
+  cursor: pointer;
+  transition: background .14s, border-color .14s;
+}
+html[data-skin] #app .ask-side .dsh-k-upload:hover:not(:disabled) { border-color: color-mix(in srgb, var(--accent) 42%, var(--border)); background: var(--surface); }
+html[data-skin] #app .ask-side .dsh-k-upload:disabled { opacity: .45; cursor: not-allowed; }
+html[data-skin] #app .ask-side .dsh-knowledge .ingest-msg { margin: 6px 2px 0 46px; }
+html[data-skin] #app .ask-side .dsh-knowledge .file-list { margin-top: 8px; padding: 6px 0 0; border-top: 1px dashed color-mix(in srgb, var(--accent) 20%, var(--border)); }
+html[data-skin] #app .ask-side .dsh-knowledge .file-item { height: 30px; padding: 0 7px; }
+html[data-skin] #app .ask-side .dsh-knowledge .file-item:hover { background: color-mix(in srgb, var(--accent) 6%, var(--surface)); color: var(--ink); }
+html[data-skin] #app .ask-side .dsh-knowledge .dsh-more-docs { display: inline-flex; align-items: center; gap: 4px; height: 30px; margin: 3px 0 0 2px; padding: 0 7px; font-size: 12px; font-weight: 500; }
+html[data-skin] #app .ask-side .dsh-knowledge .dsh-more-docs:hover { background: color-mix(in srgb, var(--accent) 8%, transparent); }
+html[data-skin] #app .ask-side .dsh-knowledge .dsh-ws-empty { margin: 4px 7px 6px; }
+html[data-skin] #app .ask-side .dsh-knowledge .file-nm { font-size: 12px; }
+
+/* —— 首页：DocMind 特色支柱 —— */
+html[data-skin] #app .dsh-pillars {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 18px;
+}
+html[data-skin] #app .dsh-pillar {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+  padding: 9px 9px 8px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--ink);
+  font-family: var(--font-ui);
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
+  box-shadow: 0 1px 2px rgba(16, 24, 40, .025);
+  transition: border-color .15s, background .15s, box-shadow .15s, transform .15s;
+}
+html[data-skin] #app .dsh-pillar:hover {
+  border-color: color-mix(in srgb, var(--accent) 34%, var(--border));
+  background: color-mix(in srgb, var(--accent) 4%, var(--surface));
+  box-shadow: 0 6px 16px color-mix(in srgb, var(--accent) 9%, transparent);
+  transform: translateY(-1px);
+}
+html[data-skin] #app .dsh-pillar:focus-visible { outline: 2px solid color-mix(in srgb, var(--accent) 60%, transparent); outline-offset: 2px; }
+html[data-skin] #app .dsh-pillar-ico {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 9px;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+html[data-skin] #app .dsh-pillar.is-evidence .dsh-pillar-ico { background: var(--amber-soft); color: var(--amber); }
+html[data-skin] #app .dsh-pillar-copy { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+html[data-skin] #app .dsh-pillar-copy b { color: var(--ink); font-size: 12.5px; font-weight: 600; line-height: 1.4; white-space: nowrap; }
+html[data-skin] #app .dsh-pillar-copy small { color: var(--text-muted); font-size: 11px; line-height: 1.45; }
+
+/* —— 右栏：知识库入口 —— */
+html[data-skin] #app .home-rail .rail-more {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 9px;
+  min-height: 28px;
+  padding: 2px 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent-text);
+  font-family: var(--font-ui);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+html[data-skin] #app .home-rail .rail-more:hover { text-decoration: underline; text-underline-offset: 3px; }
+
+/* —— 页签标题里的 DocMind 印章 —— */
+html[data-skin] #app .dsh-panel-head h2 { display: flex; align-items: center; flex-wrap: wrap; row-gap: 6px; }
+html[data-skin] #app .dsh-seal {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  margin-left: 8px;
+  padding: 0 9px 0 7px;
+  border: 1px solid color-mix(in srgb, var(--amber) 28%, var(--border));
+  border-radius: 999px;
+  background: var(--amber-soft);
+  color: var(--amber);
+  font-family: var(--font-ui);
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: .02em;
+  line-height: 1;
+  white-space: nowrap;
+}
+html[data-skin] #app .dsh-seal.is-soft { border-color: color-mix(in srgb, var(--accent) 26%, var(--border)); background: var(--accent-soft); color: var(--accent-text); font-family: var(--font-mono); letter-spacing: .07em; }
+html[data-skin] #app .dsh-panel-badge.is-evidence { border-color: color-mix(in srgb, var(--amber) 28%, var(--border)); background: var(--amber-soft); color: var(--amber); font-weight: 600; }
+html[data-skin] #app .dsh-empty-icon.is-evidence { color: var(--amber); }
+
+/* —— 回答上的「可溯源」印章 —— */
+html[data-skin='harness'] #app .trace-seal {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 9px 0 7px;
+  border: 1px solid color-mix(in srgb, var(--amber) 28%, var(--border));
+  border-radius: 999px;
+  background: var(--amber-soft);
+  color: var(--amber);
+  font-family: var(--font-ui);
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: .01em;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background .14s, border-color .14s;
+}
+html[data-skin='harness'] #app .trace-seal svg { flex: none; }
+html[data-skin='harness'] #app .trace-seal:hover { border-color: color-mix(in srgb, var(--amber) 48%, var(--border)); background: color-mix(in srgb, var(--amber) 16%, var(--surface)); }
+html[data-skin='harness'] #app .trace-seal:focus-visible { outline: 2px solid color-mix(in srgb, var(--amber) 60%, transparent); outline-offset: 2px; }
+
+/* —— 出处页签 —— */
+html[data-skin] #app .evidence-turns { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 16px; }
+html[data-skin] #app .evidence-turn {
+  padding: 18px 20px 12px;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--surface);
+  box-shadow: 0 1px 2px rgba(16, 24, 40, .03);
+}
+html[data-skin] #app .evidence-turn-head { display: flex; align-items: flex-start; gap: 12px; padding-bottom: 12px; border-bottom: 1px solid var(--border); }
+html[data-skin] #app .trace-turn-no.is-evidence { background: var(--amber-soft); color: var(--amber); }
+html[data-skin] #app .evidence-list { list-style: none; margin: 4px 0 0; padding: 0; display: flex; flex-direction: column; }
+html[data-skin] #app .evidence-list li + li { border-top: 1px solid color-mix(in srgb, var(--border) 62%, transparent); }
+html[data-skin] #app .evidence-item {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  min-height: 42px;
+  padding: 8px 6px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ink);
+  font-family: var(--font-ui);
+  text-align: left;
+  cursor: pointer;
+  transition: background .14s;
+}
+html[data-skin] #app .evidence-item:hover { background: var(--bg); }
+html[data-skin] #app .evidence-no { flex: none; width: 21px; color: var(--text-muted); font-family: var(--font-mono); font-size: 11px; }
+html[data-skin] #app .evidence-item > svg { flex: none; color: var(--amber); opacity: .9; }
+html[data-skin] #app .evidence-file { min-width: 0; overflow: hidden; color: var(--ink); font-family: var(--font-mono); font-size: 12.5px; font-weight: 600; line-height: 1.5; text-overflow: ellipsis; white-space: nowrap; }
+html[data-skin] #app .evidence-line { flex: none; margin-left: -4px; color: var(--amber); font-family: var(--font-mono); font-size: 12.5px; font-weight: 600; }
+html[data-skin] #app .evidence-open { flex: none; margin-left: auto; color: var(--accent-text); font-size: 12px; font-weight: 500; white-space: nowrap; opacity: .85; }
+html[data-skin] #app .evidence-item:hover .evidence-open { opacity: 1; text-decoration: underline; text-underline-offset: 2px; }
+html[data-skin] #app .evidence-artifacts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--border); }
+html[data-skin] #app .evidence-artifacts-label { color: var(--text-muted); font-size: 12px; font-weight: 500; }
+html[data-skin] #app .evidence-artifact { display: inline-flex; align-items: center; gap: 5px; min-height: 28px; padding: 0 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); color: var(--ink); font-family: var(--font-ui); font-size: 12px; cursor: pointer; }
+html[data-skin] #app .evidence-artifact:hover:not(:disabled) { border-color: color-mix(in srgb, var(--accent) 30%, var(--border)); color: var(--accent-text); }
+html[data-skin] #app .evidence-artifact:disabled { opacity: .6; cursor: default; }
+html[data-skin] #app .evidence-none { margin: 10px 0 2px; color: var(--text-muted); font-size: 12.5px; }
+html[data-skin] #app .evidence-foot { display: flex; align-items: flex-start; gap: 7px; margin: 14px 2px 0; color: var(--text-muted); font-size: 12px; line-height: 1.7; }
+html[data-skin] #app .evidence-foot svg { flex: none; margin-top: 3px; color: var(--amber); }
+
+/* —— 知识库页签补充：类型分布 —— */
+html[data-skin] #app .ctx-doc-types { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 2px 0 10px; }
+html[data-skin] #app .ctx-type-pill { display: inline-flex; align-items: center; gap: 4px; height: 24px; padding: 0 8px; border: 1px solid var(--border); border-radius: 7px; background: var(--bg); color: var(--text-muted); font-family: var(--font-mono); font-size: 11px; line-height: 1; }
+html[data-skin] #app .ctx-type-pill b { color: var(--accent-text); font-weight: 600; text-transform: uppercase; }
+html[data-skin] #app .ctx-type-sum { margin-left: auto; color: var(--text-muted); font-size: 12px; white-space: nowrap; }
+
+/* —— 响应式补充 —— */
+@container ask-main (max-width: 860px) {
+  html[data-skin] #app .dsh-pillars { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 920px) {
+  html[data-skin] #app .dsh-pillars { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  html[data-skin] #app .dsh-pillar { padding: 9px 8px; }
+}
+@media (max-width: 600px) {
+  html[data-skin] #app .ctx-type-sum { margin-left: 0; flex-basis: 100%; white-space: normal; }
+  html[data-skin] #app .evidence-turn { padding: 14px 13px 10px; }
+  html[data-skin] #app .evidence-open { display: none; }
+  html[data-skin] #app .dsh-panel-head h2 { font-size: 19px; }
+  html[data-skin] #app .dsh-seal { height: 22px; margin-left: 6px; padding-inline: 6px 8px; font-size: 11px; }
+  html[data-skin] #app .dsh-pillar-copy b { font-size: 12px; }
+  html[data-skin] #app .dsh-pillar-copy small { font-size: 10.5px; }
+}
+
+
+/* ============================================================
+   9. 统一页（2026-12 两页融合）：AI 问答 ⇄ 代码工作台
+   ------------------------------------------------------------
+   · 左侧导航是全局外壳：品牌 / 模式切换 / 知识库 / 会话 / 更多
+   · 右侧 .ask-main 内是两种模式之一（.unified-pane），问答保留挂载、工作台按需挂载
+   · 工作台样式与技能全部保留，只去掉重复的品牌与「问答页」链接（全局侧栏已承担）
+   ============================================================ */
+html[data-skin] #app .ask-main > .unified-pane {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+html[data-skin] #app .ask-main > .unified-ask-pane { position: relative; overflow: hidden; background: var(--surface); }
+html[data-skin] #app .ask-main > .unified-workbench-pane { position: relative; overflow: hidden; background: var(--bg); }
+
+/* 工作台挂载宿主：工作台原本按 100vh 写的外壳，改为填满统一主区（不盖过全局侧栏） */
+html[data-skin] #app .unified-wb-host {
+  flex: 1 1 auto;
+  display: flex;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  background: var(--bg);
+}
+html[data-skin] #app .unified-wb-host > .wb-shell {
+  flex: 1 1 auto;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+}
+html[data-skin] #app .unified-wb-loading {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  height: 100%;
+  padding: 24px;
+  background: var(--surface);
+  color: var(--text-muted);
+  font-family: var(--font-ui);
+  font-size: 13.5px;
+  line-height: 1.6;
+  text-align: center;
+}
+html[data-skin] #app .unified-wb-loading.is-error { color: var(--danger); }
+html[data-skin] #app .unified-wb-loading small { max-width: 34em; color: var(--text-muted); font-size: 12px; }
+
+/* 嵌入后去重：全局侧栏已承担 DocMind 品牌与「AI 问答 / 代码工作台」切换 */
+html[data-skin] #app .unified-workbench-pane .wb-topbar .wb-brand { display: none !important; }
+html[data-skin] #app .unified-workbench-pane .wb-topbar .wb-ask-link { display: none !important; }
+
+/* 全局导航的悬浮开关：≤920px 的两种模式、921–1240px 的工作台抽屉模式 */
+html[data-skin] #app .unified-wb-nav-toggle {
+  display: none;
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  z-index: 35;
+  width: 36px;
+  height: 36px;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--ink);
+  cursor: pointer;
+  box-shadow: 0 2px 8px rgba(11, 52, 47, .10);
+  transition: background .14s, border-color .14s;
+}
+html[data-skin] #app .unified-wb-nav-toggle:hover { background: var(--bg-hover); border-color: var(--border-strong); }
+html[data-skin] #app .unified-wb-nav-toggle:focus-visible { outline: 2px solid color-mix(in srgb, var(--accent) 60%, transparent); outline-offset: 2px; }
+
+/* 工作台 921–1240px：全局侧栏自动收成覆盖式抽屉，把完整宽度让给工作台画布 */
+html[data-skin] #app .ask-shell.is-wb-drawer .ask-side.ask-side.ask-side {
+  position: fixed;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 60;
+  width: min(310px, 86vw) !important;
+  max-width: 86vw;
+  height: 100dvh;
+  flex: 0 0 auto;
+  transform: translateX(-105%);
+  visibility: hidden;
+  transition: transform .22s cubic-bezier(.2, .8, .2, 1);
+  box-shadow: 12px 0 48px rgba(15, 23, 42, .18);
+}
+html[data-skin] #app .ask-shell.is-wb-drawer .ask-side.ask-side.ask-side.is-open { transform: translateX(0); visibility: visible; }
+html[data-skin] #app .ask-shell.is-wb-drawer .ask-side .sidebar-close.icon-button { display: inline-flex; }
+html[data-skin] #app .ask-shell.is-wb-drawer .ask-resizer { display: none; }
+html[data-skin] #app .ask-shell.is-wb-drawer .unified-wb-nav-toggle { display: inline-flex; }
+html[data-skin] #app .ask-shell.is-wb-drawer .unified-workbench-pane .wb-topbar { padding-left: 58px; }
+
+@media (max-width: 920px) {
+  html[data-skin] #app .unified-wb-nav-toggle { display: inline-flex; top: 10px; left: 10px; }
+  html[data-skin] #app .unified-workbench-pane .wb-topbar { padding-left: 54px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  html[data-skin] #app .ask-shell.is-wb-drawer .ask-side.ask-side.ask-side { transition: none; }
+}
+
+/* 旧皮肤兼容（2026-12 融合）：历史 shared/ui-v2.css 的「深墨导航轨道」也会命中 .ft-panel，
+   旧工作台里它的浅底由后续工作台规则覆盖，但 --ink/--text 仍留在亮白色 → 白字浅底。
+   嵌入统一页后让文件树沿用当前皮肤的常规文本/边框令牌（harness 有自己的完整重绘，不动）。 */
+html[data-skin]:not([data-skin='harness']) #app .unified-workbench-pane .ft-panel.ft-panel.ft-panel {
+  --text: var(--dsh-text);
+  --ink: var(--dsh-ink);
+  --text-muted: var(--dsh-muted);
+  --text-faint: var(--dsh-muted);
+  --border: var(--dsh-border);
+  --border-strong: var(--dsh-border-strong);
+  --bg-hover: var(--dsh-hover);
+  --bg-selected: var(--dsh-selected);
+  --accent-text: var(--dsh-accent-text);
+  /* 分区根行（.ft-region-root）直接以 --ui2-rail-* 混色，故一并复位，避免白字浅底 */
+  --ui2-rail-bg: var(--dsh-bg);
+  --ui2-rail-text: var(--dsh-text);
+  --ui2-rail-muted: var(--dsh-muted);
+  --ui2-rail-line: var(--dsh-border);
+  color: var(--dsh-text);
+  background: color-mix(in srgb, var(--bg-raised) 90%, var(--bg));
+  border-right: 1px solid var(--dsh-border);
+}
+
+/* 旧 zinc 浅色档：工作台概览眉题/副标题在旧灰底上仅 4.35:1；嵌入统一页顺带加深一档至 AA。 */
+html[data-skin='zinc'] #app .unified-workbench-pane .ov :is(.ov-eyebrow, .ov-sub) {
+  color: color-mix(in srgb, var(--dsh-muted) 72%, var(--dsh-ink));
+}
+
+/* 统一页嵌入后，1024–1100px 视口里工作台概览的「最近工作 + 项目工具」两栏会把
+   工具文案挤成逐字竖排（历史设计仅在容器 ≤760 时折叠）。这里把同一套窄版
+   概览布局提前到中等宽度生效：主卡在上，三枚工具横排在下。 */
+@media (min-width: 641px) and (max-width: 1100px) {
+  html[data-skin] #app .unified-workbench-pane .ov .ov-grid { grid-template-columns: minmax(0, 1fr); }
+  html[data-skin] #app .unified-workbench-pane .ov .ov-tools {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    padding: 8px;
+  }
+  html[data-skin] #app .unified-workbench-pane .ov .ov-tools .ov-section-head { grid-column: 1 / -1; }
+  html[data-skin] #app .unified-workbench-pane .ov .ov-tool { align-items: flex-start; padding: 10px 8px; }
+  html[data-skin] #app .unified-workbench-pane .ov .ov-tool + .ov-tool { border-top: 0; border-left: 1px solid var(--border); }
+  html[data-skin] #app .unified-workbench-pane .ov .ov-tool-arrow { display: none; }
+}
+
+
+/* ============================================================
+   10. 2026-12 第三轮版式重构：顶部主导航 + 右侧会话与知识库栏 + 首页内嵌提问台
+   ------------------------------------------------------------
+   目标：和参考截图拉开骨架差异，不做「左侧品牌竖栏 + 主区下划线页签」的翻版：
+     · 品牌 / 一级导航（AI 问答 · 项目知识库 · 代码工作台）/ 能力入口 → 全宽顶部导航
+     · 会话记录与知识库 → 右侧「会话与知识」栏（桌面常驻，窄屏/工作台为抽屉）
+     · 主区标题与子页签合成一条上下文条，子页签为右侧胶囊组（不再横贯整行的下划线）
+     · 首页把输入台直接放在大标题下方（居中提问台），进入对话后才停靠底部
+   ============================================================ */
+
+/* —— 外壳：纵向分成顶部导航 + 身体 —— */
+html[data-skin] #app .ask-shell { display: flex; flex-direction: column; gap: 0; height: 100dvh; overflow: hidden; background: var(--bg); }
+html[data-skin] #app .ask-body { position: relative; flex: 1 1 auto; display: flex; min-height: 0; min-width: 0; overflow: hidden; }
+html[data-skin] #app .ask-body > .ask-main { flex: 1 1 auto; min-width: 0; min-height: 0; height: auto; display: flex; flex-direction: column; overflow: hidden; background: var(--surface); }
+
+
+/* ============================================================
+   10.1 顶部全局导航（GlobalTopNav）
+   ============================================================ */
+html[data-skin] #app .tnav {
+  position: relative;
+  z-index: 40;
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  min-height: 58px;
+  padding: 0 20px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--ink);
+  font-family: var(--font-ui);
+}
+html[data-skin] #app .tnav-brand {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  height: 40px;
+  padding: 0 4px;
+  border-radius: 10px;
+  color: var(--ink);
+  text-decoration: none;
+  white-space: nowrap;
+}
+html[data-skin] #app .tnav-mark { display: grid; place-items: center; width: 30px; height: 30px; color: var(--accent-text); }
+html[data-skin] #app .tnav-brand-name { color: var(--ink); font-family: var(--font-ui); font-size: 19px; font-weight: 800; letter-spacing: -.03em; line-height: 1; }
+html[data-skin] #app .tnav-brand-badge {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 6px;
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-family: var(--font-ui);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: .04em;
+  line-height: 1;
+}
+
+html[data-skin] #app .tnav-modes {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--bg);
+}
+html[data-skin] #app .tnav-mode {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--text-muted);
+  font-family: var(--font-ui);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background .14s, color .14s, box-shadow .14s;
+}
+html[data-skin] #app .tnav-mode svg { flex: none; color: currentColor; opacity: .85; }
+html[data-skin] #app .tnav-mode:hover { background: color-mix(in srgb, var(--surface) 70%, transparent); color: var(--ink); }
+html[data-skin] #app .tnav-mode.on {
+  background: var(--surface);
+  color: var(--accent-text);
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(16, 24, 40, .05), 0 3px 9px color-mix(in srgb, var(--accent) 9%, transparent);
+}
+html[data-skin] #app .tnav-mode.on svg { opacity: 1; color: var(--accent); }
+html[data-skin] #app .tnav-mode-count {
+  display: inline-flex;
+  align-items: center;
+  height: 17px;
+  margin-left: -1px;
+  padding: 0 5px;
+  border-radius: 6px;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font-family: var(--font-ui);
+  font-size: 10.5px;
+  font-style: normal;
+  font-weight: 600;
+  line-height: 1;
+}
+
+html[data-skin] #app .tnav-right { display: flex; align-items: center; gap: 5px; margin-left: auto; min-width: 0; }
+html[data-skin] #app .tnav-utils { display: flex; align-items: center; gap: 1px; }
+html[data-skin] #app .tnav-util {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 34px;
+  padding: 0 7px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--text-muted);
+  font-family: var(--font-ui);
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background .14s, color .14s;
+}
+html[data-skin] #app .tnav-util svg { flex: none; }
+html[data-skin] #app .tnav-util:hover { background: var(--bg-hover); color: var(--ink); }
+html[data-skin] #app .tnav-util-label { display: none; }
+html[data-skin] #app .tnav-sep { flex: none; width: 1px; height: 22px; margin: 0 4px; background: var(--border); }
+
+html[data-skin] #app .tnav-new {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 12px 0 10px;
+  border: 1px solid var(--accent);
+  border-radius: 9px;
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-family: var(--font-ui);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--accent) 24%, transparent);
+  transition: background .14s, border-color .14s;
+}
+html[data-skin] #app .tnav-new:hover { background: var(--accent-deep); border-color: var(--accent-deep); }
+html[data-skin] #app .tnav-icon {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: background .14s, color .14s;
+}
+html[data-skin] #app .tnav-icon:hover { background: var(--bg-hover); color: var(--ink); }
+html[data-skin] #app .tnav-rail.on { background: var(--accent-soft); color: var(--accent-text); }
+html[data-skin] #app .tnav button:focus-visible,
+html[data-skin] #app .tnav-brand:focus-visible { outline: 2px solid color-mix(in srgb, var(--accent) 62%, transparent); outline-offset: 2px; }
+
+/* 能力入口在宽屏显示文字，更窄只留图标（仍带 aria-label/title） */
+@media (min-width: 1400px) {
+  html[data-skin] #app .tnav-util-label { display: inline; }
+}
+/* 问答模式 ≥1241px：右侧栏常驻，不需要「打开导航」开关；工作台模式或 ≤1240px 才显示 */
+@media (min-width: 1241px) {
+  html[data-skin] #app .ask-shell:not(.is-workbench) .tnav-rail { display: none; }
+}
+
+
+/* ============================================================
+   10.2 右侧「会话与知识」栏（.ask-side.rail）
+   ============================================================ */
+html[data-skin] #app .ask-body > .ask-side.rail {
+  flex: 0 0 304px;
+  width: 304px;
+  height: auto;
+  align-self: stretch;
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  min-height: 0;
+  padding: 0;
+  overflow: hidden;
+  border-left: 1px solid var(--border);
+  border-right: 0;
+  border-radius: 0;
+  background: var(--bg);
+  box-shadow: none;
+  z-index: 5;
+}
+html[data-skin] #app .rail .rail-headbar {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 18px 16px 12px 20px;
+}
+html[data-skin] #app .rail .rail-heading { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+html[data-skin] #app .rail .rail-eyebrow { color: var(--accent-text); font-family: var(--font-mono); font-size: 10px; font-weight: 500; letter-spacing: .14em; line-height: 1.2; }
+html[data-skin] #app .rail .rail-title { margin: 0; color: var(--ink); font-family: var(--font-ui); font-size: 17px; font-weight: 650; letter-spacing: -.01em; line-height: 1.3; }
+html[data-skin] #app .rail .sidebar-close { display: none; flex: none; }
+
+html[data-skin] #app .rail .dsh-knowledge {
+  flex: 0 0 auto;
+  margin: 0 14px 14px;
+  padding: 10px;
+  border: 1px solid color-mix(in srgb, var(--accent) 18%, var(--border));
+  border-radius: 14px;
+  background:
+    radial-gradient(120% 90% at 0% 0%, color-mix(in srgb, var(--accent) 13%, transparent) 0%, transparent 62%),
+    var(--surface);
+  box-shadow: 0 1px 2px rgba(11, 52, 47, .04), 0 6px 16px color-mix(in srgb, var(--accent) 6%, transparent);
+}
+html[data-skin] #app .rail .dsh-knowledge.is-open { background: var(--surface); }
+html[data-skin] #app .rail .dsh-workspace {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 4px 10px 0;
+  overflow: hidden;
+}
+html[data-skin] #app .rail .dsh-ws-head { flex: none; height: 30px; margin: 0 0 4px; padding: 0 8px; }
+html[data-skin] #app .rail .dsh-ws-title { color: var(--text-muted); font-size: 12.5px; letter-spacing: .02em; }
+html[data-skin] #app .rail .session-search { flex: none; width: auto; margin: 2px 4px 8px; }
+html[data-skin] #app .rail .dsh-group { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; min-width: 0; }
+html[data-skin] #app .rail .dsh-group-head { flex: none; height: 32px; margin: 0 4px 4px; padding: 0 8px; border-radius: 8px; background: color-mix(in srgb, var(--surface) 55%, transparent); color: var(--ink); font-size: 13px; font-weight: 500; }
+html[data-skin] #app .rail .sess-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden; padding: 2px 0 12px; gap: 1px; scrollbar-width: thin; }
+html[data-skin] #app .rail .sess-item { height: 42px; min-height: 42px; padding: 0 8px 0 10px; border-radius: 10px; }
+html[data-skin] #app .rail .sess-main { padding: 0; }
+html[data-skin] #app .rail .sess-copy strong { font-size: 13.5px; }
+html[data-skin] #app .rail .sess-time { font-size: 11.5px; }
+html[data-skin] #app .rail .sidebar-footer {
+  position: static;
+  flex: 0 0 auto;
+  margin-top: 0;
+  padding: 10px 12px 12px;
+  border-top: 1px solid var(--border);
+  background: transparent;
+}
+html[data-skin] #app .rail .model-settings { height: 42px; min-height: 42px; padding: 0 8px; }
+html[data-skin] #app .rail .model-label { font-size: 13.5px; font-weight: 500; }
+html[data-skin] #app .rail .model-name { font-size: 12px; }
+html[data-skin] #app .rail .model-copy { gap: 6px; }
+
+/* 抽屉形态：工作台模式任意宽度；问答模式 ≤1240px。从右侧滑入 */
+html[data-skin] #app .ask-shell.is-workbench .ask-body > .ask-side.rail,
+html[data-skin] #app .ask-shell.is-rail-open .ask-body > .ask-side.rail.is-open {
+  /* 占位：具体规则在下方按断点展开 */
+}
+html[data-skin] #app .ask-shell.is-workbench .ask-body > .ask-side.rail {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: auto;
+  z-index: 60;
+  flex: none;
+  width: min(332px, 90vw);
+  max-width: 90vw;
+  height: 100dvh;
+  align-self: auto;
+  transform: translateX(105%);
+  visibility: hidden;
+  transition: transform .22s cubic-bezier(.2, .8, .2, 1), visibility 0s linear .22s;
+  border-left: 1px solid var(--border);
+  box-shadow: -12px 0 48px rgba(15, 23, 42, .18);
+}
+html[data-skin] #app .ask-shell.is-workbench .ask-body > .ask-side.rail.is-open { transform: translateX(0); visibility: visible; transition: transform .22s cubic-bezier(.2, .8, .2, 1), visibility 0s; }
+html[data-skin] #app .ask-shell.is-workbench .rail .sidebar-close { display: inline-flex; }
+html[data-skin] #app .ask-settings-host { display: contents; }
+html[data-skin] #app .ask-settings-loading {
+  position: fixed;
+  inset: 0;
+  z-index: 2200;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: color-mix(in srgb, var(--bg) 86%, transparent);
+  color: var(--ink);
+  font-family: var(--font-ui);
+  font-size: 13.5px;
+}
+html[data-skin] #app .ask-settings-loading.is-error { color: var(--danger); }
+@media (max-width: 1240px) {
+  html[data-skin] #app .ask-body > .ask-side.rail {
+    position: fixed;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: auto;
+    z-index: 60;
+    flex: none;
+    width: min(316px, 88vw);
+    max-width: 88vw;
+    height: 100dvh;
+    align-self: auto;
+    transform: translateX(105%);
+    visibility: hidden;
+    transition: transform .22s cubic-bezier(.2, .8, .2, 1), visibility 0s linear .22s;
+    box-shadow: -12px 0 48px rgba(15, 23, 42, .18);
+  }
+  html[data-skin] #app .ask-body > .ask-side.rail.is-open { transform: translateX(0); visibility: visible; transition: transform .22s cubic-bezier(.2, .8, .2, 1), visibility 0s; }
+  html[data-skin] #app .rail .sidebar-close { display: inline-flex; }
+}
+
+
+/* ============================================================
+   10.3 主区上下文条 + 胶囊子页签
+   ============================================================ */
+html[data-skin] #app .ask-ctxbar {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  min-height: 56px;
+  padding: 14px 28px 8px;
+}
+html[data-skin] #app .ask-ctxbar .ask-ctx-left { display: flex; align-items: center; gap: 10px; flex: 1 1 auto; min-width: 0; }
+html[data-skin] #app .ask-ctxbar .tb-title {
+  flex: 0 1 auto;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  color: var(--ink);
+  font-family: var(--font-ui);
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.4;
+  letter-spacing: -.01em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+html[data-skin] #app .ask-ctxbar .tb-mode {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 8px 0 7px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--surface);
+  color: var(--text-muted);
+  font-family: var(--font-ui);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+}
+html[data-skin] #app .ask-ctxbar .tb-mode.is-on { border-color: color-mix(in srgb, var(--accent) 24%, var(--border)); background: var(--accent-soft); color: var(--accent-text); }
+html[data-skin] #app .ask-ctxbar .tb-usage {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 8px;
+  color: var(--text-muted);
+  font-family: var(--font-ui);
+  font-size: 12px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+html[data-skin] #app .ask-ctxbar .tb-usage.is-warn { color: var(--amber); }
+html[data-skin] #app .ask-ctxbar .tb-usage.is-high { color: var(--danger); }
+
+html[data-skin] #app .ask-subtabs {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--bg);
+}
+html[data-skin] #app .ask-subtab {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 11px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--text-muted);
+  font-family: var(--font-ui);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background .14s, color .14s, box-shadow .14s;
+}
+html[data-skin] #app .ask-subtab svg { flex: none; opacity: .8; }
+html[data-skin] #app .ask-subtab:hover { color: var(--ink); }
+html[data-skin] #app .ask-subtab.active {
+  background: var(--surface);
+  color: var(--accent-text);
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(16, 24, 40, .05), 0 2px 6px color-mix(in srgb, var(--accent) 8%, transparent);
+}
+html[data-skin] #app .ask-subtab.active svg { opacity: 1; color: var(--accent); }
+html[data-skin] #app .ask-subtab:focus-visible { outline: 2px solid color-mix(in srgb, var(--accent) 58%, transparent); outline-offset: 1px; }
+
+
+/* 修复欢迎列：.chat-col.is-welcome 必须占满主区宽度（宽屏时 home-layout 880 居中），
+   不能被后面的普通会话 820px 栏宽规则截成偏左的一列。 */
+html[data-skin] #app .ask-main .unified-ask-pane .chat-col.is-welcome {
+  flex: 1 0 auto;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+  width: 100%;
+  max-width: none;
+  margin: 0 auto;
+  padding: 18px 32px 36px;
+}
+
+/* ============================================================
+   10.4 首页：居中提问台（大标题 + 内嵌 composer + 特色支柱 + 任务）
+   ============================================================ */
+html[data-skin] #app .is-empty .chat-scroll { display: flex; flex-direction: column; }
+html[data-skin] #app .is-empty .chat-col.is-welcome {
+  flex: 1 0 auto;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+  width: 100%;
+  max-width: none;
+  margin: 0;
+  padding: 18px 32px 36px;
+}
+html[data-skin] #app .chat-col.is-welcome { width: 100%; padding: 0; }
+html[data-skin] #app .home-layout.home-dashboard {
+  display: block;
+  width: min(880px, 100%);
+  margin: auto;
+  padding: 0;
+}
+html[data-skin] #app .home-layout.home-dashboard .welcome {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  min-width: 0;
+  text-align: center;
+}
+html[data-skin] #app .home-layout.home-dashboard .dsh-welcome-mark {
+  width: 46px;
+  height: 46px;
+  margin-bottom: 16px;
+  border-radius: 14px;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 14%, transparent);
+}
+html[data-skin] #app .home-layout.home-dashboard .welcome-eyebrow { margin: 0 0 10px; font-size: 12px; letter-spacing: .07em; }
+html[data-skin] #app .home-layout.home-dashboard .welcome-title.welcome-title {
+  margin: 0 0 12px;
+  max-width: 18em;
+  font-size: clamp(32px, 3.2vw, 42px);
+  font-weight: 650;
+  line-height: 1.24;
+  letter-spacing: -.03em;
+  text-wrap: balance;
+}
+html[data-skin] #app .home-layout.home-dashboard .welcome-desc.welcome-desc {
+  max-width: 39em;
+  font-size: 15px;
+  line-height: 1.7;
+}
+html[data-skin] #app .home-layout.home-dashboard .dsh-welcome-meta { justify-content: center; margin-top: 16px; }
+
+html[data-skin] #app .home-composer { width: 100%; max-width: 800px; margin: 22px auto 0; text-align: left; }
+html[data-skin] #app .home-composer .composer {
+  padding: 16px 16px 10px 18px;
+  border: 1px solid color-mix(in srgb, var(--accent) 24%, var(--border));
+  border-radius: 18px;
+  background: var(--surface);
+  box-shadow: 0 12px 34px color-mix(in srgb, var(--accent) 10%, transparent), 0 2px 6px rgba(16, 24, 40, .04);
+}
+html[data-skin] #app .home-composer .composer:focus-within {
+  border-color: color-mix(in srgb, var(--accent) 52%, var(--border));
+  box-shadow: 0 14px 38px color-mix(in srgb, var(--accent) 16%, transparent), 0 2px 6px rgba(16, 24, 40, .04);
+}
+html[data-skin] #app .home-composer .composer textarea,
+html[data-skin] #app .home-composer .composer .ghost-text { min-height: 58px; font-size: 15px; }
+html[data-skin] #app .home-composer > .composer-note {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 8px auto 0;
+  padding: 0 6px;
+  color: var(--text-muted);
+  font-family: var(--font-ui);
+  font-size: 11.5px;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+}
+html[data-skin] #app .home-composer > .composer-note .composer-shortcut { color: var(--text-muted); }
+html[data-skin] #app .home-layout.home-dashboard .dsh-pillars { width: 100%; margin-top: 22px; }
+html[data-skin] #app .home-layout.home-dashboard .capability-heading { width: 100%; margin-top: 24px; text-align: left; }
+html[data-skin] #app .home-layout.home-dashboard .suggestions { width: 100%; text-align: left; }
+html[data-skin] #app .home-layout.home-dashboard .suggestion.suggestion { text-align: left; }
+
+
+/* ============================================================
+   10.5 聊天态尾部：composer 样式保持，主区宽度随右栏变化
+   ============================================================ */
+html[data-skin] #app .ask-body > .ask-main .chat-col { width: min(820px, 100%); }
+
+
+/* ============================================================
+   10.6 响应式：顶栏两行、右侧栏抽屉、首页收缩
+   ============================================================ */
+@media (max-width: 920px) {
+  html[data-skin] #app .tnav { flex-wrap: wrap; min-height: 0; padding: 7px 12px 6px; gap: 6px 8px; }
+  html[data-skin] #app .tnav-brand { order: 1; margin-right: auto; gap: 7px; height: 36px; padding: 0 2px; }
+  html[data-skin] #app .tnav-mark { width: 26px; height: 26px; }
+  html[data-skin] #app .tnav-mark svg { width: 24px; height: 24px; }
+  html[data-skin] #app .tnav-brand-name { font-size: 18px; }
+  html[data-skin] #app .tnav-brand-badge { height: 18px; padding: 0 5px; font-size: 9.5px; }
+  html[data-skin] #app .tnav-right { order: 2; margin-left: 0; gap: 1px; }
+  html[data-skin] #app .tnav-utils { gap: 0; }
+  html[data-skin] #app .tnav-modes { order: 3; flex: 1 0 100%; width: 100%; padding: 3px; gap: 2px; }
+  html[data-skin] #app .tnav-mode { flex: 1 1 0; justify-content: center; height: 32px; padding: 0 4px; font-size: 12.5px; gap: 4px; }
+  html[data-skin] #app .tnav-mode svg { width: 14px; height: 14px; }
+  html[data-skin] #app .tnav-sep { display: none; }
+  html[data-skin] #app .tnav-util { width: 32px; height: 32px; padding: 0; justify-content: center; }
+  html[data-skin] #app .tnav-util-label { display: none !important; }
+  html[data-skin] #app .tnav-new { width: 32px; height: 32px; padding: 0; justify-content: center; }
+  html[data-skin] #app .tnav-new-label { display: none; }
+  html[data-skin] #app .tnav-icon { width: 32px; height: 32px; }
+
+  html[data-skin] #app .ask-ctxbar { min-height: 52px; padding: 10px 14px 6px; gap: 8px; flex-wrap: wrap; }
+  html[data-skin] #app .ask-ctxbar .tb-title { font-size: 15px; }
+  html[data-skin] #app .ask-ctxbar .tb-usage { display: none; }
+  html[data-skin] #app .ask-ctxbar .tb-mode { height: 22px; padding: 0 6px; font-size: 11px; }
+  html[data-skin] #app .ask-subtabs { padding: 2px; }
+  html[data-skin] #app .ask-subtab { height: 30px; padding: 0 9px; font-size: 12.5px; }
+  html[data-skin] #app .ask-subtab svg { display: none; }
+
+  html[data-skin] #app .is-empty .chat-col.is-welcome { padding: 12px 14px 26px; }
+  html[data-skin] #app .home-layout.home-dashboard .dsh-welcome-mark { width: 42px; height: 42px; margin-bottom: 12px; border-radius: 13px; }
+  html[data-skin] #app .home-layout.home-dashboard .welcome-title.welcome-title { font-size: clamp(26px, 7.4vw, 32px); margin-bottom: 10px; }
+  html[data-skin] #app .home-layout.home-dashboard .welcome-desc.welcome-desc { font-size: 13.5px; line-height: 1.65; }
+  html[data-skin] #app .home-layout.home-dashboard .dsh-welcome-meta { margin-top: 12px; gap: 6px; }
+  html[data-skin] #app .home-composer { margin-top: 14px; }
+  html[data-skin] #app .home-composer .composer { padding: 12px 12px 8px 13px; border-radius: 16px; }
+  html[data-skin] #app .home-composer .composer textarea,
+  html[data-skin] #app .home-composer .composer .ghost-text { min-height: 46px; font-size: 14px; }
+  html[data-skin] #app .home-composer > .composer-note { font-size: 11px; margin-top: 6px; padding: 0 2px; }
+  html[data-skin] #app .home-composer > .composer-note .composer-shortcut { display: none; }
+  html[data-skin] #app .home-layout.home-dashboard .dsh-pillars { margin-top: 16px; gap: 7px; }
+  html[data-skin] #app .home-layout.home-dashboard .dsh-pillar { padding: 8px; }
+  html[data-skin] #app .home-layout.home-dashboard .capability-heading { margin-top: 18px; }
+  html[data-skin] #app .home-layout.home-dashboard .capability-heading span:last-child { display: none; }
+}
+@media (max-width: 560px) {
+  html[data-skin] #app .tnav-brand-badge { display: none; }
+}
+@media (max-width: 600px) {
+  html[data-skin] #app .ask-ctxbar .ask-ctx-left { max-width: 100%; }
+  html[data-skin] #app .ask-subtabs { flex: 0 0 auto; }
+}
+@media (max-width: 920px) and (min-width: 601px) {
+  html[data-skin] #app .home-layout.home-dashboard { width: min(720px, 100%); }
+}
+@media (prefers-reduced-motion: reduce) {
+  html[data-skin] #app .ask-body > .ask-side.rail,
+  html[data-skin] #app .ask-shell.is-workbench .ask-body > .ask-side.rail { transition: none; }
+}
+
+/* 第四轮收尾：旧的工作台悬浮「打开导航」按钮已由顶部导航取代，移动端不再给顶栏左缘留 54px 空洞。
+   同时取消 layout-modes / workbench-redesign 给项目按钮的 112px 硬上限：窄屏一行宽度够，
+   不该把项目名（如 demo-project）提前截成 demo-…。 */
+@media (max-width: 920px) {
+  html[data-skin] #app .unified-workbench-pane .wb-topbar { padding-left: 12px; }
+  html[data-skin='harness'] #app .wb-topbar .wb-proj-btn { max-width: min(176px, 44vw); }
+  html[data-skin='harness'] #app .wb-topbar .wb-proj-name { max-width: none; min-width: 0; flex: 0 1 auto; }
+}
+@media (max-width: 360px) {
+  html[data-skin] #app .tnav { padding: 7px 8px 6px; gap: 4px 6px; }
+  html[data-skin] #app .tnav-brand { gap: 5px; }
+  html[data-skin] #app .tnav-brand-name { font-size: 16px; }
+  html[data-skin] #app .tnav-mark { width: 23px; height: 23px; }
+  html[data-skin] #app .tnav-util,
+  html[data-skin] #app .tnav-new,
+  html[data-skin] #app .tnav-icon { width: 29px; height: 29px; }
+  html[data-skin] #app .tnav-mode { font-size: 12px; gap: 3px; }
+}
+
+/* ============================================================
+   11. 2026-12 精修：右侧栏融入工作区（双卡片画布）
+   ------------------------------------------------------------
+   反馈「右侧边栏感觉有点格格不入」。上一版的问题：
+     · 主区纯白满铺、右栏整条灰底 + 硬竖线 → 像贴在页面旁边的一块独立面板；
+     · 右栏自带 DOCMIND DESK 眉题、更大的标题、渐变阴影知识库卡片和胶囊项目行，
+       与主区的白卡/细边/胶囊语言不是同一套；
+     · 右栏头部比主区上下文条低一截，内容起点与主区错位。
+   这一版：问答模式下主区与右栏都是浅色画布上的同款白色圆角卡片（同边框、同圆角、同阴影），
+   右栏标题与主区上下文条同高同基线；知识库收成一条安静的浅底入口，会话区和页脚去掉多余的框与胶囊。
+   ============================================================ */
+
+/* —— 11.1 问答模式：双卡片画布 —— */
+html[data-skin] #app .ask-shell:not(.is-workbench) > .ask-body {
+  gap: 12px;
+  padding: 12px 16px 16px;
+  background: var(--bg);
+}
+html[data-skin] #app .ask-shell:not(.is-workbench) > .ask-body > .ask-main {
+  border: 1px solid var(--border);
+  border-radius: 20px;
+  background: var(--surface);
+  box-shadow: 0 1px 2px rgba(11, 52, 47, .03), 0 10px 30px color-mix(in srgb, var(--accent) 5%, transparent);
+}
+
+@media (min-width: 1241px) {
+  html[data-skin] #app .ask-shell:not(.is-workbench) > .ask-body > .ask-side.rail {
+    flex: 0 0 292px;
+    width: 292px;
+    height: auto;
+    align-self: stretch;
+    border: 1px solid var(--border);
+    border-radius: 20px;
+    background: var(--surface);
+    box-shadow: 0 1px 2px rgba(11, 52, 47, .03), 0 10px 30px color-mix(in srgb, var(--accent) 5%, transparent);
+  }
+}
+
+/* 抽屉也改成和画布同一语言的内嵌圆角卡片（不再顶天立地贴着屏幕边缘） */
+@media (min-width: 1241px) {
+  html[data-skin] #app .ask-shell.is-workbench .ask-body > .ask-side.rail {
+    top: 10px;
+    right: 10px;
+    bottom: 10px;
+    height: auto;
+    border: 1px solid var(--border);
+    border-radius: 18px;
+    background: var(--surface);
+    box-shadow: -16px 0 48px rgba(15, 23, 42, .16);
+  }
+}
+@media (max-width: 1240px) {
+  html[data-skin] #app .ask-shell:not(.is-workbench) > .ask-body { gap: 0; padding: 10px 12px 12px; }
+  html[data-skin] #app .ask-shell:not(.is-workbench) > .ask-body > .ask-main { border-radius: 18px; }
+  html[data-skin] #app .ask-shell.is-workbench .ask-body > .ask-side.rail,
+  html[data-skin] #app .ask-body > .ask-side.rail {
+    top: 8px;
+    right: 8px;
+    bottom: 8px;
+    left: auto;
+    width: min(316px, calc(100vw - 20px));
+    max-width: calc(100vw - 20px);
+    height: auto;
+    border: 1px solid var(--border);
+    border-radius: 18px;
+    background: var(--surface);
+    box-shadow: -16px 0 48px rgba(15, 23, 42, .16);
+  }
+}
+@media (max-width: 920px) {
+  html[data-skin] #app .ask-shell:not(.is-workbench) > .ask-body { gap: 0; padding: 8px 8px 10px; }
+  html[data-skin] #app .ask-shell:not(.is-workbench) > .ask-body > .ask-main { border-radius: 16px; }
+}
+@media (max-width: 480px) {
+  html[data-skin] #app .ask-shell:not(.is-workbench) > .ask-body { gap: 0; padding: 6px 6px 8px; }
+  html[data-skin] #app .ask-shell:not(.is-workbench) > .ask-body > .ask-main { border-radius: 15px; }
+}
+
+/* —— 11.2 右栏头部：与主区上下文条同高同基线，不再另起一套 DOCMIND DESK 眉题 —— */
+html[data-skin] #app .rail .rail-headbar {
+  box-sizing: border-box;
+  height: 56px;
+  padding: 14px 12px 8px 20px;
+  gap: 8px;
+}
+html[data-skin] #app .rail .rail-eyebrow { display: none; }
+html[data-skin] #app .rail .rail-heading { gap: 0; justify-content: center; }
+html[data-skin] #app .rail .rail-title {
+  color: var(--ink);
+  font-family: var(--font-ui);
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -.005em;
+  line-height: 1.3;
+}
+html[data-skin] #app .rail .sidebar-close { border-radius: 8px; color: var(--text-muted); }
+html[data-skin] #app .rail .sidebar-close:hover { background: var(--bg); color: var(--ink); }
+
+/* —— 11.3 项目知识库：从「渐变阴影大卡片」收成浅底入口条 —— */
+html[data-skin] #app .rail .dsh-knowledge {
+  margin: 0 12px 10px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 13px;
+  background: var(--bg);
+  box-shadow: none;
+}
+html[data-skin] #app .rail .dsh-knowledge.is-open {
+  border-color: var(--border);
+  background: var(--bg);
+}
+html[data-skin] #app .rail .dsh-k-head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 7px 7px 7px 8px;
+}
+html[data-skin] #app .rail .dsh-k-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 0;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+}
+html[data-skin] #app .rail .dsh-k-icon {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  background: var(--surface);
+  color: var(--accent-text);
+  box-shadow: 0 1px 2px rgba(11, 52, 47, .05);
+}
+html[data-skin] #app .rail .dsh-k-icon svg { width: 17px; height: 17px; }
+html[data-skin] #app .rail .dsh-k-copy { gap: 2px; }
+html[data-skin] #app .rail .dsh-k-title-row { gap: 5px; }
+html[data-skin] #app .rail .dsh-k-title-row strong { font-size: 13px; font-weight: 600; }
+html[data-skin] #app .rail .dsh-k-title-row .dsh-count {
+  height: 17px;
+  padding: 0 5px;
+  background: var(--surface);
+  color: var(--accent-text);
+  font-size: 11px;
+  font-weight: 500;
+}
+html[data-skin] #app .rail .dsh-k-meta { color: var(--text-muted); font-size: 11px; line-height: 1.35; }
+html[data-skin] #app .rail .dsh-caret { margin-left: 0; width: 13px; height: 13px; color: var(--text-muted); opacity: .8; }
+html[data-skin] #app .rail .dsh-k-upload {
+  flex: none;
+  width: 30px;
+  height: 30px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--text-muted);
+  transition: background .14s, color .14s;
+}
+html[data-skin] #app .rail .dsh-k-upload:hover:not(:disabled) { border: 0; background: var(--surface); color: var(--accent-text); }
+html[data-skin] #app .rail .dsh-k-upload:disabled { opacity: .42; }
+html[data-skin] #app .rail .dsh-knowledge .ingest-msg { margin: 2px 10px 4px 49px; color: var(--text-muted); font-size: 11.5px; }
+html[data-skin] #app .rail .dsh-knowledge .file-list {
+  margin: 2px 6px 0;
+  padding: 7px 2px 4px;
+  border-top: 1px solid var(--border);
+}
+html[data-skin] #app .rail .dsh-knowledge .file-item { height: 28px; padding: 0 7px; border-radius: 7px; gap: 7px; }
+html[data-skin] #app .rail .dsh-knowledge .file-item:hover { background: var(--surface); }
+html[data-skin] #app .rail .dsh-knowledge .file-nm { font-size: 11.5px; }
+html[data-skin] #app .rail .dsh-knowledge .dsh-more-docs {
+  height: 28px;
+  margin: 2px 0 0 2px;
+  padding: 0 7px;
+  color: var(--accent-text);
+  font-size: 11.5px;
+  font-weight: 500;
+}
+html[data-skin] #app .rail .dsh-knowledge .dsh-more-docs:hover { background: var(--surface); }
+html[data-skin] #app .rail .dsh-knowledge .dsh-ws-empty { margin: 6px 8px; font-size: 11.5px; line-height: 1.5; }
+
+/* —— 11.4 会话区：去掉项目气泡与过重的分节，改成安静的列表 —— */
+html[data-skin] #app .rail .dsh-workspace { padding: 0 8px; }
+html[data-skin] #app .rail .dsh-ws-head {
+  height: 32px;
+  margin: 0 0 1px;
+  padding: 0 4px 0 10px;
+}
+html[data-skin] #app .rail .dsh-ws-heading { display: flex; align-items: center; gap: 6px; min-width: 0; }
+html[data-skin] #app .rail .dsh-ws-title {
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0;
+  line-height: 1.3;
+}
+html[data-skin] #app .rail .dsh-ws-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--text-muted);
+  font-family: var(--font-ui);
+  font-size: 10.5px;
+  font-weight: 500;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+html[data-skin] #app .rail .dsh-ws-tools { margin-right: 0; }
+html[data-skin] #app .rail .dsh-icon-btn { width: 28px; height: 28px; border-radius: 8px; color: var(--text-muted); }
+html[data-skin] #app .rail .dsh-icon-btn:hover:not(:disabled) { background: var(--bg); color: var(--ink); }
+html[data-skin] #app .rail .dsh-icon-btn.on { background: var(--bg-selected); color: var(--accent-text); }
+html[data-skin] #app .rail .session-search {
+  height: 32px;
+  margin: 2px 2px 8px;
+  border-color: transparent;
+  background: var(--bg);
+}
+html[data-skin] #app .rail .session-search:focus { border-color: var(--accent); background: var(--surface); }
+html[data-skin] #app .rail .dsh-group-head {
+  height: 26px;
+  margin: 0 0 3px;
+  padding: 0 10px;
+  gap: 6px;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-muted);
+  font-family: var(--font-ui);
+  font-size: 11.5px;
+  font-weight: 500;
+  letter-spacing: .01em;
+}
+html[data-skin] #app .rail .dsh-group-head .dsh-folder { width: 14px; height: 14px; color: var(--text-muted); opacity: .85; }
+html[data-skin] #app .rail .dsh-group-name { color: var(--text-muted); }
+html[data-skin] #app .rail .sess-list { padding: 1px 0 10px; gap: 1px; }
+html[data-skin] #app .rail .sess-item { height: 38px; min-height: 38px; padding: 0 8px 0 10px; border-radius: 9px; }
+html[data-skin] #app .rail .sess-item:hover { background: var(--bg); }
+html[data-skin] #app .rail .sess-item.active { background: var(--bg-selected); }
+html[data-skin] #app .rail .sess-copy strong { color: var(--ink); font-size: 13px; font-weight: 400; }
+html[data-skin] #app .rail .sess-item.active .sess-copy strong { font-weight: 600; }
+html[data-skin] #app .rail .sess-time { color: var(--text-muted); font-size: 11px; }
+html[data-skin] #app .rail .sess-actions { margin-right: 2px; }
+html[data-skin] #app .rail .dsh-ws-empty { margin: 6px 10px; color: var(--text-muted); font-size: 12px; line-height: 1.6; }
+
+/* —— 11.5 页脚：轻量模型设置行，与白色卡片融为一体 —— */
+html[data-skin] #app .rail .sidebar-footer {
+  padding: 8px 12px 10px;
+  border-top: 1px solid var(--border);
+  background: transparent;
+}
+html[data-skin] #app .rail .model-settings { height: 38px; min-height: 38px; padding: 0 8px; border-radius: 9px; }
+html[data-skin] #app .rail .model-settings:hover { background: var(--bg); }
+html[data-skin] #app .rail .model-label { color: var(--text-muted); font-size: 12px; font-weight: 500; }
+html[data-skin] #app .rail .model-name { color: var(--text-muted); font-size: 11.5px; }
+html[data-skin] #app .rail .model-copy { gap: 4px; }
+html[data-skin] #app .rail .settings-chevron { color: var(--text-muted); opacity: .7; }
+
+/* ============================================================
+   12. 运行洞察（第五轮新增）：一级入口 / 四主模式顶栏收口
+   ------------------------------------------------------------
+   入口放在主导航第三位（AI 问答 / 项目知识库 / 运行洞察 / 代码工作台），
+   与右侧「上下文」工具按钮区分：前者是只读聚合看板，后者仍打开会话级记忆面板。
+   四模式比三模式多约 90px，1024 宽度会顶到工具区，所以 921–1240 收紧品牌徽章与模式内边距；
+   ≤920 仍是两行布局，隐藏模式图标把四个模式装进一行。洞察面板自带雾青画布，外层沿用双卡片壳。
+   ============================================================ */
+html[data-skin] #app .unified-insights-pane {
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  overflow: hidden;
+  background: var(--bg);
+}
+@media (max-width: 1240px) and (min-width: 921px) {
+  html[data-skin] #app .tnav { gap: 10px; padding: 0 14px; }
+  html[data-skin] #app .tnav-brand-badge { display: none; }
+  html[data-skin] #app .tnav-brand { gap: 7px; }
+  html[data-skin] #app .tnav-mode { padding: 0 9px; gap: 5px; font-size: 12.5px; }
+  html[data-skin] #app .tnav-right { gap: 3px; }
+  html[data-skin] #app .tnav-util { padding: 0 5px; }
+  html[data-skin] #app .tnav-sep { margin: 0 2px; }
+}
+@media (max-width: 1040px) and (min-width: 921px) {
+  html[data-skin] #app .tnav { gap: 8px; padding: 0 12px; }
+  html[data-skin] #app .tnav-mode { padding: 0 7px; font-size: 12px; gap: 4px; }
+  html[data-skin] #app .tnav-mode svg { width: 14px; height: 14px; }
+  html[data-skin] #app .tnav-new { padding: 0 9px 0 8px; font-size: 12px; }
+  html[data-skin] #app .tnav-icon { width: 32px; height: 32px; }
+}
+@media (max-width: 920px) {
+  html[data-skin] #app .tnav-mode { padding: 0 3px; gap: 3px; font-size: 12px; }
+  html[data-skin] #app .tnav-mode svg { display: none; }
+  html[data-skin] #app .tnav-mode-count { height: 16px; margin-left: 0; padding: 0 4px; font-size: 9.5px; }
+}
+
+
+/* ============================================================
+   13. 对话内页签：知识库 / 上下文 / 编队（第七轮位置修正）
+   ------------------------------------------------------------
+   知识库与运行洞察从全站顶栏移回当前对话主区：进入任意页签，上方上下文条始终显示
+   当前对话标题、模式与六枚胶囊页签（对话 / 出处 / 轨迹 / 知识库 / 上下文 / 编队）。
+   知识库是项目级共享；上下文与编队默认只统计当前对话。样式只做接线，不另起一套视觉。
+   ============================================================ */
+html[data-skin] #app .ask-subtab-count {
+  display: inline-flex; align-items: center; height: 17px; margin-left: 1px; padding: 0 5px;
+  border-radius: 5px; background: var(--bg); color: var(--text-muted);
+  font-family: var(--font-ui); font-size: 10px; font-style: normal; font-weight: 600; line-height: 1;
+}
+html[data-skin] #app .ask-subtab.active .ask-subtab-count { background: var(--accent-soft); color: var(--accent-text); }
+html[data-skin] #app .ins-tab-host {
+  flex: 1 1 auto; min-height: 0; min-width: 0; display: flex; overflow: hidden;
+}
+html[data-skin] #app .ins-tab-host > .ins-pane { flex: 1 1 auto; }
+html[data-skin] #app .kn-scope-note {
+  display: flex; flex-direction: column; gap: 6px; margin-top: -8px; margin-bottom: 16px;
+  padding: 10px 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--bg);
+}
+html[data-skin] #app .kn-scope-note > div { display: flex; align-items: flex-start; gap: 8px; font-size: 11.5px; line-height: 1.65; color: var(--text-muted); }
+html[data-skin] #app .kn-scope-tag {
+  flex: none; display: inline-flex; align-items: center; height: 20px; padding: 0 6px;
+  border: 1px solid var(--border); border-radius: 6px; background: var(--surface);
+  color: var(--accent-text); font-size: 10px; font-weight: 600; line-height: 1; white-space: nowrap;
+}
+@media (max-width: 920px) {
+  html[data-skin] #app .ask-subtab-count { height: 16px; padding: 0 4px; font-size: 9.5px; }
+  html[data-skin] #app .kn-scope-note { margin-top: -4px; margin-bottom: 12px; padding: 8px 10px; }
+  html[data-skin] #app .kn-scope-note > div { font-size: 10.5px; line-height: 1.6; }
+}
+@media (max-width: 600px) {
+  html[data-skin] #app .ask-ctxbar { padding: 10px 14px 7px; gap: 7px; }
+  html[data-skin] #app .ask-subtabs { flex-wrap: wrap; max-width: 100%; }
+  html[data-skin] #app .ask-subtab { height: 29px; padding: 0 8px; font-size: 12px; }
+}

@@ -444,7 +444,8 @@ async function send(page, text) {
   return count + 1
 }
 
-// 首屏工作台构图：桌面双栏 + 右侧上下文；窄屏收起右栏，输入框必须留在首屏。
+// 首屏工作台构图（2026-12 第三轮）：顶部主导航 + 主栏居中标题/内嵌提问台 + 右侧「会话与知识」栏。
+// 桌面 >1240px 右栏常驻；≤1240px 右栏收为抽屉（顶部「打开导航」），输入台内嵌在标题下、必须留在首屏。
 {
   for (const [width, height] of [[1440, 900], [1024, 768], [390, 844]]) {
     const page = await newAppPage(width, height)
@@ -452,12 +453,17 @@ async function send(page, text) {
     const composer = await page.locator('.composer textarea').boundingBox()
     assert(composer.y + composer.height <= height, `home composer clipped ${width}x${height}`)
     assert.equal(await page.locator('.home-layout').count(), 1)
-    if (width > 920) {
-      assert.equal(await page.locator('.home-rail').isVisible(), true, `home rail hidden at ${width}`)
-      assert.equal(await page.locator('.workspace-resources').isVisible(), false, `sidebar context duplicated at ${width}`)
-      assert.equal(await page.locator('.rail-upload').isVisible(), true)
+    assert.equal(await page.locator('.home-layout .home-composer .composer textarea').count(), 1,
+      'home composer must be embedded under the hero (not a bottom dock)')
+    assert.equal(await page.locator('.ask-body > .composer-wrap').count(), 0, 'home should not render bottom composer dock')
+    assert.equal(await page.locator('.tnav .tnav-mode').count(), 2, 'top global nav should expose only AI 问答 / 代码工作台; knowledge and insights live inside conversation tabs')
+    if (width > 1240) {
+      assert.equal(await page.locator('.ask-side').isVisible(), true, `right rail hidden at ${width}`)
+      assert.equal(await page.locator('.ask-side .dsh-knowledge').isVisible(), true)
+      assert.equal(await page.locator('.ask-side .dsh-k-upload').isVisible(), true)
     } else {
-      assert.equal(await page.locator('.home-rail').isVisible(), false, `home rail should collapse at ${width}`)
+      assert.equal(await page.locator('.ask-side').isVisible(), false, `right rail should collapse into drawer at ${width}`)
+      assert.equal(await page.locator('.tnav-rail').isVisible(), true, `rail toggle missing at ${width}`)
     }
     await page.mouse.move(1, 1)
     await page.screenshot({ path: path.join(output, `ask-home-final-${width}.png`) })

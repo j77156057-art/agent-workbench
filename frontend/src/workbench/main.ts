@@ -22,6 +22,9 @@ import './chat-ink.css'
 import './skins-moyu.css'
 // Workbench polish aligned with the refreshed ask surface.
 import './workbench-redesign.css'
+// 2026-12 全站重构：知源白 (harness) 令牌 + 工作台知源白版式（最后引入，覆盖历史层）。
+import '../shared/harness.css'
+import './workbench-harness.css'
 import { applyPalette, loadPalette } from './palette'
 // 用户自备字体（2026-11-20）：偏好同步落到 :root（首帧就对），字体文件异步注册。
 import { applyFontPrefs, restoreUserFonts } from './userFonts'
@@ -40,6 +43,8 @@ initStyle()
 initLayout()
 initMaterial()
 
-window.DocMindSession.ready.then(() => createApp(App).mount('#app')).catch(error => {
+// 工作台主入口已并入问答页（同一页面 / 单 App）。此文件保留给独立调试入口时使用：
+// 工作台域会话走 DocMindWbSession，需先 start() 再挂载。
+window.DocMindWbSession.start().then(() => createApp(App).mount('#app')).catch(error => {
   document.getElementById('app')!.textContent = '会话初始化失败：' + error.message
 })

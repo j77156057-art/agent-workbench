@@ -56,14 +56,35 @@ class DesktopEntryTests(unittest.TestCase):
                          'build_host_window 又硬编码了 /workbench/，与 HOME_PATH 脱节')
         self.assertIn('page = base + HOME_PATH', src)
 
-    def test_question_page_links_to_workbench(self):
-        path = os.path.join(ROOT, 'web', 'index.html')
-        with open(path, encoding='utf-8') as f:
+    def test_home_exposes_workbench_via_unified_nav(self):
+        """统一页（默认首页 /）必须仍能进入代码工作台。
+
+        2026-12 两页融合后不再在静态 HTML 里写 <a href="/workbench">：/ 与 /workbench
+        加载同一个统一 App，模式由 URL 决定，切换由顶部主导航的按钮完成。
+        守卫因此改为核对三件事：两个入口加载同一个统一包；顶部主导航有代码工作台入口；
+        AskApp 的 onTopNavNavigate 会把 target=workbench 落到 setView('workbench')。
+        """
+        with open(os.path.join(ROOT, 'web', 'index.html'), encoding='utf-8') as f:
             html = f.read()
-        href = _parse_first_href(html)
-        self.assertIsNotNone(href,
-                             'RAG 问答页（默认首页）里没有通往开发工作台的链接，用户找不到工作台')
-        self._assert_link_opens(href, '问答页「代码工作台 →」链接指向的路径必须能被后端打开（曾把 /workbench.html 写成死链导致 404）')
+        with open(os.path.join(ROOT, 'web', 'workbench.html'), encoding='utf-8') as f:
+            wb_html = f.read()
+        self.assertIn('id="app"', html, '首页必须是挂载统一 App 的页面')
+        index_entries = re.findall(r'src="(/assets/main-[^"]+\.js)"', html)
+        wb_entries = re.findall(r'src="(/assets/main-[^"]+\.js)"', wb_html)
+        self.assertTrue(index_entries, '首页没有加载统一构建入口（前端未构建或入口丢失）')
+        self.assertEqual(index_entries, wb_entries,
+                         '/ 与 /workbench 两个入口必须加载同一份统一构建包，否则模式/皮肤会分叉')
+        with open(os.path.join(ROOT, 'frontend', 'src', 'ask', 'components', 'GlobalTopNav.vue'), encoding='utf-8') as f:
+            nav = f.read()
+        self.assertIn("emit('navigate', 'workbench')", nav, '顶部主导航缺少进入代码工作台的入口')
+        self.assertIn('代码工作台', nav, '顶部主导航的代码工作台文案不见了')
+        with open(os.path.join(ROOT, 'frontend', 'src', 'ask', 'AskApp.vue'), encoding='utf-8') as f:
+            app = f.read()
+        self.assertIn("if (target === 'workbench')", app)
+        self.assertIn("setView('workbench')", app, '顶部导航未能把 AI 问答切到代码工作台模式')
+        self.assertIn("setView('ask')", app, '顶部导航未能从代码工作台切回 AI 问答')
+        # 旧入口路由仍可打开：/workbench 与静态别名最终指向统一页。
+        self._assert_link_opens('/workbench', '/workbench 路由必须能被后端打开')
 
     def test_trace_page_links_to_workbench(self):
         path = os.path.join(ROOT, 'web', 'trace.html')

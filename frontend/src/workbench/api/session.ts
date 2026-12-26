@@ -1,17 +1,30 @@
 // 会话 id 与标签页存活探测（由原 workbench/api.ts 按域切分；调用方继续从 barrel ../api 引入）。
 
 // ---------------------------------------------------------------- 会话 id
-// Shared browser lock is acquired before either page mounts (public/session.js).
-interface BrowserSession {
+// 2026-12 两页融合：同一文档里问答域（ask-*）与工作台域（web-*）各持一份会话。
+// 工作台 API 只读写 window.DocMindWbSession（见 public/session.js），
+// WorkbenchPane 在挂载工作台前 await start() 领取 web-* 会话锁。
+export interface BrowserSession {
+  scope: 'ask' | 'wb'
   ready: Promise<string>
+  start(): Promise<string>
   get(): string
   set(id: string): Promise<boolean>
   create(): Promise<string>
 }
-declare global { interface Window { DocMindSession: BrowserSession } }
-export function getSessionId(): string { return window.DocMindSession.get() }
-export function setSessionId(id: string): Promise<boolean> { return window.DocMindSession.set(id) }
-export function startNewSession(): Promise<string> { return window.DocMindSession.create() }
+declare global { interface Window { DocMindSession: BrowserSession; DocMindWbSession: BrowserSession } }
+function requireWbSession(): BrowserSession {
+  const s = window.DocMindWbSession
+  if (!s) throw new Error('工作台会话未初始化（public/session.js 未加载）')
+  return s
+}
+export function getSessionId(): string {
+  const id = requireWbSession().get()
+  if (!id) throw new Error('代码工作台尚未取得独立会话，请刷新页面重试。')
+  return id
+}
+export function setSessionId(id: string): Promise<boolean> { return requireWbSession().set(id) }
+export function startNewSession(): Promise<string> { return requireWbSession().create() }
 function newSessionId(): string {
   const c = globalThis.crypto as Crypto | undefined
   const raw = c && typeof c.randomUUID === 'function'

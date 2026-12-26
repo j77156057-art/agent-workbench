@@ -5,43 +5,47 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <link rel="icon" type="image/x-icon" href="/favicon.ico" />
     <!-- 字体已全部自托管，见 src/fonts.ts —— 不再依赖任何外部字体 CDN -->
-    <title>DocMind · 代码工作台</title>
-    <!-- 首帧配色：与 src/workbench/skins.ts 同源同默认（墨屿纸感）。深色偏好在这里就应用，
-         避免模块下载前先闪一下白，也避免旧版本「强制观测舱」的首帧硬编码。
-         2026-11-20：改读 docmind.skin —— 两页合并到同一个键（唯一真源），
-         旧的 docmind.workbenchPalette 只作一次性迁移来源。 -->
+    <title>DocMind · AI 问答与代码工作台</title>
+    <!-- 首帧皮肤（2026-10-20）：必须**同步**执行，且在样式与模块脚本之前。
+         main.ts 里的 applyStoredSkin() 要等模块下载+执行才生效，那之前浏览器
+         已经用默认白底画了一帧 —— 深色皮肤用户每次启动都会看到一次白闪。
+         这里先读一次 localStorage，把 data-skin / color-scheme / 背景色直接写上，
+         首帧就是对的（与 main.ts 里的逻辑保持一致：非法值回落 zinc（2026-10-20 起默认皮肤是 zinc，brutalist 的 paper 降为可选））。 -->
     <script>
       (function () {
-        var el = document.documentElement
-        // 默认是**锌白细线**（2026-11-20 从墨屿纸感换回来：暖白纸底 + 深棕脊偏重，
-        // 用户说「棕色怪怪的」；墨屿两套仍在皮肤表里，想用随时切）。
-        var key = 'zinc'
-        var LEGACY = { light: 'zinc', observatory: 'observatory', moyu: 'moyu', 'moyu-night': 'moyu-night' }
-        var KNOWN = ['zinc', 'graphite', 'paper', 'seed', 'moyu', 'moyu-night', 'observatory']
         try {
-          key = window.localStorage.getItem('docmind.skin') || 'zinc'
-          if (key === 'moyu' && !window.localStorage.getItem('docmind.skinLocked')) key = 'zinc'
-          if (KNOWN.indexOf(key) < 0) {
-            var legacy = window.localStorage.getItem('docmind.workbenchPalette')
-            key = LEGACY[legacy] || 'zinc'
+          // 2026-12：默认皮肤切到 harness（知源白 · DocMind 自有的青瓷白设计语言）。
+          // 没主动锁定过皮肤的旧默认（zinc / paper / moyu）跟随迁移；锁定的保持原选择。
+          // 这段与 skins.ts 的 loadSkin/applySkin 逻辑保持一致，只为首帧不闪。
+          var KNOWN = ['harness', 'zinc', 'graphite', 'paper', 'seed', 'moyu', 'moyu-night', 'observatory']
+          var k = localStorage.getItem('docmind.skin')
+          var locked = localStorage.getItem('docmind.skinLocked')
+          if ((k === 'zinc' || k === 'paper' || k === 'moyu') && !locked) {
+            k = 'harness'
+            localStorage.setItem('docmind.skin', k)
+            localStorage.removeItem('docmind.skinBg')
           }
-        } catch (e) {}
-        var dark = key === 'observatory' || key === 'moyu-night' || key === 'graphite'
-        el.setAttribute('data-skin', key)
-        el.style.colorScheme = dark ? 'dark' : 'light'
-        el.style.background = key === 'moyu' ? 'oklch(0.945 0.011 78)'
-          : key === 'moyu-night' ? 'oklch(0.142 0.008 60)'
-          : key === 'observatory' ? 'oklch(0.145 0.018 245)'
-          : key === 'graphite' ? '#101319'
-          : key === 'paper' ? '#ece7db'
-          : key === 'seed' ? '#f2f0f0'
-          : 'oklch(0.952 0.004 245)'
+          if (KNOWN.indexOf(k) < 0) k = 'harness'
+          var el = document.documentElement
+          el.setAttribute('data-skin', k)
+          // 深浅判定交给皮肤块自己声明的 --skin-dark（新增深色皮肤不用改这里）
+          var dark = k === 'graphite' || k === 'seed' || k === 'moyu-night' || k === 'observatory'
+          el.style.colorScheme = dark ? 'dark' : 'light'
+          if (k === 'harness') { el.style.background = '#f4f8f7'; return }
+          // 底色读缓存：切皮肤时把该皮肤底色一起存下来（skins.ts 的 writeSkinBg）。
+          // 缓存缺失时**不设** background —— 交给同步 <link> 的 CSS（data-skin 块里有
+          // background-color，首帧绘制前就生效，不会闪白）。
+          var bg = localStorage.getItem('docmind.skinBg')
+          if (bg) el.style.background = bg
+        } catch (e) { /* 隐私模式等：存不下就算了，main.ts 会再兜一次 */ }
       })()
     </script>
   </head>
   <body>
-    <div id="app"></div>
+    <!-- 2026-12 两页融合：/ 与 /workbench 都加载同一个统一 App（模式由 URL / 路径决定）。
+         入口/别名仍保留两份 HTML：FastAPI 的 /workbench 与纯静态托管的 workbench.html 都指向这里。 -->
+    <div id="app"><p>DocMind 正在加载…</p></div>
     <script src="/static/session.js"></script>
-    <script type="module" src="/src/workbench/main.ts"></script>
+    <script type="module" src="/src/ask/main.ts"></script>
   </body>
 </html>

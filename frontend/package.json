@@ -3,7 +3,7 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
-  "description": "Agent 工作台前端（Vite 多页构建，产物输出到 ../web）",
+  "description": "DocMind 统一页前端（AI 问答 + 项目知识库 + 运行洞察 + 代码工作台，Vite 构建，产物输出到 ../web）",
   "scripts": {
     "dev": "vite",
     "build": "npm run typecheck && vite build",

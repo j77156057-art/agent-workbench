@@ -36,6 +36,9 @@ import '../shared/ui-v2.css'
 import './ask-ink.css'
 // Ask home visual refresh. Kept last so its layout rules win over legacy theme layers.
 import './ask-redesign.css'
+// 2026-12 全站重构：知源白 (harness) 令牌 + 问答页知源白版式（最后引入，覆盖历史层）。
+import '../shared/harness.css'
+import './ask-harness.css'
 import { applyStoredSkin, applySkin, onSkinChange } from '../workbench/skins'
 // 用户自备字体（与工作台共用同一份偏好与字体库，2026-11-20）
 import { applyFontPrefs, restoreUserFonts } from '../workbench/userFonts'

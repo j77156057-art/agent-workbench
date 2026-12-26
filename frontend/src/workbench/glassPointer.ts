@@ -123,7 +123,8 @@ export function loadMaterial(): Material {
 export function applyMaterial(m: Material): Material {
   const k = VALID_MAT.has(m) ? m : 'solid'
   const el = document.documentElement
-  if (k === 'glass') el.setAttribute('data-material', 'glass')
+  // 「知源白」(harness) 设计语言是纯白实体表面，玻璃材质对它不生效（保留偏好，切回其它皮肤仍可使用）。
+  if (k === 'glass' && el.getAttribute('data-skin') !== 'harness') el.setAttribute('data-material', 'glass')
   else el.removeAttribute('data-material')
   return k
 }

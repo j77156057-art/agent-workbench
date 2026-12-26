@@ -64,8 +64,9 @@ function serveSessionScript(): Plugin {
   }
 }
 
-// Agent 工作台 前端工程配置
-// - 多页应用（MPA）：ask=AI 问答首页（/，产物 index.html）；workbench=代码工作台（/workbench）
+// DocMind 前端工程配置
+// - 2026-12 两页融合后只有一个统一 App：/ 与 /workbench 都加载它，URL 决定入口模式；
+//   Vite 仍产出两个入口 HTML（index.html / workbench.html），让 /、/workbench 与静态托管别名都能直达。
 // - 产物直接写入后端静态目录 ../web（PyInstaller 的 ("web","web") 会原样带走）
 // - emptyOutDir 必须为 false：../web 里还有 trace.html 等非本工程托管的静态文件，构建时绝不能清空
 
@@ -129,7 +130,8 @@ export default defineConfig({
     assetsDir: 'assets',
     rollupOptions: {
       input: {
-        // 入口文件名决定产物名：index.html 构建为 ../web/index.html，由后端 / 路由返回
+        // 入口文件名决定产物名：index.html → ../web/index.html（/ 路由）；workbench.html → /workbench 路由。
+        // 两者内容相同（统一 App），URL 中的路径 / ?view= 再由前端恢复对应模式。
         ask: resolve(__dirname, 'index.html'),
         workbench: resolve(__dirname, 'workbench.html'),
       },

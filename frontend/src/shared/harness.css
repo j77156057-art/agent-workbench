@@ -1,0 +1,261 @@
+/* =============================================================
+   DocMind ·「知源白」设计语言（内部皮肤键 harness，2026-12 重构）
+
+   视觉气质来自 DocMind 自己对「清透、可读、可核验」的理解：
+     · 雾青侧栏 + 纯白画布 + 松石绿强调（取自 DocMind 原有的青绿品牌基因）
+     · 圆润卡片、细边框、轻阴影、充足的阅读留白
+     · 以琥珀色作为「出处 / 证据」的辅助色，与主操作色区分
+   借鉴了现代 AI 工作台清晰的信息层级，但版式、强调色、知识库卡片、
+   「出处」页签与可溯源标记都是 DocMind 自己的产品特色。
+
+   本文件只放令牌与全局底座（两页共用）；页面级版式分别在：
+     · ask/ask-harness.css             —— 问答页外壳、侧栏、主区、输入区
+     · workbench/workbench-harness.css —— 工作台外壳与对话坞重绘
+
+   皮肤仍是唯一真源（skins.ts, data-skin='harness'）。历史皮肤
+   （zinc / graphite / paper / seed / moyu / observatory）的令牌整块
+   未动，切回去仍是原来的观感。
+   ============================================================= */
+
+:root:root:root[data-skin='harness'] {
+  --skin-dark: 0;
+  color: #0e1b19;
+  background-color: #f4f8f7;
+
+  /* —— 表面 —— */
+  --bg: #f4f8f7;            /* 雾青侧栏 / 画布外沿 */
+  --surface: #ffffff;       /* 主区面板 */
+  --bg-raised: #ffffff;     /* 卡片 / 浮起表面 */
+  --bg-hover: #edf4f2;
+  --bg-selected: #e2efec;
+
+  /* —— 墨与文字（对比度：ink 17.6 @白底；muted 6.0 @白底 / 5.1 @选中底） —— */
+  --ink: #0e1b19;
+  --text: #0e1b19;
+  --muted: #566665;
+  --text-muted: #566665;
+  --faint: #566665;
+  --text-faint: #566665;
+  --text-dim: #566665;
+
+  /* —— 描边：结构线极轻，控件边界单独一档 —— */
+  --border: #e1ecea;
+  --border-strong: #c9dbd7;
+  --border-graphic: #7d9792;
+  --border-2: var(--border);
+
+  /* —— 强调：松石绿（DocMind 青绿基因） —— */
+  --accent: #0e8478;        /* 填色（白字 4.57:1） */
+  --accent-loud: #0e8478;
+  --accent-deep: #0b6e64;
+  --accent-ink: #ffffff;
+  --accent-2: #0e8478;
+  --accent-2-ink: #ffffff;
+  --accent-soft: color-mix(in srgb, var(--accent) 9%, transparent);
+  --accent-text: #0a6e66;   /* 白底松石字 6.1:1；选中底仍 ≥ 5.1 */
+  --tool: #0a6e66;
+
+  /* —— 状态色 —— */
+  --danger: #cf222e;
+  --amber: #8a5a00;
+  --green: #157347;
+  --green-deep: #157347;
+  --amber-deep: #8a5a00;
+  --accent-2-deep: #0b6e64;
+  --danger-ink: #ffffff;
+  --green-ink: #ffffff;
+  --amber-ink: #ffffff;
+  --danger-soft: color-mix(in srgb, var(--danger) 9%, var(--surface));
+  --amber-soft: color-mix(in srgb, var(--amber) 10%, var(--surface));
+  --green-soft: color-mix(in srgb, var(--green) 9%, var(--surface));
+
+  /* —— 圆角 —— */
+  --r-xs: 4px; --r-sm: 6px; --r-md: 10px; --r-lg: 14px;
+  --radius-sm: 6px; --radius-md: 8px; --radius-lg: 10px; --radius-xl: 16px;
+  --radius-pill: 999px; --r-full: 999px; --modal-radius: 16px;
+
+  /* —— 描边与阴影：细线 + 轻阴影 —— */
+  --edge-w: 1px; --edge-w-strong: 1px; --edge-w-heavy: 1px;
+  --edge-ink: var(--border);
+  --edge-ink-soft: transparent;
+  --edge-ink-soft-off: transparent;
+  --chip-edge: transparent;
+  --shadow-control: none;
+  --shadow-soft: 0 1px 2px rgba(16, 24, 40, .04), 0 6px 16px rgba(16, 24, 40, .05);
+  --shadow-pop: 0 12px 32px rgba(15, 23, 42, .12), 0 2px 6px rgba(15, 23, 42, .05);
+  --sh-hard: none; --sh-hard-sm: none; --sh-hard-lg: none;
+  --modal-shadow: 0 24px 64px rgba(15, 23, 42, .16), 0 2px 6px rgba(15, 23, 42, .06);
+  --scrim: rgba(15, 23, 42, .32);
+  --scrim-soft: rgba(15, 23, 42, .12);
+
+  /* —— 无纹理 —— */
+  --skin-grain: 0; --skin-vignette: 0%; --skin-dots: 0;
+  --style-grain: 0; --style-texture: 0;
+
+  /* —— 字体：统一 Noto Sans SC / 系统无衬线；代码走等宽 —— */
+  --font-ui: 'Noto Sans SC', 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif;
+  --font-sans: var(--font-ui);
+  --font-display: var(--font-ui);
+  --font-mono: 'Cascadia Mono', 'Cascadia Code', 'JetBrains Mono', Consolas, ui-monospace, monospace;
+  --font-code: var(--font-mono);
+  --font-base: var(--font-ui);
+  --font-read: var(--font-ui);
+  --style-font-ui: var(--font-ui);
+  --style-font-display: var(--font-ui);
+  --style-font-mono: var(--font-mono);
+  --style-weight-title: 600;
+  --style-weight-body: 400;
+  --style-tracking: 0em;
+
+  /* —— 字阶 —— */
+  --fs-display: 30px;
+  --fs-h1: 24px;
+  --fs-xl: 20px;
+  --fs-lead: 16px;
+  --fs-h2: 16px;
+  --fs-h3: 15px;
+  --fs-body: 14px;
+  --fs-md: 14px;
+  --fs-sm: 12px;
+  --fs-cap: 12px;
+  --fs-micro: 12px;
+  --style-scale: 1;
+  --measure: min(800px, 100%);
+  --lh-tight: 1.2;
+  --lh-snug: 1.4;
+  --lh-body: 1.75;
+  --ls-body: 0;
+  --gutter: 24px;
+
+  /* —— UI v2 令牌映射 —— */
+  --ui2-canvas: var(--bg);
+  --ui2-surface: var(--surface);
+  --ui2-raised: var(--bg-raised);
+  --ui2-ink: var(--ink);
+  --ui2-text: var(--text);
+  --ui2-muted: var(--text-muted);
+  --ui2-faint: var(--text-faint);
+  --ui2-line: var(--border);
+  --ui2-list-rule: var(--border);
+  --ui2-line-strong: var(--border-strong);
+  --ui2-accent: var(--accent-text);
+  --ui2-accent-solid: var(--accent);
+  --ui2-accent-soft: var(--accent-soft);
+  --ui2-rail-bg: var(--bg);
+  --ui2-rail-text: var(--ink);
+  --ui2-rail-muted: var(--text-muted);
+  --ui2-rail-line: var(--border);
+  --ui2-font-display: var(--font-ui);
+  --ui2-font-mono: var(--font-mono);
+
+  /* —— 记忆/上下文面板（--mi-*）色彩对齐到同一套雾青中性色 —— */
+  --mi-bg-deep: #e8f1ef;
+  --mi-bg: #f4f8f7;
+  --mi-surface: #ffffff;
+  --mi-surface-raised: #ffffff;
+  --mi-hover: #edf4f2;
+  --mi-selected: #e0f0ec;
+  --mi-text: #0e1b19;
+  --mi-text-secondary: #334744;
+  --mi-text-muted: #566665;
+  --mi-text-faint: #566665;
+  --mi-accent: #0e8478;
+  --mi-accent-strong: #0a6e66;
+  --mi-accent-dim: #0b6e64;
+  --mi-accent-ink: #ffffff;
+  --mi-success: #157347;
+  --mi-warning: #8a5a00;
+  --mi-danger: #cf222e;
+  --mi-border-subtle: #e1ecea;
+  --mi-border: #d6e5e1;
+  --mi-border-strong: #b9d0cb;
+  --mi-overlay: rgba(11, 32, 30, .32);
+  --mi-shadow-panel: -24px 0 80px rgba(11, 32, 30, .10);
+  --mi-shadow-drawer: -20px 0 56px rgba(11, 32, 30, .12);
+  --mi-shadow-focus: 0 0 0 3px rgba(14, 132, 120, .22);
+  --mi-font-ui: var(--font-ui);
+  --mi-font-mono: var(--font-mono);
+  --mi-radius-xs: 4px;
+  --mi-radius-sm: 6px;
+  --mi-radius-md: 10px;
+  --mi-radius-lg: 14px;
+}
+
+/* ----------------------------------------------------------------
+   根级别名（--dsh-*）：在 <html> 上就把各皮肤的真实令牌解析成具体值向下继承。
+   用途：历史层（ui-v2 / ask-redesign）会在 .ask-side 子树内重绑 --ink / --border
+   等变量充当侧栏反色；新版侧栏改回普通浅色后，用这些别名在侧栏内一次性复位，
+   避免被旧反色绑定污染（见 ask-harness.css 的 .ask-side 令牌复位块）。
+   ---------------------------------------------------------------- */
+html[data-skin] {
+  --dsh-bg: var(--bg);
+  --dsh-surface: var(--surface);
+  --dsh-raised: var(--bg-raised);
+  --dsh-hover: var(--bg-hover);
+  --dsh-selected: var(--bg-selected);
+  --dsh-ink: var(--ink);
+  --dsh-text: var(--text);
+  --dsh-muted: var(--text-muted);
+  --dsh-border: var(--border);
+  --dsh-border-strong: var(--border-strong);
+  --dsh-accent: var(--accent);
+  --dsh-accent-deep: var(--accent-deep, var(--accent));
+  --dsh-accent-text: var(--accent-text, var(--accent));
+  --dsh-accent-soft: var(--accent-soft);
+  --dsh-accent-ink: var(--accent-ink);
+  --dsh-danger: var(--danger);
+  --dsh-amber: var(--amber);
+  --dsh-green: var(--green);
+}
+
+/* ----------------------------------------------------------------
+   全局底座（仅 harness 皮肤）
+   ---------------------------------------------------------------- */
+html[data-skin='harness'] body,
+html[data-skin='harness'] #app {
+  font-family: var(--font-ui);
+  color: var(--text);
+  background-color: var(--bg);
+  letter-spacing: 0;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+html[data-skin='harness'] #app :is(button, input, textarea, select) {
+  font-family: inherit;
+  letter-spacing: inherit;
+}
+
+html[data-skin='harness'][data-style] :is(h1, h2, h3, h4, h5) {
+  font-family: var(--font-ui);
+  font-weight: 600;
+  letter-spacing: -.01em;
+}
+
+html[data-skin='harness'] ::selection {
+  background: #cdeae4;
+  color: #0e1b19;
+}
+
+html[data-skin='harness'] ::-webkit-scrollbar { width: 10px; height: 10px; }
+html[data-skin='harness'] ::-webkit-scrollbar-track { background: transparent; }
+html[data-skin='harness'] ::-webkit-scrollbar-thumb {
+  background: #c5dad5;
+  border: 3px solid transparent;
+  background-clip: content-box;
+  border-radius: 999px;
+}
+html[data-skin='harness'] ::-webkit-scrollbar-thumb:hover {
+  background: #a8c8c1;
+  border: 3px solid transparent;
+  background-clip: content-box;
+}
+
+html[data-skin='harness'] #app :is(button, a, input, textarea, select, [tabindex]):focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--accent) 70%, transparent);
+  outline-offset: 2px;
+}
+
+/* 纸面纹理层在 harness 下彻底关闭（令牌已置 0，这里再兜一层） */
+html[data-skin='harness'] body::before,
+html[data-skin='harness'] body::after { content: none; opacity: 0; }

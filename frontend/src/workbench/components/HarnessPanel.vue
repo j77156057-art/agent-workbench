@@ -386,7 +386,7 @@ defineExpose({ show })
         </div>
 
         <div v-if="demoMode" class="hp-demo">
-          示例演示模式：以下是演示数据。在本地启动 Agent 工作台 桌面端后，这里会显示你的真实记录。
+          示例演示模式：以下是演示数据。在本地启动 DocMind 桌面端后，这里会显示你的真实记录。
         </div>
         <p v-if="error" class="hp-err">{{ error }} <button class="hp-link" @click="loadAll">重试</button></p>
         <p v-if="actionMsg" class="hp-actionmsg">{{ actionMsg }}</p>
@@ -469,7 +469,7 @@ defineExpose({ show })
             </div>
           </div>
           <div class="hp-footrow">
-            <a class="hp-linkline" href="/trace.html" target="_blank" rel="noreferrer">打开完整轨迹页 ↗</a>
+            <a class="hp-linkline" href="/trace.html" target="_blank" rel="noreferrer" title="独立页：筛选 / 自动刷新 / 清空全部操作记录">打开完整轨迹总览 ↗</a>
             <button class="hp-btn sm" title="把每轮问答画成「提问→思考→调工具→回答」节点流水线" @click="open = false; openFlow()">流程图查看</button>
             <button class="hp-btn sm" @click="clearTraces">清空记录</button>
           </div>

@@ -26,7 +26,7 @@
 // 的规则收编到了 --border / --edge-* / --r-* 上；这些替换在 paper / graphite 下
 // 逐像素等价（--border 与 --ink 在那两套里同值，--r-sm 本就是 0），
 // 由 verify_visual_regression.mjs 的「paper / graphite 用例 0 像素差」证明。
-export type SkinKey = 'paper' | 'graphite' | 'zinc' | 'seed' | 'moyu' | 'moyu-night' | 'observatory'
+export type SkinKey = 'harness' | 'paper' | 'graphite' | 'zinc' | 'seed' | 'moyu' | 'moyu-night' | 'observatory'
 
 export interface SkinDef {
   key: SkinKey
@@ -42,6 +42,10 @@ const LOCK_KEY = 'docmind.skinLocked'
 export const SKIN_CHANGE_EVENT = 'docmind:skin'
 
 export const SKINS: SkinDef[] = [
+  // 「知源白」：2026-12 全站前端重构的默认设计语言（内部键 harness 保留兼容）。
+  // DocMind 自有的青瓷白观感：雾青侧栏 + 纯白画布 + 松石绿强调，琥珀色标记出处；
+  // 以「知识库 / 可溯源 / 执行轨迹可见」为版面主角。令牌在 shared/harness.css，
+  { key: 'harness', name: '知源白 · DocMind', desc: '雾青侧栏 + 纯白画布 + 松石绿强调，琥珀色标记出处；回答可溯源、轨迹可见。当前默认', swatch: ['#f4f8f7', '#ffffff', '#0e8478', '#ffffff'] },
   { key: 'zinc', name: '锌白细线', desc: '冷白底 + 1px 灰细线 + 6px 圆角 + 零阴影，青绿强调。日常默认', swatch: ['#fcfcfd', '#7d7d86', '#0f766e', '#ffffff'] },
   { key: 'graphite', name: '石墨夜航', desc: '深炭底 + 电光青，硬边 + 近黑阴影。夜间低亮环境', swatch: ['#16181d', '#e6e9ef', '#5accf0', '#000000'] },
   { key: 'paper', name: '素纸朱红', desc: '暖骨白纸 + 朱红，零圆角 + 硬阴影。印刷海报风，按需选用', swatch: ['#ece7db', '#14110f', '#ff674d', '#000000'] },
@@ -68,13 +72,13 @@ export const SKINS: SkinDef[] = [
 //   砖橙的整套观感偏重，用户明确说「棕色怪怪的」。默认仍是**锌白细线**。
 //   「墨屿」两套保留在皮肤表里（skin 键 moyu / moyu-night），想用随时切。
 //   两页共用这一个键（见下方「唯一真源」），默认自然一致。
-export const DEFAULT_SKIN: SkinKey = 'zinc'
+export const DEFAULT_SKIN: SkinKey = 'harness'
 
 const VALID = new Set<string>(SKINS.map((s) => s.key))
 /** 旧默认皮肤：曾被大量用户默认选中（从没主动选过），迁移到新默认时要换掉。
  *  2026-11-20：paper（brutalist）与当过一天默认的 moyu（墨屿）都算旧默认。
  *  zinc 既是当前默认也是旧默认，不列（列了也是原地踏步）。 */
-const LEGACY_DEFAULTS: SkinKey[] = ['paper', 'moyu']
+const LEGACY_DEFAULTS: SkinKey[] = ['zinc', 'paper', 'moyu']
 /** 2026-11-20 之前工作台单独用的配色键（docmind.workbenchPalette）。
  *  两页合并到 docmind.skin 之后，这个键只作一次性迁移来源。 */
 const LEGACY_PALETTE_KEY = 'docmind.workbenchPalette'
@@ -151,6 +155,8 @@ function writeSkinBg(key: SkinKey): void {
 export function applySkin(key: SkinKey): void {
   const k = isSkinKey(key) ? key : DEFAULT_SKIN
   document.documentElement.setAttribute('data-skin', k)
+  // 知源白是实体表面语言：玻璃材质在该皮肤下不参与渲染（偏好保留）。
+  if (k === 'harness') document.documentElement.removeAttribute('data-material')
   // 同步 color-scheme：深色皮肤让原生滚动条/表单控件也跟着走暗色。
   // 注意不能只认 'graphite' —— 种子皮肤可能是深色（--skin-dark: 1），
   // 这里读皮肤块自己声明的 --skin-dark，新增深色皮肤不用改这里。
