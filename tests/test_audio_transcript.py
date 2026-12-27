@@ -1,4 +1,5 @@
 import os
+import tempfile
 import threading
 import unittest
 from unittest.mock import Mock, patch
@@ -142,6 +143,28 @@ class AudioTranscriptTests(unittest.TestCase):
             result = audio_transcript.local_transcribe(b"x", "a.m4a")
         self.assertFalse(result["ok"])
         self.assertEqual(result.get("fallback"), "browser")
+
+    def test_local_model_available_requires_runtime_stack_not_only_weights(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for name in ("config.json", "model.safetensors"):
+                with open(os.path.join(tmp, name), "wb") as handle:
+                    handle.write(b"stub")
+            with patch.dict(os.environ, {"DOCMIND_STT_MODEL": tmp}):
+                with patch.object(audio_transcript, "local_runtime_available", return_value=False):
+                    self.assertFalse(audio_transcript.local_model_available())
+                with patch.object(audio_transcript, "local_runtime_available", return_value=True):
+                    self.assertTrue(audio_transcript.local_model_available())
+
+    def test_local_runtime_available_rejects_missing_transformers(self):
+        real_find_spec = audio_transcript.importlib.util.find_spec
+
+        def fake_find_spec(name, package=None):
+            if name == "transformers":
+                return None
+            return real_find_spec(name, package)
+
+        with patch.object(audio_transcript.importlib.util, "find_spec", side_effect=fake_find_spec):
+            self.assertFalse(audio_transcript.local_runtime_available())
 
     def test_local_transcribe_maps_pipeline_chunks_to_segments(self):
         pipe = unittest.mock.Mock(return_value={

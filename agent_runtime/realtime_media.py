@@ -8,6 +8,17 @@ from dataclasses import dataclass
 from typing import Awaitable, Callable
 
 
+# 16 kHz mono PCM16 = 3,200 bytes per 100 ms chunk. 20 chunks was only two
+# seconds, so a routine transient on the upstream provider socket (observed
+# stalls of 1-10 s on TLS writes) immediately dropped the user's whole turn
+# with audio_backpressure. Keep a bounded utterance-sized jitter buffer
+# instead; when a write blocks for longer than the provider socket timeout,
+# the provider reconnects and replays its side while this queue keeps the
+# remaining audio.
+DEFAULT_MAX_AUDIO_CHUNKS = 240  # 24 seconds
+DEFAULT_MAX_AUDIO_BYTES = DEFAULT_MAX_AUDIO_CHUNKS * 3200
+
+
 @dataclass(frozen=True)
 class MediaPacket:
     header: dict
@@ -17,7 +28,8 @@ class MediaPacket:
 
 
 class RealtimeMediaQueue:
-    def __init__(self, *, max_audio_chunks: int = 20, max_audio_bytes: int = 64_000):
+    def __init__(self, *, max_audio_chunks: int = DEFAULT_MAX_AUDIO_CHUNKS,
+                 max_audio_bytes: int = DEFAULT_MAX_AUDIO_BYTES):
         self.audio: deque[MediaPacket] = deque()
         self.video: MediaPacket | None = None
         self.control: MediaPacket | None = None

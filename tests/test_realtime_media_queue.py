@@ -75,6 +75,20 @@ def test_audio_queue_is_bounded_by_both_chunks_and_bytes():
     assert queue.audio_bytes == 0
 
 
+def test_default_audio_buffer_absorbs_transient_upstream_stalls():
+    # 2 s (20 chunks) dropped whole turns on cold TLS writes that stalled for
+    # 1-10 s.  The default buffer must hold a realistic multi-sentence turn and
+    # still remain bounded.
+    queue = RealtimeMediaQueue()
+    chunk = b"x" * 3200
+    assert queue.max_audio_chunks >= 240
+    for i in range(queue.max_audio_chunks):
+        assert queue.put_audio(packet(i, chunk))
+    assert queue.audio_bytes == queue.max_audio_chunks * 3200
+    assert not queue.put_audio(packet(queue.max_audio_chunks, chunk))
+    queue.close()
+
+
 def test_close_wakes_idle_worker():
     async def run():
         queue = RealtimeMediaQueue()

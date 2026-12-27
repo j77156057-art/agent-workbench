@@ -36,7 +36,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 import api
-from agent_runtime import realtime_bridge, realtime_metrics as metrics, realtime_provider
+from agent_runtime import realtime_bridge, realtime_media, realtime_metrics as metrics, realtime_provider
 
 ENDPOINT = "/api/vision/live-stream"
 PROJECT_ID = "bridge-project"
@@ -62,6 +62,7 @@ class FakeRealtimeProvider(realtime_provider.RealtimeProvider):
         self.frames: list[tuple[bytes, int]] = []
         self.audio: list[tuple[bytes, int]] = []
         self.interrupts = 0
+        self.recover_calls = 0
         # 让某个转发方法外抛，用来验证网关的兜底（基类契约要求 fail-closed，
         # 但网关不能指望适配器一定守约）。
         self.fail_on = set(fail_on)
@@ -108,6 +109,14 @@ class FakeRealtimeProvider(realtime_provider.RealtimeProvider):
             raise RuntimeError("假适配器 interrupt 故障")
         self.interrupts += 1
         return True
+
+    def recover(self) -> bool:
+        self.recover_calls += 1
+        return True
+
+    def emit_error(self, code: str, *, message: str = "", retryable: bool = True) -> None:
+        self._emit(realtime_provider.EVENT_ERROR, code=code, message=message,
+                   retryable=retryable)
 
     def emit_text(self, text: str, *, final: bool = False) -> None:
         self._emit(realtime_provider.EVENT_TEXT_DELTA, text=text, role="assistant", final=final)
@@ -513,6 +522,36 @@ def test_provider_audio_failure_falls_back_to_the_degraded_reply(gateway, provid
         assert _session_survived(socket), "provider 音频故障不该打死会话"
 
 
+@pytest.mark.parametrize("code", ["stream_broken", "send_failed"])
+def test_gateway_recovers_from_retryable_provider_link_errors(gateway, provider, code):
+    """断流或写超时都要重连并重放，不能把原生会话留在坏 socket 上。"""
+    client, _ = gateway
+    with client.websocket_connect(f"{ENDPOINT}?project_id={PROJECT_ID}") as socket:
+        _handshake(socket)
+        provider.emit_error(code, message="link interrupted", retryable=True)
+        event = socket.receive_json()
+        assert event["type"] == "error" and event["code"] == code, event
+        assert event["retryable"] is True
+        assert _wait_for(lambda: provider.recover_calls == 1, timeout=3), \
+            f"{code} 没有触发重连"
+        provider.emit_text("已经恢复", final=True)
+        followed = socket.receive_json()
+        assert followed["type"] == "model.delta" and followed["text"] == "已经恢复"
+        assert _session_survived(socket), "重连后会话必须继续可用"
+    assert provider.recover_calls == 1
+
+
+def test_non_retryable_provider_error_does_not_trigger_reconnect(gateway, provider):
+    client, _ = gateway
+    with client.websocket_connect(f"{ENDPOINT}?project_id={PROJECT_ID}") as socket:
+        _handshake(socket)
+        provider.emit_error("vendor_error", message="bad frame", retryable=False)
+        event = socket.receive_json()
+        assert event["type"] == "error" and event["code"] == "vendor_error"
+        assert _session_survived(socket)
+    assert provider.recover_calls == 0
+
+
 def test_provider_interrupt_failure_still_completes_the_local_cancel(gateway, provider):
     """`interrupt` 外抛：本地取消照旧完成（cancel.ok），但如实报出模型没停住。
 
@@ -696,7 +735,7 @@ def test_audio_backpressure_is_reported_and_queued_old_turn_is_discarded(gateway
             socket.send_bytes(_frame(1))
             assert entered.wait(2)
             try:
-                for i in range(21):
+                for i in range(realtime_media.DEFAULT_MAX_AUDIO_CHUNKS + 1):
                     socket.send_bytes(_audio_chunk(i))
                 with ThreadPoolExecutor(max_workers=1) as pool:
                     error = pool.submit(socket.receive_json).result(timeout=1)

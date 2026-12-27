@@ -267,6 +267,51 @@ class OmniAdapterTests(unittest.TestCase):
         sent = [item for item in ws.sent if item["type"] == "input_image_buffer.append"][0]
         self.assertEqual(base64.b64decode(sent["image"]), b"jpegbytes")
 
+    def test_send_timeout_is_retryable_and_recover_replays_pending_audio(self):
+        class TimeoutOnAppendWS(_FakeWS):
+            def send(self, raw):
+                payload = json.loads(raw)
+                if payload.get("type") == "input_audio_buffer.append":
+                    raise TimeoutError("simulated stalled TLS write")
+                return super().send(raw)
+
+        sockets: list[_FakeWS] = []
+
+        def factory(url, headers):
+            # First connection stalls all audio appends; the recovered one works.
+            ws = TimeoutOnAppendWS([_event("session.created")]) if not sockets \
+                else _FakeWS([_event("session.created")])
+            sockets.append(ws)
+            return ws
+
+        provider = OmniRealtimeProvider(project_id="prj-test", ws_factory=factory)
+        self._providers.append(provider)
+        self.assertTrue(provider.start())
+        ready = provider.poll(timeout=2)
+        self.assertIsNotNone(ready)
+        self.assertEqual(ready.kind, rp.EVENT_STATUS)
+
+        self.assertFalse(provider.send_audio(b"\x01\x02", captured_at=123))
+        failure = provider.poll(timeout=2)
+        self.assertIsNotNone(failure)
+        self.assertEqual(failure.kind, rp.EVENT_ERROR)
+        self.assertEqual(failure.payload.get("code"), "send_failed")
+        self.assertTrue(failure.payload.get("retryable"))
+
+        self.assertTrue(provider.recover(timeout=3))
+        self.assertEqual(len(sockets), 2)
+        second = sockets[1]
+        deadline = time.time() + 2
+        replayed = []
+        while time.time() < deadline:
+            replayed = [item for item in second.sent
+                        if item.get("type") == "input_audio_buffer.append"]
+            if replayed:
+                break
+            time.sleep(0.01)
+        self.assertEqual(len(replayed), 1)
+        self.assertEqual(base64.b64decode(replayed[0]["audio"]), b"\x01\x02")
+
     def _wait_for_types(self, ws, event_type, count=1, timeout=2.0):
         deadline = time.time() + timeout
         while ws.types().count(event_type) < count and time.time() < deadline:

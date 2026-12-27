@@ -97,7 +97,12 @@ MAX_AUDIO_CHUNK = 1 << 20
 SILENCE_CHUNK_MS = 100
 DEFAULT_SILENCE_TAIL_SECONDS = 1.0
 DEFAULT_VAD_SILENCE_MS = 500
-MAX_REPLAY_CHUNKS = 120
+MAX_REPLAY_CHUNKS = 240
+# A slow upstream write can block for several seconds without the socket being
+# dead. Keep a 20 s write timeout rather than failing at 10 s and let the
+# gateway's utterance-sized jitter buffer absorb the delay; timeout failures
+# still surface send_failed and are recovered/replayed.
+SOCKET_TIMEOUT_SECONDS = 20.0
 # 出厂人设（`DOCMIND_OMNI_INSTRUCTIONS` 留空时用它）。
 #
 # 不给人设时模型就按厂商默认助手人格答话，实测会说「我没法直接帮你改，但我可以一步步
@@ -256,7 +261,8 @@ class OmniRealtimeProvider(RealtimeProvider):
                 self._ws = self._ws_factory(self.endpoint(), headers)
             else:
                 import websocket
-                self._ws = websocket.create_connection(self.endpoint(), header=headers, timeout=10)
+                self._ws = websocket.create_connection(
+                    self.endpoint(), header=headers, timeout=SOCKET_TIMEOUT_SECONDS)
         except Exception as exc:
             self._emit(EVENT_ERROR, code="connect_failed", message=f"{type(exc).__name__}",
                        retryable=True)

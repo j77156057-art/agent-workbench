@@ -382,11 +382,13 @@ def make_handlers(ctx) -> dict:
                         return
                     except Exception:
                         return
-                    # A provider socket break is retryable: the provider may
-                    # reconnect and replay its bounded unfinished audio turn. Keep
-                    # this WebSocket alive so the client does not lose the session.
+                    # A provider socket break or write timeout is retryable: the
+                    # provider reconnects and replays its bounded unfinished audio
+                    # turn. Keep this WebSocket alive so the client does not lose
+                    # the session. send_failed used to be ignored here, leaving
+                    # the media worker writing to a dead/stalled provider socket.
                     if (event.get("type") == "error"
-                            and event.get("code") == "stream_broken"
+                            and event.get("code") in {"stream_broken", "send_failed"}
                             and event.get("retryable") is True):
                         try:
                             # recover() 会重放未完成音频，也属于供应商写操作。

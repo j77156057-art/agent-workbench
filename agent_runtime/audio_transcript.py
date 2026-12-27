@@ -1,6 +1,7 @@
 """Timestamped speech recognition for uploaded videos."""
 from __future__ import annotations
 
+import importlib.util
 import math
 import os
 import subprocess
@@ -220,7 +221,25 @@ def _resolve_local_model_dir() -> str:
     return _LOCAL_STT_MODEL_DIR
 
 
+def local_runtime_available() -> bool:
+    """本地 Whisper 运行库是否真的可用（不能只看权重文件在不在）。
+
+    冻结包会主动排除 torch / transformers 训练栈；只检查缓存目录里有没有
+    model.safetensors 会把「权重存在但 import 必炸」误报成 stt_local_available。
+    用 find_spec 做廉价探测，避免状态接口和视频转写路径在导入阶段拖慢/崩溃。
+    """
+    for name in ("transformers", "torch"):
+        try:
+            if importlib.util.find_spec(name) is None:
+                return False
+        except (ImportError, ValueError):
+            return False
+    return True
+
+
 def local_model_available() -> bool:
+    if not local_runtime_available():
+        return False
     root = _resolve_local_model_dir()
     return os.path.isfile(os.path.join(root, "config.json")) and any(
         os.path.isfile(os.path.join(root, name))
@@ -317,4 +336,3 @@ def local_transcribe(audio: bytes, filename: str = "audio.m4a",
         return result
     except Exception as exc:  # noqa: BLE001 - 本地转写失败降级，不阻断视觉
         return {"ok": False, "error": f"{type(exc).__name__}: {str(exc)[:180]}"}
-
