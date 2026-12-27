@@ -10,7 +10,7 @@
 ![Offline](https://img.shields.io/badge/offline-zero--API--key-8b949e)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 
-**▶ Run it without installing anything: [Releases · DocMind-20261030-994a318-win64.zip](https://github.com/j77156057-art/agent-workbench/releases)** — unzip, double-click `DocMind.exe`. No Python, no API key, no network; the default local mock model runs the whole flow.
+**▶ Run it without installing anything: [Releases · DocMind-20261227-ac3c604-win64.zip](https://github.com/j77156057-art/agent-workbench/releases/tag/v1.1.0-beta.1)** (v1.1.0-beta.1 prerelease) — unzip, double-click `DocMind.exe`. No Python, no API key, no network; the default local mock model runs the whole flow.
 
 **▶ 60-second demo** — five steps on a real Godot project: ask → the model writes a values file and hands you a clickable artifact card → the relation graph unfolds class inheritance and scene mounts → edit a node property in the scene canvas and write it back to the `.tscn` → undo it in one click.
 
@@ -85,18 +85,20 @@ Three design commitments run through all of it:
 
 ## The workbench
 
-One Web UI; the desktop app is just that UI in a native window.
+The Q&A page and the coding workbench are **two modes of one Web UI**; the desktop app is just that UI in a native window. Since December 2026 the default is **Zhiyuan White · DocMind** (internal key `harness`): mist-teal canvas, plain white cards, a teal-green primary accent and amber evidence markers, with no glass material by default.
 
-The interface is organised on **four orthogonal layers** — changing one does not drag the others:
-
-| Layer | Values |
+| Layer | Current values |
 |---|---|
-| **Skin** (colour) | Paper · Zinc · Graphite (dark) · Seed (deterministically generated; re-roll by changing the seed) |
-| **Layout** (spatial composition) | Fixed three-column · Focus single-column · Bottom drawer · Split half-and-half · Dashboard grid |
-| **Material** | Solid · Glass (`backdrop-filter`; the nav rail stays opaque so text remains readable) |
-| **Palette** (workbench) | Light · Observatory (dark) |
+| **Default skin** | Zhiyuan White · DocMind (`harness`) |
+| **Optional skins** | Zinc · Graphite Night · Paper · Observatory · Seed (re-rollable) · Warm White (brick orange) · Ink Night |
+| **Workbench palettes** | Light · Observatory · Warm Paper · Ink Night |
+| **Top navigation** | Only the product modes “AI Q&A / Code Workbench”; conversations, knowledge, evidence, trace and insights all belong to the current conversation |
 
-Every resulting combination goes through the **matrix** (60 cases — see Quality); nothing is left at "should be fine".
+- **Unified shell**: the global top bar owns mode switching, the platform assistant, subagents, memory and new-chat; the right “Sessions & Knowledge” rail holds the project knowledge base, workspace sessions (search / fork / delete), model and settings. The main pane has six tabs: **Chat / Evidence / Trace / Knowledge / Context / Fleet**. Tabs wrap and icon targets stay touchable on narrow screens.
+- **Conversation-scoped insights**: Context reports turns, text volume, trace events, tool usage and model-window occupancy for the current conversation only. Fleet lists only its main agent and subagents — a single main agent gets a compact summary instead of an empty network. The cross-session ledger and project archive are shown only after explicitly switching to “History ledger”.
+- **Per-turn context usage**: live during generation, and each successful turn persists a whitelist-only numeric snapshot (no prompts or answer text). Reopening Context shows “saved usage”; older sessions without snapshots honestly stay in a waiting state — no estimates and no borrowing another conversation's ledger.
+- **Collapsible, filterable trace**: the latest turn opens by default and older turns collapse to a two-line question summary. Filters cover failed steps and tool steps only; failure follows structured success/error fields, not the mere presence of words like “failed” in tool logs. The standalone `/trace` entry separates real-model, unlabeled and test/simulated ledgers (default: real only) with source, result, search and pagination controls.
+- **Checkable evidence**: file references (`path:line`) and produced artifacts are grouped by turn; only paths that really exist are listed. The empty state says how many turns were checked and distinguishes “a tool read it” from “the answer cited it”.
 
 Panels are grouped by what you are trying to do:
 
@@ -257,9 +259,11 @@ This is where Agent Workbench separates itself from "call an API and call it an 
 
 ### Download and run
 
-Grab `DocMind-20261030-994a318-win64.zip` (about **230 MB**) from [Releases](https://github.com/j77156057-art/agent-workbench/releases) and **double-click `DocMind.exe`**.
+Grab `DocMind-20261227-ac3c604-win64.zip` (167,390,485 bytes, about **160 MiB**) from [Releases](https://github.com/j77156057-art/agent-workbench/releases/tag/v1.1.0-beta.1) and **double-click `DocMind.exe`**.
 
-Built from `994a318` (2026-10-30), SHA-256 `d3105a8d32fd282b1a159562223793270e70c31fe7c0bf4eae71337eada033b7`; to repackage, use `packaging/build_release.ps1` with `docmind.spec`. **The Harness state machine, unified evaluation and UI-slimming descriptions added to this README describe the current source worktree; that downloadable package has not been rebuilt.**
+This is the **v1.1.0-beta.1** prerelease, built from `ac3c604` (2026-12-27), SHA-256 `847ab01d6cdbf1d6f46fd55f8bb81b066bce2cbed4e07aef718383cbc63540b2`; a `.zip.sha256` sidecar is provided. To repackage, use `packaging/build_release.ps1` with `docmind.spec`.
+
+The package already contains the latest build described in this README (unified Q&A/workbench, in-conversation insights, collapsible and filterable traces, per-turn saved context snapshots). Both the packaged directory and the extracted zip were cold-started with a minimal PATH, an isolated state root and a neutral working directory: `/api/health`, `/api/config` (mock, zero warnings), `/`, `/workbench`, `/trace` and every first-screen asset returned 200, and a mock streaming answer completed (185 SSE events: 171 token events, one final and one done).
 
 No Python install, no API key, no network — the bundled local mock model runs the full flow out of the box.
 
