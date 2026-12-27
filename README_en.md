@@ -10,7 +10,7 @@
 ![Offline](https://img.shields.io/badge/offline-zero--API--key-8b949e)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 
-**▶ Run it without installing anything: [Releases · DocMind-20261227-ac3c604-win64.zip](https://github.com/j77156057-art/agent-workbench/releases/tag/v1.1.0-beta.1)** (v1.1.0-beta.1 prerelease) — unzip, double-click `DocMind.exe`. No Python, no API key, no network; the default local mock model runs the whole flow.
+**▶ Run it without installing anything: [Releases · DocMind-20261227-3b5afaa-win64.zip](https://github.com/j77156057-art/agent-workbench/releases/tag/v1.1.0-beta.2)** (v1.1.0-beta.2 prerelease) — unzip, double-click `DocMind.exe`. No Python, no API key, no network; the default local mock model runs the whole flow.
 
 **▶ 60-second demo** — five steps on a real Godot project: ask → the model writes a values file and hands you a clickable artifact card → the relation graph unfolds class inheritance and scene mounts → edit a node property in the scene canvas and write it back to the `.tscn` → undo it in one click.
 
@@ -259,9 +259,9 @@ This is where Agent Workbench separates itself from "call an API and call it an 
 
 ### Download and run
 
-Grab `DocMind-20261227-ac3c604-win64.zip` (167,390,485 bytes, about **160 MiB**) from [Releases](https://github.com/j77156057-art/agent-workbench/releases/tag/v1.1.0-beta.1) and **double-click `DocMind.exe`**.
+Grab `DocMind-20261227-3b5afaa-win64.zip` (167,389,140 bytes, about **160 MiB**) from [Releases](https://github.com/j77156057-art/agent-workbench/releases/tag/v1.1.0-beta.2) and **double-click `DocMind.exe`**.
 
-This is the **v1.1.0-beta.1** prerelease, built from `ac3c604` (2026-12-27), SHA-256 `847ab01d6cdbf1d6f46fd55f8bb81b066bce2cbed4e07aef718383cbc63540b2`; a `.zip.sha256` sidecar is provided. To repackage, use `packaging/build_release.ps1` with `docmind.spec`.
+This is the **v1.1.0-beta.2** prerelease, built from `3b5afaa` (2026-12-27), SHA-256 `e30bde3ffaf100f77dd039b82459b7d3c8789a6e5de4d96b55a495e45b1b7f06`; a `.zip.sha256` sidecar is provided. Compared with v1.1.0-beta.1, this build fixes the fleet page misclassifying current subagents as archived/history, and renders timezone-aware subagent activity times in local time. To repackage, use `packaging/build_release.ps1` with `docmind.spec`.
 
 The package already contains the latest build described in this README (unified Q&A/workbench, in-conversation insights, collapsible and filterable traces, per-turn saved context snapshots). Both the packaged directory and the extracted zip were cold-started with a minimal PATH, an isolated state root and a neutral working directory: `/api/health`, `/api/config` (mock, zero warnings), `/`, `/workbench`, `/trace` and every first-screen asset returned 200, and a mock streaming answer completed (185 SSE events: 171 token events, one final and one done).
 

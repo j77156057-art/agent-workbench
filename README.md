@@ -10,7 +10,7 @@
 ![Offline](https://img.shields.io/badge/offline-zero--API--key-8b949e)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 
-**▶ 免安装直接跑：[Releases · DocMind-20261227-ac3c604-win64.zip](https://github.com/j77156057-art/agent-workbench/releases/tag/v1.1.0-beta.1)**（v1.1.0-beta.1 预发布）—— 解压双击 `DocMind.exe`。不需要 Python、不需要 API Key、不需要联网，默认本地 mock 模型就能跑通完整流程。
+**▶ 免安装直接跑：[Releases · DocMind-20261227-3b5afaa-win64.zip](https://github.com/j77156057-art/agent-workbench/releases/tag/v1.1.0-beta.2)**（v1.1.0-beta.2 预发布）—— 解压双击 `DocMind.exe`。不需要 Python、不需要 API Key、不需要联网，默认本地 mock 模型就能跑通完整流程。
 
 **▶ 60 秒演示** —— 在一个真实 Godot 工程上走完五步：提问 → 模型写出数值配置文件并给出可点开的产物卡 → 关系图展开类的继承与场景挂载 → 场景画布里改节点属性、写回 `.tscn` → 一键撤销还原。
 
@@ -248,9 +248,9 @@ Agent 接进真实工程时，栽的是同两个跟头：
 
 ### 下载即用
 
-到 **[Releases](https://github.com/j77156057-art/agent-workbench/releases/tag/v1.1.0-beta.1)** 下载 `DocMind-20261227-ac3c604-win64.zip`（167,390,485 字节，约 **160 MiB**），解压后**双击 `DocMind.exe`**。
+到 **[Releases](https://github.com/j77156057-art/agent-workbench/releases/tag/v1.1.0-beta.2)** 下载 `DocMind-20261227-3b5afaa-win64.zip`（167,389,140 字节，约 **160 MiB**），解压后**双击 `DocMind.exe`**。
 
-该包是 **v1.1.0-beta.1** 预发布版，构建自 `ac3c604`（2026-12-27），SHA-256 `847ab01d6cdbf1d6f46fd55f8bb81b066bce2cbed4e07aef718383cbc63540b2`，同时提供 `.zip.sha256` 校验文件。重打配方见 `packaging/build_release.ps1` 与 `docmind.spec`。
+该包是 **v1.1.0-beta.2** 预发布版，构建自 `3b5afaa`（2026-12-27），SHA-256 `e30bde3ffaf100f77dd039b82459b7d3c8789a6e5de4d96b55a495e45b1b7f06`，同时提供 `.zip.sha256` 校验文件。相对 v1.1.0-beta.1，本版修复了多 Agent 编队页把本轮子 Agent 误报为“其它会话归档 / 历史子运行”，以及子 Agent 最近活动时间按 UTC 显示的问题。重打配方见 `packaging/build_release.ps1` 与 `docmind.spec`。
 
 包内已包含本 README 描述的最新版（统一问答/工作台、对话内运行洞察、可折叠筛选的执行轨迹、逐轮上下文用量快照）；已在最小 PATH、隔离状态根、中性工作目录下对**打包目录**与**解压后的包**各做一次冷启动验证：`/api/health`、`/api/config`（mock，零 warning）、`/`、`/workbench`、`/trace`、全部首屏资源均 200，mock 流式问答正常完成（185 个 SSE 事件，含 171 个 token 事件、final 与 done）。
 
