@@ -1127,6 +1127,32 @@ try {
         : width + 'px 当前对话多 Agent 编队：主控+3 子 Agent 网络/成员/KPI 同源，标签不重叠，点子节点与成员行切换详情')
       await page.close()
     }
+    // 2026-12 回归：真实委派后的 roster 可能与 current_roster 完全相同；此时不能把当前子 Agent
+    // 再误报成“其它会话的归档/历史子运行”，且带时区的最近活动应按本地时区展示。
+    {
+      const same = makeMulti()
+      same.fleet.roster = structuredClone(same.fleet.current_roster)
+      same.fleet.trace = { totals: { turns: 0, sessions: 0, tokens: 0, elapsed_ms: 0, llm_ms: 0, steps: 0, errors: 0, avg_elapsed_ms: 0 }, outcomes: [], timeline: [], top_sessions: [] }
+      const utcStamp = '2026-12-27T07:37:04.627+00:00'
+      same.fleet.current_roster.items[1].last_active = utcStamp
+      const dt = new Date(utcStamp)
+      const p2 = (n) => String(n).padStart(2, '0')
+      const expectedLocal = p2(dt.getMonth() + 1) + '-' + p2(dt.getDate()) + ' ' + p2(dt.getHours()) + ':' + p2(dt.getMinutes())
+      const { page } = await createPage('harness', 1440, 900, undefined, '', { insights: same })
+      await page.goto(base + '/')
+      await page.locator('.home-layout .home-composer textarea').waitFor()
+      await page.locator('.ask-subtab', { hasText: '编队' }).click()
+      await page.locator('.ins-conv-fleet').waitFor(); await page.waitForTimeout(250)
+      assert.equal(await page.locator('.ins-net-node').count(), 3, 'same-roster fleet still renders all current subagents')
+      assert.equal(await page.locator('.ins-conv-note').count(), 0, '当前成员与项目档案同源且无其它历史时不应出现归档/历史提示')
+      assert.equal(await page.locator('.ins-hint').filter({ hasText: '已归档子 Agent' }).count(), 0)
+      await page.locator('.ins-net-node').first().click(); await page.waitForTimeout(250)
+      const detail = await page.locator('.ins-agent-detail').innerText()
+      assert.ok(detail.includes('最近活动 ' + expectedLocal), 'UTC last_seen should be rendered in local time: wanted ' + expectedLocal + ', got ' + detail)
+      assert.ok(!detail.includes('最近活动 07:37') || expectedLocal === '12-27 07:37', '子 Agent 时间不应直接展示 UTC 墙钟')
+      report.interactions.push('真实多 Agent 回归：归档计数按当前成员差集为 0，不显示错误归档/历史提示；子 Agent UTC last_seen 转本地时区')
+      await page.close()
+    }
   }
   // 2026-12 第十轮：右栏隐藏零轮空会话 / 出处空态 / 无快照等待态。
   {

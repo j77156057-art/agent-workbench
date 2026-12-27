@@ -81,12 +81,12 @@ SESSION = {
 
 
 class InsightsOverviewTests(unittest.TestCase):
-    def _get(self, session=None):
-        with patch.object(api.agent_trace, "recent", return_value=[dict(r) for r in ROWS]) as recent, \
+    def _get(self, session=None, rows=None, roster=None, current=None):
+        with patch.object(api.agent_trace, "recent", return_value=[dict(r) for r in (rows or ROWS)]) as recent, \
              patch.object(api.agent_trace, "summary", return_value={"turns": 10}), \
              patch.object(api, "_request_project_id", return_value="prj-test"), \
              patch.object(api.session_store, "load", return_value=session or SESSION), \
-             patch.object(agent_workbench, "roster", side_effect=[ROSTER, CURRENT_ROSTER]), \
+             patch.object(agent_workbench, "roster", side_effect=[roster or ROSTER, current or CURRENT_ROSTER]), \
              patch.object(delegation, "tree", return_value=TREE), \
              patch("config.get_runtime", side_effect=lambda key: {"llm_provider": "opencode", "llm_model": "real-model"}.get(key)), \
              patch("config.model_capability", return_value={"context_window": 65536}):
@@ -213,6 +213,44 @@ class InsightsOverviewTests(unittest.TestCase):
         self.assertEqual(fl["trace"]["timeline"][0]["session_id"], "sub-anon-demo")
         self.assertTrue(fl["trace"]["timeline"][0]["has_error"])
         self.assertEqual(fl["trace"]["top_sessions"][0]["turns"], 1)
+
+    def test_current_conversation_subagent_runs_are_excluded_from_history_totals(self):
+        # 真实委派后，本轮成员的 sub-* trace 也落在本机账本里。当前花名册的
+        # chat_session_id 是精确的排除集合，不能再把它们算成“历史子运行”。
+        child = copy.deepcopy(ROSTER["items"][1])
+        child.update({"status": "completed", "status_label": "已完成", "session_id": "s1"})
+        current = copy.deepcopy(CURRENT_ROSTER)
+        current["items"].append(child)
+        current["count"] = len(current["items"])
+        roster = copy.deepcopy(current)  # 真实场景：项目档案 == 当前花名册，没有其它会话归档
+        row = {
+            "turn_id": "sub-live-1", "ts": "2026-12-01T10:02:00", "session_id": "sub-ag-1",
+            "provider": "opencode", "model": "real-model", "question_chars": 30,
+            "final_chars": 10, "prompt_tokens": 500, "completion_tokens": 20,
+            "cache_read_tokens": 0, "cache_creation_tokens": 0, "total_tokens": 520,
+            "elapsed_ms": 900, "llm_ms": 600, "llm_calls": 1,
+            "steps": [{"action": "read_file", "latency_ms": 1, "arg_chars": 12, "obs_chars": 40}],
+            "n_steps": 1, "outcome": "completed", "verified": True, "error": None,
+            "aborted": False, "injection": [],
+        }
+        rows = [copy.deepcopy(ROWS[0]), row]
+        d, _ = self._get(rows=rows, roster=roster, current=current)
+        fl = d["fleet"]
+        self.assertEqual([a["agent_id"] for a in fl["current_roster"]["items"]], ["main", "ag-1"])
+        self.assertEqual(fl["roster"]["count"], 2)
+        self.assertEqual(fl["current_roster"]["count"], 2)
+        self.assertEqual(fl["trace"]["totals"]["turns"], 0, "本轮子 Agent 的 trace 不得计为历史子运行")
+        self.assertEqual(fl["trace"]["totals"]["sessions"], 0)
+        self.assertEqual(fl["trace"]["totals"]["tokens"], 0)
+        self.assertEqual(fl["trace"]["timeline"], [])
+        self.assertEqual(fl["trace"]["top_sessions"], [])
+        # 其它会话/更早账本里的 sub-* 运行仍保留为历史。
+        another = copy.deepcopy(row)
+        another.update({"turn_id": "sub-other-1", "session_id": "sub-anon-other"})
+        d2, _ = self._get(rows=[copy.deepcopy(ROWS[0]), row, another], roster=roster, current=current)
+        hist = d2["fleet"]["trace"]
+        self.assertEqual(hist["totals"]["turns"], 1)
+        self.assertEqual([t["session_id"] for t in hist["timeline"]], ["sub-anon-other"])
 
     def test_unknown_roster_or_delegation_errors_do_not_500(self):
         with patch.object(api.agent_trace, "recent", return_value=[]), \

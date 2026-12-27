@@ -117,12 +117,36 @@ export function fmtShortDuration(ms: unknown): string {
   return (n / 3600000).toFixed(1) + 'h'
 }
 
-/** 2026-11-28T16:25:05 -> 11-28 16:25 */
+/** 2026-11-28T16:25:05 -> 11-28 16:25；带 Z / 偏移的 ISO 时间按本地时区显示。 */
 export function fmtTs(ts: unknown): string {
   const s = String(ts || '')
+  // 委派节点的 last_seen 是 UTC ISO（...07:37:04.627+00:00），主会话 updated_at 是本地无时区串。
+  // 只对显式带时区的值做本地化，避免把历史里“本来就是本地墙钟”的时间误移 8 小时。
+  if (/(?:[zZ]|[+-]\d{2}:?\d{2})$/.test(s)) {
+    const d = new Date(s)
+    if (!Number.isNaN(d.getTime())) {
+      const p = (n: number) => String(n).padStart(2, '0')
+      return p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes())
+    }
+  }
   const m = s.match(/^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})/)
   if (!m) return s.slice(0, 16)
   return m[2] + '-' + m[3] + ' ' + m[4] + ':' + m[5]
+}
+
+/** 项目档案里“其它会话的归档子 Agent”数量：按 agent_id 取当前花名册之外的成员，不能直接 roster.count - 1。 */
+export function countArchivedAgents(
+  rosterItems: ReadonlyArray<{ agent_id?: string; is_main?: boolean }> | null | undefined,
+  currentItems: ReadonlyArray<{ agent_id?: string; is_main?: boolean }> | null | undefined,
+): number {
+  const currentIds = new Set((currentItems || []).map(a => String(a.agent_id || '')).filter(Boolean))
+  const archived = new Set<string>()
+  for (const a of rosterItems || []) {
+    const id = String(a.agent_id || '')
+    if (!id || a.is_main || currentIds.has(id)) continue
+    archived.add(id)
+  }
+  return archived.size
 }
 
 export function fmtDate(ts: unknown): string {

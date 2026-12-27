@@ -4,7 +4,7 @@ import path from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import {
-  INSIGHT_PALETTE, fmtAgo, fmtAvg, fmtCompact, fmtDate, fmtDuration, fmtInt, fmtPct,
+  INSIGHT_PALETTE, countArchivedAgents, fmtAgo, fmtAvg, fmtCompact, fmtDate, fmtDuration, fmtInt, fmtPct,
   fmtShortDuration, fmtTs, outcomeColor, outcomeTone, providerLabel, roleColor, roleLabel,
   shortSessionId, snippet,
 } from '../src/ask/insightsFormat.ts'
@@ -47,6 +47,34 @@ test('时间：ISO 本地展示与中文相对时间（注入 now，避免脆弱
   assert.equal(fmtAgo('2026-11-09T19:51:14+08:00', now), '1 个月前')
   assert.equal(fmtAgo('2025-12-01T00:00:00+08:00', now), '1 年前')
   assert.equal(fmtAgo('', now), '未记录')
+})
+
+test('带时区的 ISO 时间按本地时区显示；无时区墙钟格式保持不变', () => {
+  const local = (iso) => {
+    const d = new Date(iso)
+    const p = (n) => String(n).padStart(2, '0')
+    return p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes())
+  }
+  const utc = '2026-12-27T07:37:04.627+00:00'
+  assert.equal(fmtTs(utc), local(utc), '子 Agent 的 UTC last_seen 必须转成本地时区')
+  assert.equal(fmtTs('2026-12-27T07:37:04Z'), local('2026-12-27T07:37:04Z'))
+  assert.equal(fmtTs('2026-12-27T07:37:04+00:00'), local('2026-12-27T07:37:04+00:00'))
+  assert.equal(fmtTs('2026-12-27T15:37:04'), '12-27 15:37', '无偏移墙钟不能二次挪动')
+  if (new Date(utc).getTimezoneOffset() === -480) assert.equal(fmtTs(utc), '12-27 15:37')
+})
+
+test('当前编队归档计数只算当前花名册之外的 agent_id，避免本轮子 Agent 被误报为归档', () => {
+  const main = { agent_id: 'main', is_main: true }
+  const a = { agent_id: 'ag-1', is_main: false }
+  const b = { agent_id: 'ag-2', is_main: false }
+  assert.equal(countArchivedAgents([main, a, b], [main]), 2)
+  assert.equal(countArchivedAgents([main, a, b], [main, a, b]), 0, 'roster 与 current 相同（真实委派后）不是归档')
+  assert.equal(countArchivedAgents([main, a, b], [main, b]), 1)
+  assert.equal(countArchivedAgents([main, a, a], [main]), 1, '同一 agent_id 重复也只算一个')
+  assert.equal(countArchivedAgents([main], [main]), 0)
+  assert.equal(countArchivedAgents(null, [main]), 0)
+  assert.equal(countArchivedAgents([main, a], null), 1)
+  assert.equal(countArchivedAgents([], [main]), 0)
 })
 
 test('语义映射：未知角色 / 来源 / 结果有稳定回退，不伪装成完成', () => {

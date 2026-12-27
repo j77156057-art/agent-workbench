@@ -266,38 +266,7 @@ def make_handlers(ctx) -> dict:
         first_ts = next((str(r.get("ts")) for r in rows if r.get("ts")), "")
         last_ts = next((str(r.get("ts")) for r in reversed(rows) if r.get("ts")), "")
 
-        # ---- fleet trace：历史子 Agent 运行（trace session_id = sub-*） ----
-        sub_sessions = {}
-        sub_totals = {"turns": 0, "sessions": 0, "tokens": 0, "elapsed_ms": 0, "llm_ms": 0, "steps": 0, "errors": 0}
-        sub_outcomes = {}
-        sub_timeline = []
-        for sr in sub_rows:
-            sid_ = sr["session_id"]
-            slot = sub_sessions.setdefault(sid_, {"session_id": sid_, "turns": 0, "tokens": 0, "elapsed_ms": 0, "steps": 0, "last_ts": "", "outcome": sr["outcome_label"]})
-            slot["turns"] += 1
-            slot["tokens"] += sr["total_tokens"]
-            slot["elapsed_ms"] += sr["elapsed_ms"]
-            slot["steps"] += sr["steps"]
-            if sr["ts"]:
-                slot["last_ts"] = sr["ts"]
-            slot["outcome"] = sr["outcome_label"]
-            sub_totals["turns"] += 1
-            sub_totals["tokens"] += sr["total_tokens"]
-            sub_totals["elapsed_ms"] += sr["elapsed_ms"]
-            sub_totals["llm_ms"] += sr["llm_ms"]
-            sub_totals["steps"] += sr["steps"]
-            sub_totals["errors"] += 1 if sr["error"] else 0
-            od = sr["outcome"] or "unknown"
-            sub_outcomes[od] = sub_outcomes.get(od, 0) + 1
-            sub_timeline.append({
-                "ts": sr["ts"], "session_id": sid_, "elapsed_ms": sr["elapsed_ms"],
-                "llm_ms": sr["llm_ms"], "tokens": sr["total_tokens"],
-                "steps": sr["steps"], "outcome": sr["outcome"],
-                "outcome_label": sr["outcome_label"], "has_error": bool(sr["error"]),
-            })
-        sub_totals["sessions"] = len(sub_sessions)
-        sub_totals["avg_elapsed_ms"] = int(round(sub_totals["elapsed_ms"] / sub_totals["turns"])) if sub_totals["turns"] else 0
-        top_sessions = sorted(sub_sessions.values(), key=lambda x: (-x["tokens"], -x["elapsed_ms"]))[:8]
+        # fleet trace 的历史子 Agent 汇总在解析当前花名册后计算，以便排除本轮子 Agent。
 
         # ---- 当前会话 + 花名册 + 委派 ----
         sid = str(session_id or "").strip()
@@ -334,6 +303,51 @@ def make_handlers(ctx) -> dict:
 
         roster_items = [_compact_agent(a) for a in (roster_raw.get("items") or []) if isinstance(a, dict)]
         roster_current_items = [_compact_agent(a) for a in (roster_current_raw.get("items") or []) if isinstance(a, dict)]
+
+        # ---- fleet trace：历史子 Agent 运行（排除当前对话的子 Agent） ----
+        # sub_rows 来自整个本机 trace 账本；本轮委派的子 Agent 也会以 sub-* 会话落在同一账本里。
+        # 当前花名册的 chat_session_id 是这些子 Agent 的准确会话编号；从「历史」中剔除本轮成员，
+        # 否则同一个子 Agent 会同时出现在当前网络与“其它会话归档/历史子运行”里。
+        current_sub_sessions = {
+            str(a.get("chat_session_id") or "") for a in roster_current_items
+            if not a.get("is_main")
+        }
+        current_sub_sessions.discard("")
+        history_sub_rows = [
+            sr for sr in sub_rows if sr.get("session_id") not in current_sub_sessions
+        ]
+        sub_sessions = {}
+        sub_totals = {"turns": 0, "sessions": 0, "tokens": 0, "elapsed_ms": 0, "llm_ms": 0, "steps": 0, "errors": 0}
+        sub_outcomes = {}
+        sub_timeline = []
+        for sr in history_sub_rows:
+            sid_ = sr["session_id"]
+            slot = sub_sessions.setdefault(sid_, {"session_id": sid_, "turns": 0, "tokens": 0, "elapsed_ms": 0, "steps": 0, "last_ts": "", "outcome": sr["outcome_label"]})
+            slot["turns"] += 1
+            slot["tokens"] += sr["total_tokens"]
+            slot["elapsed_ms"] += sr["elapsed_ms"]
+            slot["steps"] += sr["steps"]
+            if sr["ts"]:
+                slot["last_ts"] = sr["ts"]
+            slot["outcome"] = sr["outcome_label"]
+            sub_totals["turns"] += 1
+            sub_totals["tokens"] += sr["total_tokens"]
+            sub_totals["elapsed_ms"] += sr["elapsed_ms"]
+            sub_totals["llm_ms"] += sr["llm_ms"]
+            sub_totals["steps"] += sr["steps"]
+            sub_totals["errors"] += 1 if sr["error"] else 0
+            od = sr["outcome"] or "unknown"
+            sub_outcomes[od] = sub_outcomes.get(od, 0) + 1
+            sub_timeline.append({
+                "ts": sr["ts"], "session_id": sid_, "elapsed_ms": sr["elapsed_ms"],
+                "llm_ms": sr["llm_ms"], "tokens": sr["total_tokens"],
+                "steps": sr["steps"], "outcome": sr["outcome"],
+                "outcome_label": sr["outcome_label"], "has_error": bool(sr["error"]),
+            })
+        sub_totals["sessions"] = len(sub_sessions)
+        sub_totals["avg_elapsed_ms"] = int(round(sub_totals["elapsed_ms"] / sub_totals["turns"])) if sub_totals["turns"] else 0
+        top_sessions = sorted(sub_sessions.values(), key=lambda x: (-x["tokens"], -x["elapsed_ms"]))[:8]
+
         delegation_raw = {}
         try:
             from agent_runtime import delegation

@@ -5,7 +5,7 @@
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import type { InsightOverview, InsightAgent } from '../../workbench/api/insights'
 import {
-  INSIGHT_PALETTE, fmtCompact, fmtDuration, fmtInt, fmtTs, roleColor, roleLabel, snippet,
+  INSIGHT_PALETTE, countArchivedAgents, fmtCompact, fmtDuration, fmtInt, fmtTs, roleColor, roleLabel, snippet,
 } from '../insightsFormat'
 
 const props = defineProps<{ data: InsightOverview; sessionTitle?: string }>()
@@ -94,7 +94,9 @@ const mainNode = computed(() => ({
   id: mainAgent.value?.agent_id || 'main', x: 380, y: netCy.value, color: INSIGHT_PALETTE.teal, glyph: '主',
   name: mainAgent.value?.name || '平台助手', messages: mainAgent.value?.message_count || 0,
 }))
-const archiveCount = computed(() => Math.max(archive.value.restored_from_sessions || 0, Math.max(0, (archive.value.count || 0) - 1)))
+// roster(include_restored=true) 包含当前成员 + 其它会话归档成员；只把当前花名册之外的
+// agent_id 算作“归档”。此前用 roster.count - 1，会在真实委派后把本轮子 Agent 重复算成归档。
+const archiveCount = computed(() => countArchivedAgents(archive.value.items, agents.value))
 const lastActiveText = computed(() => {
   const a = selected.value
   if (!a) return '未记录'
@@ -234,7 +236,7 @@ const lastActiveText = computed(() => {
           </div>
           <p v-else class="ins-empty">当前对话没有成员记录。</p>
           <p v-if="archiveCount || history.totals.turns" class="ins-hint">
-            项目档案里另有 {{ fmtInt(archiveCount) }} 个已归档子 Agent（来自其它会话）{{ history.totals.turns ? ' 与 ' + fmtInt(history.totals.turns) + ' 次历史子运行' : '' }}，不计入本页成员与消息数。
+            <template v-if="archiveCount">项目档案里另有 {{ fmtInt(archiveCount) }} 个已归档子 Agent（来自其它会话）</template><template v-if="archiveCount && history.totals.turns"> 与 </template><template v-if="history.totals.turns">{{ fmtInt(history.totals.turns) }} 次历史子运行</template>，不计入本页成员与消息数。
           </p>
         </div>
         <div class="ins-subblock" :class="{ 'ins-subblock-first': isSolo }">
@@ -265,14 +267,14 @@ const lastActiveText = computed(() => {
       </section>
     </div>
 
-    <div class="ins-conv-note" role="note">
+    <div v-if="archiveCount || history.totals.turns" class="ins-conv-note" role="note">
       <span class="ins-conv-note-ico" aria-hidden="true">
         <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5" /><path d="M12 11v5M12 7.8v.4" /></svg>
       </span>
       <div class="ins-conv-note-copy">
         <strong>当前对话之外的历史，不在本页指标里</strong>
         <p>
-          当前页只对应「{{ snippet(titleLine, 30) }}」这一篇。项目档案里另有 {{ fmtInt(archiveCount) }} 个已归档子 Agent（来自其它会话）{{ history.totals.turns ? '，本机历史账本还记有 ' + fmtInt(history.totals.turns) + ' 次子 Agent 运行 / ' + fmtCompact(history.totals.tokens) + ' tokens / ' + fmtDuration(history.totals.elapsed_ms) : '' }}。
+          当前页只对应「{{ snippet(titleLine, 30) }}」这一篇。<template v-if="archiveCount">项目档案里另有 {{ fmtInt(archiveCount) }} 个已归档子 Agent（来自其它会话）<template v-if="history.totals.turns">，</template></template><template v-if="history.totals.turns">本机历史账本还记有 {{ fmtInt(history.totals.turns) }} 次子 Agent 运行 / {{ fmtCompact(history.totals.tokens) }} tokens / {{ fmtDuration(history.totals.elapsed_ms) }}</template>。
           它们不属于当前对话，因此没有画进上方网络与指标；想回看时再切到「历史账本」。
         </p>
       </div>
